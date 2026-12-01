@@ -14,8 +14,12 @@ end
 local function wall(idx) return { idx = idx, type = "wall", name = "stone-wall", placed_by = "stone-wall", quality = "normal", size = 1, offset = 0, checkerboard = 0, radius = 1 } end
 local function pole(idx) return { idx = idx, type = "electric-pole", name = "small-electric-pole", placed_by = "small-electric-pole", quality = "rare", size = 1, offset = 0, wire_distance = 7, reach = 2, spacing = 6, red_wire = false, green_wire = false } end
 
+local function lamp(idx) return { idx = idx, type = "lamp", name = "small-lamp", placed_by = "small-lamp", quality = "normal", size = 1, offset = 0, spacing = 4,
+    color = "rgb", color_red = 255, color_green = 255, color_blue = 255, cyclic_colormap = "rainbow", cycle_length = 64, cycle_phase = 0,
+    stretched_colormap = "viridis", always_on = false } end
+
 --- What the GUI picker makes for an item (registry.new_layer without prototypes).
-local KNOWN = { ["stone-wall"] = wall, ["small-electric-pole"] = pole }
+local KNOWN = { ["stone-wall"] = wall, ["small-electric-pole"] = pole, ["small-lamp"] = lamp }
 local function make_layer(idx, item, quality)
     local maker = KNOWN[item]
     if not maker then return nil end
@@ -81,6 +85,20 @@ check(back.layers[0] and back.layers[0].type == "empty", "layer 0 always exists"
 -- Strings from before red and green wire were separate
 local old = presets.from_data({ format = "bezierio-preset", version = 1, layers = { { idx = 0, item = "small-electric-pole", connect_with_circuit_wires = true } } }, make_layer)
 check(old.layers[0].red_wire == true and old.layers[0].green_wire == true, "old circuit wire setting becomes red and green")
+
+-- Strings from before 0.2.4: lamps' named colours as RGB, the rainbow as the cyclic colormap
+local lamps = presets.from_data({ format = "bezierio-preset", version = 1, layers = {
+    { idx = 0, item = "small-lamp", color = "red" },
+    { idx = 1, item = "small-lamp", color = "rainbow", rainbow_length = 40 },
+    { idx = 2, item = "small-lamp", color = "default" },
+    { idx = 3, item = "small-lamp", color = "stretched", stretched_colormap = "plasma" },
+} }, make_layer)
+local function rgb(l) return string.format("%s %d,%d,%d", l.color, l.color_red, l.color_green, l.color_blue) end
+check(lamps and rgb(lamps.layers[0]) == "rgb 255,26,26", "old red: RGB " .. (lamps and rgb(lamps.layers[0]) or "?"))
+check(lamps and lamps.layers[1].color == "cyclic" and lamps.layers[1].cyclic_colormap == "rainbow" and lamps.layers[1].cycle_length == 40,
+    "old rainbow: the cyclic Rainbow, same length")
+check(lamps and rgb(lamps.layers[2]) == "rgb 255,255,255", "old default: white")
+check(lamps and lamps.layers[3].color == "stretched" and lamps.layers[3].stretched_colormap == "plasma", "current settings left alone")
 
 local _, err = presets.from_data({ hello = 1 }, make_layer)
 check(err == "not-a-preset", "not a preset")

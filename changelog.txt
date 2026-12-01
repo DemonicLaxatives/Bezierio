@@ -1,4 +1,22 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.4
+Date: 02.12.2026
+  Features:
+    - Lamp colours are set as RGB values, with a preview of the colour in the layer settings.
+    - Lamps can follow a cyclic colormap along the curve, with a cycle length and phase: Rainbow, Twilight, or Viridis, Plasma, Inferno, Magma, Cividis and Turbo there and back. The preview shows the first lamps' colours.
+    - Lamps can follow a colormap stretched once over the whole curve: Viridis, Plasma, Inferno, Magma, Cividis, Turbo, Cool to warm, Spectral or Rainbow.
+    - Lamp layers have an Always on setting.
+    - Artillery turret layers have an Auto targeting setting.
+    - Building over what's already there now updates it: entities facing other way are turned, and lamps and turrets get the new settings (colour, Always on, target priorities, auto targeting, ammo).
+  Changes:
+    - The named lamp colours are replaced by the RGB setting. Existing lamp layers keep their colour, and the rainbow becomes the Rainbow cyclic colormap.
+    - Belts and other entities facing the wrong way are turned back by any build, instead of being blocked (normal build) or replaced (super force).
+    - The ammo picker offers only ammo the turret can fire.
+    - The ammo count setting is shown only once ammo is picked, and goes up to what the turret can hold.
+    - Turret spacing goes up to twice the turret's range, instead of fied max spacing.
+  Bugfixes:
+    - Belts, inserters, pumps and pipes-to-ground planned facing north were counted as already built when one facing another way stood there.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.3
 Date: 28.11.2026
   Features:

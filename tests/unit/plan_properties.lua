@@ -66,6 +66,7 @@ for it = 1, iterations do
   local layers = helpers.random_layers(r)
   -- every other curve with 3+ points is a closed loop
   local closed = #raw >= 3 and it % 2 == 0
+  if not helpers.take() then goto continue end -- (inputs drawn above: the same cases however it's split)
   local plan = helpers.plan(raw, layers, nil, closed)
   local problems = {}
 
@@ -179,6 +180,7 @@ for it = 1, iterations do
     for i, p in ipairs(raw) do pts[i] = "(" .. p.x .. "," .. p.y .. ")" end
     print("FAIL #" .. it .. (closed and " (closed)" or "") .. " points " .. table.concat(pts, " ") .. ": " .. table.concat(problems, "; ", 1, math.min(3, #problems)))
   end
+  ::continue::
 end
 -- Simple loops (points on a circle) never pass near themselves, so the ring check
 -- always applies.
@@ -192,6 +194,7 @@ for it = 1, ring_cases do
     raw[k] = { x = math.floor((cx + radius * math.cos(a)) * 100) / 100, y = math.floor((cy + radius * math.sin(a)) * 100) / 100 }
   end
   local layers = { [0] = { idx = 0, type = "wall", name = "wall", quality = "normal", radius = 1, checkerboard = 0, size = 1, offset = 0 } }
+  if not helpers.take() then goto continue end -- (inputs drawn above: the same cases however it's split)
   local plan = helpers.plan(raw, layers, nil, true)
   local ring = {}
   for _, e in ipairs(plan.entities) do
@@ -217,6 +220,7 @@ for it = 1, ring_cases do
     ring_failures = ring_failures + 1
     print(string.format("FAIL ring #%d: %d points, radius %.1f: wall is not a ring through the seam", it, n, radius))
   end
+  ::continue::
 end
 failures = failures + ring_failures
 iterations = iterations + ring_cases
@@ -225,11 +229,13 @@ iterations = iterations + ring_cases
 local side = { [0] = { idx = 0, type = "wall", name = "wall", quality = "normal", radius = 1, checkerboard = 0, size = 1, offset = 0 },
   [1] = { idx = 1, type = "wall", name = "wall", quality = "normal", radius = 3, checkerboard = 0, size = 1, offset = 2 },
   [-1] = { idx = -1, type = "wall", name = "wall", quality = "normal", radius = 3, checkerboard = 0, size = 1, offset = 2 } }
-local straight = helpers.plan({ { x = 0, y = 0 }, { x = 40, y = 13 } }, side)
 iterations = iterations + 2
-if #straight.warnings ~= 0 then failures = failures + 1; print("FAIL straight line has " .. #straight.warnings .. " bend warnings") end
-local hairpin = helpers.plan({ { x = 0, y = 0 }, { x = 30, y = 0 }, { x = 30, y = 3 }, { x = 0, y = 3 } }, side)
-if #hairpin.warnings == 0 then failures = failures + 1; print("FAIL hairpin has no bend warnings") end
+if helpers.take() then
+  local straight = helpers.plan({ { x = 0, y = 0 }, { x = 40, y = 13 } }, side)
+  if #straight.warnings ~= 0 then failures = failures + 1; print("FAIL straight line has " .. #straight.warnings .. " bend warnings") end
+  local hairpin = helpers.plan({ { x = 0, y = 0 }, { x = 30, y = 0 }, { x = 30, y = 3 }, { x = 0, y = 3 } }, side)
+  if #hairpin.warnings == 0 then failures = failures + 1; print("FAIL hairpin has no bend warnings") end
+end
 
 -- Underlay tile layers take no room: adding one anywhere in the stack leaves every
 -- entity where it was, keeps the other tiles, and only adds tiles in free cells.
@@ -250,6 +256,7 @@ for it = 1, underlay_cases do
   end
   with[at] = { idx = at, type = "tile", name = "under", quality = "normal", radius = r.int(1, 6), checkerboard = 0, size = 1, offset = r.int(0, 2), under = true }
 
+  if not helpers.take() then goto continue end -- (inputs drawn above: the same cases however it's split)
   local base = helpers.plan(raw, layers, nil, closed)
   local plan = helpers.plan(raw, with, nil, closed)
   local problems = {}
@@ -288,9 +295,12 @@ for it = 1, underlay_cases do
     failures = failures + 1
     print("FAIL underlay #" .. it .. " at L" .. at .. ": " .. table.concat(problems, "; ", 1, math.min(3, #problems)))
   end
+  ::continue::
 end
 iterations = iterations + underlay_cases
-if underlay_with_overlap == 0 then
+-- (split over processes, each has only some cases: run_all.sh checks the sum)
+print(string.format("(underlay overlaps: %d)", underlay_with_overlap))
+if underlay_with_overlap == 0 and not helpers.sharded then
   failures = failures + 1
   print("FAIL no underlay ever lay under an entity")
 end
@@ -318,6 +328,7 @@ for it = 1, smart_cases do
     layers[-2] = { idx = -2, type = "electric-turret", name = "long-turret", quality = "normal", size = 4, tile_w = 2, tile_h = 4,
       turn_limited = true, directions = 4, facing = "outward", offset = smart_r.int(0, 4), spacing = smart_r.int(6, 30), needs_power = true }
   end
+  if not helpers.take() then goto continue end -- (inputs drawn above: the same cases however it's split)
   local plan = helpers.plan(raw, layers, nil, closed)
   local problems = {}
   local poles, consumers = {}, {}
@@ -362,6 +373,7 @@ for it = 1, smart_cases do
     failures = failures + 1
     print("FAIL smart #" .. it .. (closed and " (closed)" or "") .. ": " .. table.concat(problems, "; "))
   end
+  ::continue::
 end
 iterations = iterations + smart_cases
 print(string.format("(smart poles: %d of %d powered entities out of reach; the test puts some on the far side on purpose)", smart_unpowered, smart_consumers))
@@ -383,6 +395,7 @@ for it = 1, shape_cases do
     handles[3] = { x = cx + math.cos(to), y = cy + math.sin(to) }
   end
   local curve = helpers.shape_curve(kind, handles, it % 2 == 0)
+  if not helpers.take() then goto continue end -- (inputs drawn above: the same cases however it's split)
   local plan = helpers.plan_curve(curve, { [0] = { idx = 0, type = "wall", name = "wall", quality = "normal", radius = 1, checkerboard = 0, size = 1, offset = 0 } })
   local walls = {}
   for _, e in ipairs(plan.entities) do
@@ -412,6 +425,7 @@ for it = 1, shape_cases do
     failures = failures + 1
     print(string.format("FAIL shape #%d %s r=%.1f: %s", it, kind, rr, table.concat(problems, "; ")))
   end
+  ::continue::
 end
 iterations = iterations + shape_cases
 

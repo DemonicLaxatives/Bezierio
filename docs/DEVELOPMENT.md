@@ -19,11 +19,12 @@ scripts/
   highlight.lua          marks on unpowered / unfed entities after a build, toggled from the window
   presets.lua            named layer stacks: copy, rename, delete, export/import strings
   palette.lua            one colour per layer; named colours and defaults for the view settings
+  colormap_data.lua      matplotlib's colormaps, sampled, for lamp layers, generated (tests/gen-colormaps.py): don't edit
   unlocks.lua            which items a force has unlocked (an enabled recipe makes them), for the layer pickers
   init.lua               on_init / on_configuration_changed / players, mod-gui button
   custom_input.lua       the curve pointer in the world
   dev.lua                remote interface for the test scenarios (only when `bezierio-test` is active)
-  debug.lua              debug.print; `lib.debug` should be false for releases
+  debug.lua              debug.print and the Ghosts only setting (ghosts in the map editor and cheat mode, to test ghost builds); `lib.debug` should be false for releases
   vector_math.lua        2D vector helpers
   curve/
     curve.lua            curve data ({points, closed}), editing, resumable sampling
@@ -53,6 +54,7 @@ scripts/
     cover.lua            cover tiles (landfill, foundation, ...) for force builds, from the prototypes
     paths.lua            belt and pipe lines: segments, corners, pieces
     feeds.lua            turret feeds: fluid connections, inserters
+    insert_plan.lua      insert plans (turret ammo) spread over an inventory's stacks, a stack at most each
     rails.lua            rail track fitted to a line, signals' sides, elevated supports
     rail_data.lua        the game's rail planner data, generated (tests/gen-rail-data.sh): don't edit
     smart_poles.lua      pole lines as far apart as reach allows, powering what needs it
@@ -176,7 +178,11 @@ save or a new game starts, right after `on_init`. Hence:
   starts paused, so a GUI event may come first.
 
 Files: `0.2.0.lua` discards 0.1.x data (no `schema_version`); 0.2 development
-saves (an older schema) are reset by `on_configuration_changed`. Name later ones
+saves (an older schema) are reset by `on_configuration_changed`. `0.2.4.lua`
+(schema 9 -> 10) turns lamp layers' named colours into RGB values (`color = "rgb"`,
+`color_red` / `color_green` / `color_blue`, 0..255; the lamp's own colour becomes
+white), and their rainbow into the cyclic colormap `rainbow` (`color = "cyclic"`,
+`cyclic_colormap`; `rainbow_length` becomes `cycle_length`). Name later ones
 after the mod version that introduces them. Names sort byte-wise, so `0.10.0.lua`
 would run before `0.9.0.lua`: once versions get there, rename or pad accordingly.
 
@@ -262,14 +268,17 @@ A layer type is one file in `scripts/layers/`, listed in `TYPE_FILES` in
 - `output` (`"entity"` or `"tile"`) and `priority` (higher claims contested cells
   first);
 - `fields`: editable settings. The GUI builds its controls from these:
-  - `widget`: `"slider"` (min/max as numbers or functions of the layer, optional
+  - `widget`: `"slider"` (min/max as numbers or functions of the layer; only one
+    value possible: the value shown, no slider; optional
     word labels), `"checkbox"`, `"choice"` (a drop-down of `options`, labels from
     `label_prefix`), `"item"` (an item picker with `item_filters`, narrowed to what the force has
-    unlocked; `valid(layer,
-    value)` refuses items the layer can't use, e.g. the wrong ammo) or
+    unlocked and to what `valid(layer, value)` accepts, which also refuses
+    anything else picked, e.g. ammo the turret doesn't fire) or
     `"targets"` (a list of entity pickers, at most `registry.MAX_TARGETS`: turret
     targeting priorities, carried to ghosts, built turrets and blueprints as
-    `priority-list` / `ignore-unprioritised`);
+    `priority-list` / `ignore-unprioritised`), or `"swatch"` (display only, stores
+    nothing: a row of flat colour bars from `colors(layer)`, redrawn as sliders
+    move; the lamp colour preview);
   - `default`, `visible_if(layer)` (hide when irrelevant, e.g. facing for turrets
     that turn all the way round), `disabled_by` (a checkbox that makes it moot);
 - every layer with an item can be placed or not: the build toggle in its row of
@@ -278,7 +287,10 @@ A layer type is one file in `scripts/layers/`, listed in `TYPE_FILES` in
   isn't placed for an empty stand-in of the same width (`stage_bands`), so the
   layers outside it don't move;
 - `init(layer, prototype)` for derived values (e.g. pole wire reach, a turret's
-  turn range and ammo categories, a lightning attractor's range: all taken for
+  range (spacing goes up to twice it: `common.turret_spacing`; quality's
+  `range_multiplier` in, research bonuses not), turn range and ammo categories
+  (artillery: `ammo_stack_limit` shells a slot, though they stack to 1), a
+  lightning attractor's range: all taken for
   the layer's quality, so they grow with it), and `thickness(layer)` if the band width isn't
   the footprint size;
 - band layers: `keep(layer, x, y)` instead of the checkerboard (land mine density:
@@ -289,6 +301,10 @@ A layer type is one file in `scripts/layers/`, listed in `TYPE_FILES` in
   (layer 0: layer 1's side), `info.arc` the distance along the curve. Non-square
   turrets keep to 4 directions and are shifted onto their own grid inside the
   square the planner reserved.
+- `upgrade(entry)`: an imported layer (export strings, blueprints) in an older
+  form, in the current one, before it's checked (`presets.from_data`; lamps: the
+  named colours and the rainbow from before 0.2.4). Saves are converted by
+  migrations instead.
 
 Spaced layers can also have `wants_feed(layer)`, `can_attach(layer, entity,
 ctx)` and `attach(layer, entity, ctx)`: turrets with a feed (`build/feeds.lua`).
@@ -325,8 +341,10 @@ under it for gates turned across it (ghost: walls marked for deconstruction and
 gate ghosts; instant: replaced). Rails only go over other layers' walls this way;
 the planner keeps planned walls off the track's cells.
 
-The outputs and the blueprint writer carry `direction` and `color` into the
-entity (a lamp ghost keeps a colour only when given at creation), and `ammo` as
+The outputs and the blueprint writer carry `direction`, `color`, `always_on` and
+`auto_targeting` (as `artillery_auto_targeting`; only when off, the game's default being on)
+into the entity (a lamp ghost keeps a colour only when given at creation, and
+doesn't report it back), and `ammo` as
 an insert plan (ghost, blueprint) or by inserting it (instant). `plan.links` holds
 wires that aren't pole chains (land mines: each to the nearest of the layer's last
 `LINK_WINDOW` mines within reach), wired after the chains.
@@ -612,14 +630,35 @@ going over other track). The map editor and cheat mode skip both.
 
 The executor walks the plan's tiles, then its entities. For each placement it:
 
-1. skips anything already there. For belts, undergrounds (and their input /
-   output), pipes-to-ground, pumps and inserters, only if it faces the planned
-   way (`same_way`; not rails, whose opposite directions the game folds
-   together). One facing another way is in the way: a normal build counts it
+1. builds over what's already there: an entity or ghost of the planned name, of
+   the player's force, is turned the planned way and given the planned
+   settings in place, at once and for free in every mode, as a player rotating
+   it or pasting settings onto it (`turn`, `configure`; counted `updated` and
+   reported on a line of its own, or `existing` when nothing changed). Turning:
+   anything whose prototype `supports_direction`, except track (rails, whose
+   opposite directions the game folds together, signals, supports); only where
+   it keeps its cells (square, or a half turn: a flamethrower). Underground
+   belts don't take a direction: they're `rotate`d (in <-> out and the other
+   way round, the pair with them), only when that is the planned way; anything
+   that doesn't end up the planned way is put back as it was. Settings: a lamp's colour and *Always on*, a turret's targeting
+   priorities and *Ignore unlisted targets*, artillery's *Auto targeting*, and its ammo (`reload`): a ghost's
+   insert plan; a built turret topped up to the planned count, other ammo
+   taken out, at once when building instantly (dropping a request left from a
+   ghost build), otherwise asked of the robots with an item request proxy
+   (insert and removal plans spread over the stacks with room,
+   `insert_plan.lua`; an unchanged request is left as it is). A ghost's colour can't be read or
+   changed (2.1 ignores the write), so lamp ghosts carry it in a tag
+   (`bezierio_color`, set by `outputs/ghost.lua`); a lamp ghost without the
+   planned one is replaced by a new ghost (the old one's removal in the build's
+   undo item, as for a ghost super force replaces). What can't be turned so (or another
+   force's, facing another way) is in the way: a normal build counts it
    blocked, super force replaces it (the placement check doesn't catch it:
-   belts can be placed over belts). A matching ghost is revived by `instant`,
+   belts can be placed over belts). A matching ghost is revived by `instant`
+   (characters on it moved to the nearest free spot outside it first, as
+   `create_entity`'s `move_stuck_players` does: reviving has no such option),
    which then counts the entity as its own and gives it its priorities and
-   ammo (dropping the ghost's ammo request);
+   ammo (dropping the ghost's ammo request). Turning and settings aren't in the
+   build's undo item: the game records neither for scripts;
 2. runs the placement check;
 3. lays cover where needed (forced modes), then handles obstacles: normal =
    none (blocked), forced = trees, rocks and cliffs (cleared first when only they
@@ -824,23 +863,33 @@ adding a mode, field or error means adding its key.
 
 ```sh
 tests/run_all.sh                                       # everything below except bench, with a summary
-tests/unit/run_all.sh                                  # all unit tests, no game needed
+tests/unit/run_all.sh                                  # all unit tests, no game needed, in parallel (JOBS=n: processes per slow test)
 tests/run.sh smoke                                     # loads, runs 120 ticks with a player
 tests/run.sh points                                    # the pointer, point list, closed loops
 tests/run.sh layers                                    # layer list and detail pane, presets, view settings
 tests/run.sh build                                     # preview, totals, builds in all modes, blueprints
-tests/run.sh types                                     # turrets, lamps, mines, radars, solar panels, accumulators (with space-age: railguns fed, lightning rods on Fulgora)
-tests/run.sh paths                                     # belts and pipes: real entities flow, undergrounds pair, pumps split segments, the pump picker
+tests/run.sh types                                     # turrets, lamps, mines, radars, solar panels, accumulators, built over with new settings (lamp colours, flamethrowers turned, priorities, ammo requested or loaded, artillery auto targeting; lamp ghosts replaced), the ammo picker and count (with space-age: railguns fed, lightning rods on Fulgora)
+tests/run.sh paths                                     # belts and pipes: real entities flow, undergrounds pair, turned ones turned back in place (instant and ghost builds), Ghosts only (debug mode), pumps split segments, the pump picker
 tests/run.sh feeds                                     # inserters feed turrets, flamethrowers piped (straight, diagonal), gates over rails
 tests/run.sh rails                                     # continuous track, signal sides, ghosts, blueprints, gates across walls (blueprints of track on the rail grid and stamping onto the plan wherever the build lies; smoothing: fewer turns, one continuous track; elevated with the DLC: every piece carried by the supports, every signal one a player could place there, none of the supports needless, 20 apart on a straight; walls right beside them all built)
 tests/run.sh build space-age quality elevated-rails    # same, with DLC mods enabled
 tests/gen-rail-data.sh space-age elevated-rails quality # regenerate scripts/build/rail_data.lua
+python3 tests/gen-colormaps.py                         # regenerate scripts/colormap_data.lua (needs matplotlib)
 tests/migrate-save.sh                                  # the game applies migrations/ to a real save
 tests/run.sh bench                                     # timing (read the BENCH lines in the log)
 ```
 
 **Unit tests** (`tests/unit/`, plain Lua 5.4) load mod modules through
-`helpers.lua`:
+`helpers.lua`. `run_all.sh` runs them in parallel, each in its own process, and
+splits the slow ones (`planner_jobs`, `plan_properties`) over several: with
+`BEZIERIO_SHARD=k/n` set, `helpers.take()` says yes to every n-th piece of work,
+from the k-th, and the parts' counts are added up. Every part still draws every
+case, so the cases are the same however it's split: a test draws a case's inputs,
+then asks `take` whether to plan and check it (never draw after asking). A check
+over all cases (some underlay lies under an entity) is made on the sum by
+`run_all.sh`. Run on its own, a test does everything (about 80 s for
+`plan_properties`, 30 s for `planner_jobs`; the whole set takes about 15 s in
+parallel on 24 threads):
 
 | Test | What it checks |
 |---|---|
@@ -850,7 +899,7 @@ tests/run.sh bench                                     # timing (read the BENCH 
 | `curve_edit.lua` | Inserting (including where a shift-click goes); reversing keeps the points and samples the curve backwards. |
 | `layers.lua` | Which layer settings survive picking another item (`registry.carry_over`). |
 | `presets.lua` | Preset list operations; export data round trip and import validation. |
-| `layer_types.lua` | Turret facing (both sides, inward) and non-square footprints (other types too), ammo, lamp colours and rainbow, radar and lightning attractor spacing, land mine density, determinism and wires; side wall layers around a circle joined side by side. |
+| `layer_types.lua` | Turret facing (both sides, inward) and non-square footprints (other types too), ammo, lamp colours (RGB; cyclic colormaps with length and phase, seamless; stretched colormaps from the curve's start to its end, on a bend too; the preview matching the planned lamps) and always on, radar and lightning attractor spacing, land mine density, determinism and wires; side wall layers around a circle joined side by side. |
 | `paths.lua` | Belts fed only from behind and lines continuous, undergrounds paired within reach, pipe lines connected and apart, pumps (1x3 ones too); on a gentle curve, a loop and random curves. |
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
 | `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |

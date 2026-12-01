@@ -76,6 +76,9 @@ local function report_build(player, controller, job)
     local message = job.output == "instant" and "bezierio-message.build-result-instant"
         or "bezierio-message.build-result"
     player.print({ message, tostring(result.placed), tostring(result.existing), tostring(result.blocked + plan.skipped) })
+    if (result.updated or 0) > 0 then
+        player.print({ "bezierio-message.build-updated", tostring(result.updated) })
+    end
     if (result.covered or 0) > 0 then
         player.print({ "bezierio-message.covered", tostring(result.covered) })
     end

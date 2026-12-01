@@ -24,6 +24,26 @@ package.preload["__core__.lualib.util"] = function() return { table = { deepcopy
 local orig_require = require
 require = function(name) return orig_require((name:gsub("/", "."))) end
 
+--- Splitting a slow test over several processes (tests/unit/run_all.sh):
+--- BEZIERIO_SHARD="k/n" makes `take` say yes to every n-th piece of work, from the
+--- k-th (0-based), so n processes do all of it between them. Each still draws every
+--- case from the generators, so the cases are the same however it's split: draw a
+--- case's inputs first, then ask `take` whether to plan and check it. Unset, every
+--- piece is taken.
+local shard_k, shard_n = 0, 1
+do
+    local k, n = (os.getenv("BEZIERIO_SHARD") or ""):match("^(%d+)/(%d+)$")
+    if k and tonumber(n) > 0 then shard_k, shard_n = tonumber(k), tonumber(n) end
+end
+local ticket = 0
+--- @return boolean  # this process does the next piece of work
+function helpers.take()
+    ticket = ticket + 1
+    return (ticket - 1) % shard_n == shard_k
+end
+--- Whether this process does only part of the test.
+helpers.sharded = shard_n > 1
+
 --- Small deterministic PRNG (LCG), identical on every Lua version, so generated
 --- cases don't depend on the interpreter's math.random.
 --- @param seed integer

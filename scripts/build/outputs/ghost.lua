@@ -1,5 +1,7 @@
 --- Output: ghosts for robots (or the player) to build. Obstacles are marked for
 --- deconstruction.
+local insert_plan = require("scripts.build.insert_plan")
+
 --- @type BuildOutput
 return {
     name = "ghost",
@@ -36,8 +38,11 @@ return {
     create_entity = function(job, player, entity, undo_index)
         local ghost = job.surface.create_entity {
             name = "entity-ghost", inner_name = entity.name, position = entity.position, quality = entity.quality,
-            direction = entity.direction --[[@as defines.direction?]], color = entity.color, type = entity.belt_type,
+            direction = entity.direction --[[@as defines.direction?]], color = entity.color, always_on = entity.always_on, type = entity.belt_type,
+            artillery_auto_targeting = entity.auto_targeting,
             rail_layer = entity.rail_layer and defines.rail_layer[entity.rail_layer] or nil,
+            -- (a ghost's colour can't be read back: the tag says it, for building over it, executor.lua)
+            tags = entity.color and { bezierio_color = { r = entity.color.r, g = entity.color.g, b = entity.color.b } } or nil,
             force = job.force, player = player, raise_built = true, undo_index = undo_index,
         }
         -- (raise_built: another mod may have removed it already)
@@ -48,13 +53,7 @@ return {
             ghost.ignore_unprioritised_targets = entity.ignore_unprioritised == true
         end
         -- Ammo arrives with the robots that build it.
-        if entity.ammo then
-            local ammo = entity.ammo
-            ghost.insert_plan = { {
-                id = { name = ammo.name, quality = ammo.quality },
-                items = { in_inventory = { { inventory = defines.inventory[ammo.inventory], stack = 0, count = ammo.count } } },
-            } }
-        end
+        if entity.ammo then ghost.insert_plan = insert_plan.ammo(entity.name, entity.ammo) end
         return ghost
     end,
 }

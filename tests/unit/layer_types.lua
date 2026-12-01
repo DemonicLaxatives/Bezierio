@@ -94,19 +94,128 @@ local first = of_layer(ammo_plan, 1)[1]
 check(first and first.ammo and first.ammo.name == "magazine" and first.ammo.count == 25 and first.ammo.inventory == "turret_ammo", "ammo requested")
 
 -- Lamps
-local function lamps(color, length)
-    return helpers.plan(line, { [0] = wall0, [1] = { idx = 1, type = "lamp", name = "lamp", quality = "normal", size = 1, offset = 0, spacing = 4, color = color, rainbow_length = length } })
+local function lamps(color, extra)
+    local layer = { idx = 1, type = "lamp", name = "lamp", quality = "normal", size = 1, offset = 0, spacing = 4, color = color }
+    for k, v in pairs(extra or {}) do layer[k] = v end
+    return helpers.plan(line, { [0] = wall0, [1] = layer })
 end
-check(of_layer(lamps("default"), 1)[1].color == nil, "the lamp's own colour")
-local red = of_layer(lamps("red"), 1)[1].color
-check(red and red.r == 1 and red.g < 0.2, "one colour")
-local rainbow = of_layer(lamps("rainbow", 24), 1)
+local lamp_def = registry.types["lamp"]
+local white = of_layer(lamps("rgb"), 1)[1]
+check(white.color and white.color.r == 1 and white.color.g == 1 and white.color.b == 1, "RGB unset: white (255 each)")
+check(white.always_on == nil, "not always on unless asked")
+local red = of_layer(lamps("rgb", { color_red = 255, color_green = 51, color_blue = 0 }), 1)[1].color
+check(red and red.r == 1 and red.g == 0.2 and red.b == 0, "one colour, from 0..255")
+local lit = of_layer(lamps("rgb", { always_on = true }), 1)
+check(#lit > 0 and lit[1].always_on == true and lit[#lit].always_on == true, "always on")
+check(of_layer(lamps("cyclic", { cycle_length = 24, always_on = true }), 1)[1].always_on == true, "always on with a colormap")
+
+-- Cyclic colormaps: the rainbow repeats every cycle length, from the phase on
+local rainbow_layer = { cyclic_colormap = "rainbow", cycle_length = 24 }
+local rainbow = of_layer(lamps("cyclic", rainbow_layer), 1)
 local distinct = {}
 for _, e in ipairs(rainbow) do distinct[string.format("%.2f,%.2f,%.2f", e.color.r, e.color.g, e.color.b)] = true end
 local n = 0
 for _ in pairs(distinct) do n = n + 1 end
 check(n >= 6, "rainbow: colours change along the curve (" .. n .. ")")
 check(rainbow[1].color.r == 1 and rainbow[1].color.g == 0 and rainbow[7].color.r == 1 and rainbow[7].color.g == 0, "rainbow repeats every 24 tiles (6 lamps)")
+--- @param a Color
+--- @param b Color
+local function same(a, b) return math.abs(a.r - b.r) < 1e-9 and math.abs(a.g - b.g) < 1e-9 and math.abs(a.b - b.b) < 1e-9 end
+local phased = of_layer(lamps("cyclic", { cyclic_colormap = "rainbow", cycle_length = 24, cycle_phase = 50 }), 1)
+check(phased[1].color.r == 0 and phased[1].color.g == 1 and phased[1].color.b == 1, "phase 50: the first lamp cyan")
+check(same(phased[4].color, rainbow[1].color) and same(phased[1].color, rainbow[4].color), "phase 50: half a cycle (3 lamps) along")
+-- Every cyclic map closes up: the end of a cycle is its start, and nearby colours are near
+for _, name in ipairs(lamp_def.CYCLIC) do
+    local a, b = lamp_def.cyclic(name, 0), lamp_def.cyclic(name, 1 - 1e-9)
+    local function step(c, d) return math.max(math.abs(c.r - d.r), math.abs(c.g - d.g), math.abs(c.b - d.b)) end
+    local inside = 0
+    for i = 0, 98 do inside = math.max(inside, step(lamp_def.cyclic(name, i / 100), lamp_def.cyclic(name, (i + 1) / 100))) end
+    local seam = step(lamp_def.cyclic(name, 0.99), lamp_def.cyclic(name, 1))
+    check(step(a, b) < 0.01 and seam <= inside + 1e-9 and inside < 0.2,
+        "cyclic " .. name .. ": no seam (step there " .. string.format("%.3f", seam) .. ", largest elsewhere " .. string.format("%.3f", inside) .. ")")
+end
+-- (there and back: halfway is the sequential map's end)
+local viridis_end = lamp_def.stretched("viridis", 1)
+check(same(lamp_def.cyclic("viridis", 0.5), viridis_end) and same(lamp_def.cyclic("viridis", 0), lamp_def.stretched("viridis", 0)), "cyclic viridis: there and back")
+
+-- Stretched colormaps: once over the whole curve, not repeating
+local stretched_plan = of_layer(lamps("stretched", { stretched_colormap = "plasma", cycle_length = 8 }), 1)
+check(#stretched_plan > 10, "stretched: lamps (" .. #stretched_plan .. ")")
+local stretch_ok = true
+for i, e in ipairs(stretched_plan) do
+    -- (a straight 60-tile line: lamp i aimed at (i - 1) * 4 tiles)
+    if not same(e.color, lamp_def.stretched("plasma", math.min(1, (i - 1) * 4 / 60))) then stretch_ok = false end
+end
+check(stretch_ok, "stretched: each lamp's colour from how far along the curve it is")
+check(same(stretched_plan[1].color, lamp_def.stretched("plasma", 0)), "stretched: the first lamp at the map's start")
+local last = stretched_plan[#stretched_plan].color
+check(same(last, lamp_def.stretched("plasma", 1)) or #stretched_plan * 4 > 56, "stretched: the last lamp near the map's end")
+check(not same(stretched_plan[1].color, stretched_plan[#stretched_plan].color), "stretched: no repeat (cycle length ignored)")
+-- Every stretched map runs from its start to its end without jumps
+for _, name in ipairs(lamp_def.STRETCHED) do
+    local jump = 0
+    for i = 0, 99 do
+        local c, d = lamp_def.stretched(name, i / 100), lamp_def.stretched(name, (i + 1) / 100)
+        jump = math.max(jump, math.abs(c.r - d.r), math.abs(c.g - d.g), math.abs(c.b - d.b))
+    end
+    check(jump < 0.1, "stretched " .. name .. ": smooth (largest step " .. string.format("%.3f", jump) .. ")")
+end
+-- A side layer on a bend: along still runs 0 to (nearly) 1
+local bend = { { x = 0.5, y = 0.5 }, { x = 30.5, y = 0.5 }, { x = 30.5, y = 30.5 } }
+local bent = of_layer(helpers.plan(bend, { [0] = wall0, [1] = { idx = 1, type = "lamp", name = "lamp", quality = "normal",
+    size = 1, offset = 0, spacing = 4, color = "stretched", stretched_colormap = "viridis" } }), 1)
+local bent_last = bent[#bent].color
+local function dist(a, b) return math.abs(a.r - b.r) + math.abs(a.g - b.g) + math.abs(a.b - b.b) end
+check(dist(bent_last, lamp_def.stretched("viridis", 1)) < dist(bent_last, lamp_def.stretched("viridis", 0.8)), "stretched on a bend: the last lamp near the end")
+
+-- The colour preview: the RGB colour, the first lamps of a cycle, or the whole stretched map
+local preview_field
+for _, f in ipairs(lamp_def.fields) do if f.name == "color_preview" then preview_field = f end end
+local one = preview_field.colors({ color = "rgb", color_red = 255, color_green = 51, color_blue = 0 })
+check(#one == 1 and one[1].r == 1 and one[1].g == 0.2 and one[1].b == 0, "preview: the RGB colour")
+local white_preview = preview_field.colors({ color = "rgb" })
+check(#white_preview == 1 and white_preview[1].r == 1 and white_preview[1].g == 1 and white_preview[1].b == 1, "preview: white when unset")
+--- Whether the preview shows the planned lamps' colours, in order.
+local function preview_matches(layer, planned)
+    local strip = preview_field.colors(layer)
+    if #strip ~= lamp_def.PREVIEW_SEGMENTS then return false end
+    for i = 1, math.min(#strip, #planned) do
+        if not same(strip[i], planned[i].color) then return false end
+    end
+    return true
+end
+check(preview_matches({ color = "cyclic", cyclic_colormap = "rainbow", cycle_length = 24, spacing = 4 }, rainbow), "preview: the planned lamps' colours")
+check(preview_matches({ color = "cyclic", cyclic_colormap = "rainbow", cycle_length = 24, spacing = 4, cycle_phase = 50 }, phased), "preview: with the phase")
+local twilight_plan = of_layer(lamps("cyclic", { cyclic_colormap = "twilight", cycle_length = 40 }), 1)
+check(preview_matches({ color = "cyclic", cyclic_colormap = "twilight", cycle_length = 40, spacing = 4 }, twilight_plan), "preview: another cyclic map")
+local long_strip = preview_field.colors({ color = "cyclic", cyclic_colormap = "rainbow", cycle_length = 512, spacing = 4 })
+check(#long_strip == lamp_def.PREVIEW_SEGMENTS and long_strip[#long_strip].r > 0.9 and long_strip[#long_strip].b == 0, "preview: a long cycle shows only its start (red to yellow over 92 tiles)")
+local stretched_strip = preview_field.colors({ color = "stretched", stretched_colormap = "plasma" })
+check(#stretched_strip == lamp_def.PREVIEW_SEGMENTS and same(stretched_strip[1], lamp_def.stretched("plasma", 0))
+    and same(stretched_strip[#stretched_strip], lamp_def.stretched("plasma", 1)), "preview: the whole stretched map, start to end")
+
+-- Ammo requests spread over the stacks, at most a stack each (scripts/build/insert_plan.lua)
+do
+    local saved_prototypes, saved_defines = prototypes, defines
+    prototypes = {
+        item = { shell = { stack_size = 10 }, ["artillery-shell"] = { stack_size = 1 } },
+        entity = { gun = { type = "ammo-turret" }, artillery = { type = "artillery-turret", ammo_stack_limit = 15 } },
+    }
+    defines = { inventory = { turret_ammo = 9, artillery_turret_ammo = 8 } }
+    local insert_plan = require("scripts.build.insert_plan")
+    local function places(plans)
+        local out = {}
+        for _, at in ipairs(plans[1] and plans[1].items.in_inventory or {}) do out[#out + 1] = at.stack .. ":" .. at.count end
+        return table.concat(out, " ")
+    end
+    check(places(insert_plan.ammo("gun", { name = "shell", quality = "normal", count = 25, inventory = "turret_ammo" })) == "0:10 1:10 2:5", "25 shells in stacks of 10")
+    check(insert_plan.stack_size("artillery", "artillery-shell") == 15 and insert_plan.stack_size("gun", "shell") == 10, "artillery: its ammo_stack_limit, not the shell's stack of 1")
+    check(places(insert_plan.ammo("artillery", { name = "artillery-shell", quality = "normal", count = 15, inventory = "artillery_turret_ammo" })) == "0:15", "15 artillery shells in its one slot")
+    check(places(insert_plan.spread("shell", "normal", 9, 12, 10, { 0, 4, 10 })) == "1:4 2:8", "topping up: only where there's room")
+    check(places(insert_plan.spread("shell", "normal", 9, 30, 10, { 3 })) == "0:3", "no more than fits")
+    check(#insert_plan.spread("shell", "normal", 9, 0, 10) == 0, "nothing: no plan")
+    prototypes, defines = saved_prototypes, saved_defines
+end
 
 -- Pump spacing stops at the pipeline extent, less the pump
 local pipe_def = registry.types["pipe"]

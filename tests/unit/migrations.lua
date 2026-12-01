@@ -30,6 +30,7 @@ prototypes = {
         },
         ["laser-turret"] = { type = "electric-turret", tile_width = 2, tile_height = 2, electric_energy_source_prototype = {} },
         ["gate"] = { type = "gate", name = "gate", tile_width = 1, tile_height = 1 },
+        ["small-lamp"] = { type = "lamp", tile_width = 1, tile_height = 1, electric_energy_source_prototype = {} },
     },
     get_entity_filtered = function() return {} end,
     tile = {},
@@ -57,7 +58,7 @@ local function load_save()
     check(storage.rebuild_needed == nil, "rebuilt once")
 end
 
-check(#FILES == 1 and FILES[1] == "0.2.0.lua", "only the 0.1 -> 0.2 migration ships: " .. table.concat(FILES, " "))
+check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua", "the shipped migrations: " .. table.concat(FILES, " "))
 
 -- When a release changes the storage layout (schema N -> N+1), add its file to
 -- migrations/ (named after that release) and a case here:
@@ -74,6 +75,36 @@ load_save()
 check(storage.schema_version == state.SCHEMA_VERSION and next(storage.controllers) == nil, "0.1 data discarded")
 check(storage.curve_projectors == nil, "0.1 tables removed")
 check(cleared > 0 and destroyed == 1, "0.1 drawings and window removed")
+
+-- 9 -> 10: lamp layers' named colours become RGB (0..255), "default" white; the
+-- rainbow becomes the cyclic colormap "rainbow", its length the cycle length
+do
+    local function lamp(idx, color)
+        return { idx = idx, type = "lamp", name = "small-lamp", placed_by = "small-lamp", quality = "normal", size = 1,
+            offset = 0, spacing = 6, color = color, rainbow_length = 40 }
+    end
+    storage = {}
+    state.init()
+    storage.controllers[1] = state.new_controller()
+    storage.controllers[1].presets = { {
+        name = "lamps",
+        layers = { [0] = lamp(0, "red"), [1] = lamp(1, "default"), [-1] = lamp(-1, "rainbow"), [2] = lamp(2, "sky") },
+    } }
+    storage.controllers[1].ui.preset_index = 1
+    storage.controllers[1].ui.editing = { idx = 2, backup = lamp(2, "crimson") }
+    storage.schema_version = 9
+    load_save()
+    local layers = storage.controllers[1].presets[1].layers
+    local function rgb(layer) return string.format("%s %s,%s,%s", layer.color, layer.color_red, layer.color_green, layer.color_blue) end
+    check(storage.schema_version == state.SCHEMA_VERSION, "9 -> 10: at the current version")
+    check(rgb(layers[0]) == "rgb 255,26,26", "9 -> 10: red as RGB: " .. rgb(layers[0]))
+    check(rgb(layers[1]) == "rgb 255,255,255", "9 -> 10: the lamp's own colour as white: " .. rgb(layers[1]))
+    check(rgb(layers[2]) == "rgb 89,179,255", "9 -> 10: sky blue as RGB: " .. rgb(layers[2]))
+    check(layers[-1].type == "lamp" and layers[-1].color == "cyclic" and layers[-1].cyclic_colormap == "rainbow"
+        and layers[-1].cycle_length == 40 and layers[-1].cycle_phase == 0, "9 -> 10: the rainbow as a cyclic colormap")
+    check(layers[-1].rainbow_length == nil and layers[0].rainbow_length == nil, "9 -> 10: rainbow_length gone")
+    check(layers[0].spacing == 6 and layers[0].always_on ~= true, "9 -> 10: the rest kept, not always on")
+end
 
 -- New game: on_init, then the game runs every migration file. Nothing may change.
 storage = {}

@@ -11,6 +11,10 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 ## Adapt to the world
 ![A wall with flamethrower turrets, guarding a coal patch](images/fluid-turret-wall.png "A flamethrower wall")
 
+## Express yourself!
+
+![A spiral of rainbow lamps](images/rainbow-spiral.png "A rainbow spiral")
+
 ## Go nuts!
 ![A double-track railway with poles alongside](images/railway.png "A railway")
 

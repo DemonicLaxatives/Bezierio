@@ -49,3 +49,17 @@ styles.bezierio_point_chip = {
   padding = 0,
   font = "default-bold",
 }
+
+-- A colour swatch in the layer settings window (lamp colour preview): a full
+-- progress bar, flat white so that its colour (set at runtime) shows as it is.
+styles.bezierio_swatch = {
+  type = "progressbar_style",
+  parent = "progressbar",
+  minimal_width = 1,
+  natural_width = 1,
+  height = 20,
+  bar_width = 20,
+  color = { 1, 1, 1 },
+  bar = { filename = "__Bezierio__/graphics/icons/swatch.png", position = { 16, 16 }, size = 1 },
+  bar_background = { filename = "__Bezierio__/graphics/icons/swatch.png", position = { 0, 0 }, size = 1 },
+}

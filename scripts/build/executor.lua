@@ -8,6 +8,9 @@ local undo = require("scripts.build.undo")
 local wires = require("scripts.build.wires")
 local cover = require("scripts.build.cover")
 local rails = require("scripts.build.rails")
+local debug = require("scripts.debug")
+local state = require("scripts.state")
+local insert_plan = require("scripts.build.insert_plan")
 
 local lib = {}
 
@@ -25,7 +28,7 @@ local lib = {}
 --- @field matching_tile_ghost fun(job: BuildJob, player: LuaPlayer, ghost: LuaEntity): "existing"|nil
 --- @field place_tile fun(job: BuildJob, player: LuaPlayer, tile: PlannedTile, undo_index: integer)
 --- @field flush fun(job: BuildJob, player: LuaPlayer, undo_index: integer)
---- @field matching_entity_ghost fun(job: BuildJob, player: LuaPlayer, ghost: LuaEntity, entity: PlannedEntity): "placed"|"existing", LuaEntity|nil  # the entity revived from it
+--- @field matching_entity_ghost fun(job: BuildJob, player: LuaPlayer, ghost: LuaEntity, entity: PlannedEntity): "placed"|"existing", LuaEntity|nil  # the entity revived from it (already turned and set up as planned)
 --- @field clear fun(job: BuildJob, player: LuaPlayer, obstacle: LuaEntity, undo_index: integer)
 --- @field create_entity fun(job: BuildJob, player: LuaPlayer, entity: PlannedEntity, undo_index: integer): LuaEntity|nil
 --- @field place_cover fun(job: BuildJob, player: LuaPlayer, cell: {x: integer, y: integer, tile: string}, undo_index: integer)  # at once, before what goes on it
@@ -42,6 +45,7 @@ lib.COST = { tile = 3, entity = 6, wire = 4 }
 --- @class BuildResult
 --- @field placed integer
 --- @field existing integer
+--- @field updated integer  # already there, turned or given the planned settings
 --- @field blocked integer
 --- @field covered integer|nil  # cover tiles laid
 
@@ -73,31 +77,13 @@ for _, t in ipairs({
     "highlight-box", "speech-bubble",
 }) do IGNORED_IN_THE_WAY[t] = true end
 
---- Types whose way round matters for "already there": a belt facing the other way
---- isn't the planned belt. (Not rails: the game folds opposite directions together.)
-local DIRECTED = {
-    ["transport-belt"] = true, ["underground-belt"] = true, ["pipe-to-ground"] = true,
-    ["pump"] = true, ["inserter"] = true,
-}
-
---- Does what's there (an entity or ghost of the planned name) face the planned way?
---- @param found LuaEntity
---- @param entity PlannedEntity
---- @param kind string  # the prototype type
---- @return boolean
-local function same_way(found, entity, kind)
-    if not DIRECTED[kind] or entity.direction == nil then return true end
-    if found.direction ~= entity.direction then return false end
-    if entity.belt_type and kind == "underground-belt" and found.belt_to_ground_type ~= entity.belt_type then
-        return false
-    end
-    return true
-end
-
---- Players in the map editor or with cheat mode get real entities, not ghosts.
+--- Players in the map editor or with cheat mode get real entities, not ghosts
+--- (unless, in debug mode, their Ghosts only setting asks for ghosts anyway, for
+--- testing ghost builds).
 --- @param player LuaPlayer
 --- @return boolean
 function lib.builds_instantly(player)
+    if debug.debug and state.setting(player.index, "ghosts_only") then return false end
     return player.cheat_mode
         or player.controller_type == defines.controllers.editor
         or player.physical_controller_type == defines.controllers.editor
@@ -123,7 +109,7 @@ function lib.new_job(player, plan, mode, cover_tiles)
         chain_cursor = 1,
         tile_batch = {},
         undo = {},
-        result = { placed = 0, existing = 0, blocked = 0, covered = 0 },
+        result = { placed = 0, existing = 0, updated = 0, blocked = 0, covered = 0 },
         cover_tiles = cover_tiles,
     }
 end
@@ -284,6 +270,237 @@ end
 --- @param other LuaEntity
 local function is_own(job, other)
     return job.own ~= nil and other.unit_number ~= nil and job.own[other.unit_number] == true
+end
+
+-- What's already there -----------------------------------------------------------
+-- An entity or ghost of the planned name where one is planned is built over: turned
+-- the planned way and given the planned settings, free and at once in every mode
+-- (as a player rotating it or pasting settings onto it).
+
+--- Does what's there (an entity or ghost of the planned name) face the planned way?
+--- Not compared: track (the game folds opposite directions together, and a signal's
+--- way is its side of the rail) and what can't turn. Planned north is nil.
+--- @param found LuaEntity
+--- @param entity PlannedEntity
+--- @param prototype LuaEntityPrototype
+--- @return boolean
+local function same_way(found, entity, prototype)
+    local kind = prototype.type
+    if IS_TRACK[kind] or not prototype.supports_direction then return true end
+    if found.direction ~= (entity.direction or 0) then return false end
+    if entity.belt_type and kind == "underground-belt" and found.belt_to_ground_type ~= entity.belt_type then
+        return false
+    end
+    return true
+end
+
+--- Turn what's there the planned way, in place. Only where it keeps its cells:
+--- square ones, or a half turn of others (a flamethrower). Underground belts turn
+--- as the player turns them (they don't take a direction): in <-> out and the other
+--- way round, the pair with them, so only when that is the planned way. Anything
+--- that doesn't end up the planned way is left as it was.
+--- @param found LuaEntity
+--- @param entity PlannedEntity
+--- @param prototype LuaEntityPrototype
+--- @return boolean|nil  # true: turned; false: already right; nil: can't be turned so
+local function turn(found, entity, prototype)
+    if same_way(found, entity, prototype) then return false end
+    local want = entity.direction or 0
+    local before = found.direction
+    local half_turn = (before - want) % 16 == 8
+    if prototype.tile_width ~= prototype.tile_height and not half_turn then return nil end
+    if prototype.type == "underground-belt" then
+        local flips = entity.belt_type ~= nil and found.belt_to_ground_type ~= entity.belt_type
+        if not (flips and half_turn) then return nil end
+        found.rotate()
+        if same_way(found, entity, prototype) then return true end
+        found.rotate() -- (back: rotating an underground belt twice undoes it)
+        return nil
+    end
+    found.direction = want --[[@as defines.direction]]
+    if same_way(found, entity, prototype) then return true end
+    found.direction = before
+    return nil
+end
+
+--- Remove a ghost a build replaces, in the build's undo item (undoing the build
+--- brings it back).
+--- @param job BuildJob
+--- @param player LuaPlayer
+--- @param ghost LuaEntity
+--- @param undo_index integer
+local function remove_ghost(job, player, ghost, undo_index)
+    ghost.destroy { player = player, undo_index = undo_index }
+end
+
+--- Turret types with a targeting priority list.
+local PRIORITISED = { ["ammo-turret"] = true, ["fluid-turret"] = true, ["electric-turret"] = true }
+
+--- Close enough to count as the same colour (a step of the 0..255 sliders is 1/255).
+--- @param a Color|nil
+--- @param b Color|nil
+--- @return boolean
+local function same_color(a, b)
+    if not (a and b) then return a == b end
+    local function c(x, k) return x[k] or x[k == "r" and 1 or k == "g" and 2 or 3] or 0 end
+    for _, k in ipairs({ "r", "g", "b" }) do
+        if math.abs(c(a, k) - c(b, k)) > 0.5 / 255 then return false end
+    end
+    return true
+end
+
+--- A ghost's colour can't be read or changed (2.1: writes are ignored), so lamp
+--- ghosts this mod makes carry their colour in a tag. Does this ghost have the
+--- planned one? (Untagged ones, made otherwise: unknown, so no.)
+--- @param ghost LuaEntity
+--- @param entity PlannedEntity
+--- @return boolean
+local function ghost_color_ok(ghost, entity)
+    if not entity.color then return true end
+    local tags = ghost.tags
+    return tags ~= nil and same_color(tags.bezierio_color --[[@as Color?]], entity.color)
+end
+
+--- Paste the planned settings onto what's there: a lamp's colour (not on ghosts,
+--- see ghost_color_ok) and always on; a turret's targeting priorities, artillery's
+--- auto targeting. (Its ammo: reload.)
+--- @param found LuaEntity
+--- @param entity PlannedEntity
+--- @param kind string  # the planned prototype's type
+--- @return boolean changed
+local function configure(found, entity, kind)
+    local changed = false
+    if kind == "lamp" then
+        if entity.color and found.type ~= "entity-ghost" and not same_color(found.color, entity.color) then
+            found.color = entity.color
+            changed = true
+        end
+        local on = entity.always_on == true
+        if found.always_on ~= on then
+            found.always_on = on
+            changed = true
+        end
+    elseif PRIORITISED[kind] then
+        local want = entity.priority_targets or {}
+        local have = found.priority_targets or {}
+        local differs = #want ~= #have
+        for i = 1, #want do
+            if not differs and have[i].name ~= want[i] then differs = true end
+        end
+        if differs then
+            -- (the slots past the planned list cleared from the end, in case clearing
+            -- one closes the gap; then the list itself)
+            for i = math.max(#want, #have), #want + 1, -1 do found.set_priority_target(i, nil) end
+            for i = 1, #want do found.set_priority_target(i, want[i]) end
+            changed = true
+        end
+        local only = entity.ignore_unprioritised == true
+        if found.ignore_unprioritised_targets ~= only then
+            found.ignore_unprioritised_targets = only
+            changed = true
+        end
+    elseif kind == "artillery-turret" then
+        local auto = entity.auto_targeting ~= false
+        if found.artillery_auto_targeting ~= auto then
+            found.artillery_auto_targeting = auto
+            changed = true
+        end
+    end
+    return changed
+end
+
+--- A plan to remove `count` items from one stack of an inventory.
+--- @param name string
+--- @param quality string
+--- @param inventory defines.inventory
+--- @param stack integer  # 0-based
+--- @param count integer
+--- @return BlueprintInsertPlan
+local function stack_plan(name, quality, inventory, stack, count)
+    return { id = { name = name, quality = quality }, items = { in_inventory = { { inventory = inventory, stack = stack, count = count } } } }
+end
+
+--- What some insert plans move, item by item, as a comparable string.
+--- @param plans BlueprintInsertPlan[]|nil
+--- @return string
+local function plans_key(plans)
+    local totals, keys = {}, {}
+    for _, plan in ipairs(plans or {}) do
+        local id = plan.id --[[@as any]] -- (names or prototypes, quality optional)
+        local key = (type(id.name) == "string" and id.name or id.name.name) .. "/" ..
+            (id.quality == nil and "normal" or type(id.quality) == "string" and id.quality or id.quality.name)
+        for _, at in ipairs(plan.items and plan.items.in_inventory or {}) do
+            if not totals[key] then keys[#keys + 1] = key end
+            totals[key] = (totals[key] or 0) + (at.count or 1)
+        end
+    end
+    table.sort(keys)
+    for i, key in ipairs(keys) do keys[i] = key .. "=" .. totals[key] end
+    return table.concat(keys, ",")
+end
+
+--- The planned ammo onto a turret that's already there. A ghost gets it as its
+--- insert plan. A built turret is topped up to the planned count (more of that
+--- ammo stays), and ammo of another kind in it comes out: at once when building
+--- instantly, otherwise asked of the robots (an item request proxy, replacing one
+--- that asked for something else).
+--- @param job BuildJob
+--- @param player LuaPlayer
+--- @param found LuaEntity
+--- @param entity PlannedEntity
+--- @return boolean changed
+local function reload(job, player, found, entity)
+    local ammo = entity.ammo
+    if not ammo then return false end
+    local inventory = defines.inventory[ammo.inventory]
+    if found.type == "entity-ghost" then
+        local plan = insert_plan.ammo(entity.name, ammo)
+        if plans_key(found.insert_plan) == plans_key(plan) then return false end
+        found.insert_plan = plan
+        return true
+    end
+    local contents = found.get_inventory(inventory)
+    if not contents then return false end
+    -- (rooms: what each stack can still take of the planned ammo, once other ammo is out)
+    local stack_size = insert_plan.stack_size(entity.name, ammo.name)
+    local have, other, rooms = 0, {}, {}
+    for i = 1, #contents do
+        local stack = contents[i]
+        rooms[i] = stack_size
+        if stack.valid_for_read then
+            if stack.name == ammo.name and stack.quality.name == ammo.quality then
+                have = have + stack.count
+                rooms[i] = math.max(0, stack_size - stack.count)
+            else
+                other[#other + 1] = { slot = i, name = stack.name, quality = stack.quality.name, count = stack.count }
+            end
+        end
+    end
+    local need = ammo.count - have
+    if job.output == "instant" then
+        -- (a request left from a ghost build is done with: the ammo is loaded here)
+        local proxy = found.item_request_proxy
+        if proxy then proxy.destroy() end
+        for _, o in ipairs(other) do contents[o.slot].clear() end
+        if need > 0 then found.insert { name = ammo.name, quality = ammo.quality, count = need } end
+        return proxy ~= nil or #other > 0 or need > 0
+    end
+    local insert = need > 0 and insert_plan.spread(ammo.name, ammo.quality, inventory, need, stack_size, rooms) or {}
+    local removal = {}
+    for _, o in ipairs(other) do removal[#removal + 1] = stack_plan(o.name, o.quality, inventory, o.slot - 1, o.count) end
+    local proxy = found.item_request_proxy
+    if proxy and plans_key(proxy.insert_plan) == plans_key(insert) and plans_key(proxy.removal_plan) == plans_key(removal) then
+        return false
+    end
+    if proxy then proxy.destroy() end
+    if #insert == 0 and #removal == 0 then return proxy ~= nil end
+    with_undo(job, player, function(_, p, target, undo_index)
+        job.surface.create_entity {
+            name = "item-request-proxy", position = target.position, force = target.force, target = target,
+            modules = insert, removal_plan = removal, player = p, undo_index = undo_index,
+        }
+    end, found)
+    return true
 end
 
 --- A wall planned where a straight rail crosses: the gate to build instead, if one
@@ -474,13 +691,22 @@ local function build_entity(job, player, output, entity)
     end
     local position = entity.position
 
-    -- Facing another way: in the way (the placement check may not say so: belts
-    -- can be placed over belts), replaced by super force.
+    -- Already there: our force's is turned the planned way and given the planned
+    -- settings, free and at once in any mode. One that can't be turned so (or
+    -- another force's, facing another way) is in the way (the placement check may
+    -- not say so: belts can be placed over belts), replaced by super force.
+    local planned_type = prototype.type
     local found = surface.find_entity(entity.name, position)
-    if found and same_way(found, entity, prototype.type) then
-        result.existing = result.existing + 1
-        return
-    elseif found then
+    if found then
+        local ours = found.force == force and not is_own(job, found)
+        local turned
+        if ours then turned = turn(found, entity, prototype) elseif same_way(found, entity, prototype) then turned = false end
+        if turned ~= nil then
+            local configured = ours and configure(found, entity, planned_type)
+            local reloaded = ours and reload(job, player, found, entity)
+            if turned or configured or reloaded then result.updated = result.updated + 1 else result.existing = result.existing + 1 end
+            return
+        end
         if job.mode ~= "superforced" or is_own(job, found) or found.force ~= force then
             result.blocked = result.blocked + 1
             return
@@ -488,17 +714,30 @@ local function build_entity(job, player, output, entity)
         with_undo(job, player, output.clear, found)
     end
     local ghost = surface.find_entities_filtered { ghost_name = entity.name, position = position, limit = 1 }[1]
-    if ghost and same_way(ghost, entity, prototype.type) then
-        local outcome, revived = output.matching_entity_ghost(job, player, ghost, entity)
-        if revived then own(job, revived) end
-        result[outcome] = result[outcome] + 1
-        return
-    elseif ghost then
-        if job.mode ~= "superforced" or ghost.force ~= force then
+    if ghost then
+        local ours = ghost.force == force
+        local turned
+        if ours then turned = turn(ghost, entity, prototype) elseif same_way(ghost, entity, prototype) then turned = false end
+        if turned ~= nil and (not ours or ghost_color_ok(ghost, entity)) then
+            local configured = ours and configure(ghost, entity, planned_type)
+            configured = (ours and reload(job, player, ghost, entity)) or configured
+            local outcome, revived = output.matching_entity_ghost(job, player, ghost, entity)
+            if revived then
+                own(job, revived)
+                if ours then configure(revived, entity, planned_type) end
+            end
+            if outcome == "existing" and (turned or configured) then outcome = "updated" end
+            result[outcome] = result[outcome] + 1
+            return
+        elseif turned ~= nil then
+            -- In another colour, which a ghost doesn't take: a new ghost instead (free).
+            with_undo(job, player, remove_ghost, ghost)
+        elseif job.mode ~= "superforced" or not ours then
             result.blocked = result.blocked + 1
             return
+        else
+            with_undo(job, player, remove_ghost, ghost)
         end
-        ghost.destroy()
     end
 
     local area = obstacle_area(prototype, entity)

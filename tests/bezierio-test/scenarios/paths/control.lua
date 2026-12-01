@@ -81,47 +81,87 @@ step("real belts flow, undergrounds pair up", function(player)
   check(#belts + #undergrounds == planned, "everything planned was built: " .. (#belts + #undergrounds) .. "/" .. planned)
 end)
 
-step("a belt turned round isn't counted as built", function(player)
-  local s = player.surface
+--- Turn some of what was built: a belt half round, a belt a quarter round, an
+--- underground pair (in <-> out, as the player turns it).
+local function turn_some(s)
+  local half, quarter, under
   for _, e in pairs(dev("plan", P).entities) do
-    if e.name == "transport-belt" then storage.turned = e break end
+    if e.name == "transport-belt" and not half then half = e
+    elseif e.name == "transport-belt" and not quarter and (e.direction or 0) % 4 == 0 then quarter = e
+    elseif e.name == "underground-belt" and not under then under = e end
   end
-  local belt = s.find_entity("transport-belt", storage.turned.position)
-  belt.direction = (storage.turned.direction + 8) % 16
-  storage.belt_count = s.count_entities_filtered { name = "transport-belt" }
+  storage.turned = { half, quarter, under }
+  s.find_entity("transport-belt", half.position).direction = ((half.direction or 0) + 8) % 16
+  s.find_entity("transport-belt", quarter.position).direction = ((quarter.direction or 0) + 4) % 16
+  check(s.find_entity("underground-belt", under.position).rotate(), "underground turned")
+  storage.belt_count = s.count_entities_filtered { name = { "transport-belt", "underground-belt" } }
+end
+
+--- Everything turned faces the planned way again, nothing else built or removed.
+local function check_turned_back(s, label)
+  for _, e in pairs(storage.turned) do
+    local found = s.find_entity(e.name, e.position)
+    check(found and found.direction == (e.direction or 0), label .. ": " .. e.name .. " at " .. e.position.x .. "," .. e.position.y .. " faces the planned way")
+    if e.belt_type then check(found.belt_to_ground_type == e.belt_type, label .. ": underground " .. e.belt_type .. " again") end
+    check(not found.to_be_deconstructed(), label .. ": not marked for deconstruction")
+  end
+  check(s.count_entities_filtered { name = { "transport-belt", "underground-belt" } } == storage.belt_count, label .. ": the same belts")
+  check(#s.find_entities_filtered { type = "entity-ghost" } == 0, label .. ": no ghosts")
+end
+
+step("belts turned round, then built over (instant)", function(player)
+  turn_some(player.surface)
   dev("click", P, "build")
 end, "idle")
 
-step("... a normal build leaves it", function(player)
+step("... a normal build turns them back in place", function(player)
   local s = player.surface
-  local belt = s.find_entity("transport-belt", storage.turned.position)
-  check(belt and belt.direction ~= storage.turned.direction, "left facing the other way")
-  check(s.count_entities_filtered { name = "transport-belt" } == storage.belt_count, "nothing else built")
-  dev("click", P, "super_build")
-end, "idle")
-
-step("... super force turns it back", function(player)
-  local s = player.surface
-  local belt = s.find_entity("transport-belt", storage.turned.position)
-  check(belt and belt.direction == storage.turned.direction, "facing the planned way")
-  check(s.count_entities_filtered { name = "transport-belt" } == storage.belt_count, "the same belts")
-  -- with ghosts: marked for deconstruction, a ghost facing the planned way
+  check_turned_back(s, "instant")
+  -- with ghosts: still turned in place, at once (rotating is free)
   player.cheat_mode = false
-  belt.direction = (storage.turned.direction + 8) % 16
-  dev("click", P, "super_build")
+  turn_some(s)
+  dev("click", P, "build")
 end, "idle")
 
-step("... with ghosts: replaced by a ghost", function(player)
-  local s = player.surface
-  local belt = s.find_entity("transport-belt", storage.turned.position)
-  local ghost = s.find_entities_filtered { ghost_name = "transport-belt", position = storage.turned.position, limit = 1 }[1]
-  check(belt and belt.to_be_deconstructed(), "the turned belt is marked for deconstruction")
-  check(ghost and ghost.direction == storage.turned.direction, "a ghost facing the planned way")
-  check(#s.find_entities_filtered { type = "entity-ghost" } == 1, "no other ghosts")
-  if ghost then ghost.destroy() end
-  belt.cancel_deconstruction(player.force)
-  belt.direction = storage.turned.direction
+step("... with ghosts too", function(player)
+  check_turned_back(player.surface, "ghost build")
   player.cheat_mode = true
+  -- An underground the right kind (in or out) but facing back: rotating can't make
+  -- it the planned one (it'd swap in and out), so it's left exactly as it is.
+  local s = player.surface
+  local u
+  for _, e in pairs(dev("plan", P).entities) do
+    if e.name == "underground-belt" then u = e break end
+  end
+  storage.backwards = u
+  s.find_entity("underground-belt", u.position).destroy()
+  local odd = s.create_entity { name = "underground-belt", position = u.position, direction = ((u.direction or 0) + 8) % 16, type = u.belt_type, force = player.force }
+  local partner = odd.underground_belt_neighbour
+  storage.odd = { unit = odd.unit_number, direction = odd.direction, type = odd.belt_to_ground_type }
+  storage.odd_partner = partner and { unit = partner.unit_number, direction = partner.direction, type = partner.belt_to_ground_type, position = partner.position } or nil
+  dev("click", P, "build")
+end, "idle")
+
+step("... an underground that can't be turned so is left alone", function(player)
+  local s = player.surface
+  local u = storage.backwards
+  local odd = s.find_entity("underground-belt", u.position)
+  check(odd and odd.unit_number == storage.odd.unit and odd.direction == storage.odd.direction and odd.belt_to_ground_type == storage.odd.type,
+    "not rotated: " .. (odd and (odd.belt_to_ground_type .. " " .. odd.direction) or "gone"))
+  local p = storage.odd_partner
+  if p then
+    local partner = s.find_entity("underground-belt", p.position)
+    check(partner and partner.unit_number == p.unit and partner.direction == p.direction and partner.belt_to_ground_type == p.type, "its pair not rotated either")
+  end
+  -- (the planned one back, for what follows)
+  odd.destroy()
+  dev("click", P, "build")
+end, "idle")
+
+step("... and the planned one built in its place", function(player)
+  local u = storage.backwards
+  local back = player.surface.find_entity("underground-belt", u.position)
+  check(back and back.direction == (u.direction or 0) and back.belt_to_ground_type == u.belt_type, "the planned underground")
 end)
 
 step("real pipes: two networks, split by the pumps", function(player)
@@ -193,6 +233,35 @@ step("1x3 pumps join their lines", function(player)
   local segments = 0
   for _ in pairs(ids) do segments = segments + 1 end
   check(segments == 2 + #pumps, "pipe segments: 2 lines + 1 per pump = " .. (2 + #pumps) .. ", got " .. segments)
+  -- Debug mode's Ghosts only: ghosts although cheat mode would build at once
+  clear_all(s)
+  dev("click", P, "settings_button")
+  -- (offered only in debug mode, scripts/debug.lua; a release build skips this)
+  storage.ghosts_only = el(player, "setting_ghosts_only") ~= nil
+  if storage.ghosts_only then dev("set_checked", P, "setting_ghosts_only", true) end
+  dev("click", P, "settings_button")
+  if not storage.ghosts_only then log("ghosts only: not in debug mode, skipped") return end
+  dev("click", P, "build")
+end, "idle")
+
+step("ghosts only: ghosts in cheat mode", function(player)
+  local s = player.surface
+  if not storage.ghosts_only then return end
+  check(player.cheat_mode, "still in cheat mode")
+  check(#s.find_entities_filtered { ghost_name = "transport-belt" } > 50, "belt ghosts")
+  check(s.count_entities_filtered { name = { "transport-belt", "pipe" } } == 0, "no real belts or pipes")
+  -- off again: built at once
+  clear_all(s)
+  dev("click", P, "settings_button")
+  dev("set_checked", P, "setting_ghosts_only", false)
+  dev("click", P, "settings_button")
+  dev("click", P, "build")
+end, "idle")
+
+step("... off again: built at once", function(player)
+  local s = player.surface
+  if not storage.ghosts_only then player.cheat_mode = false return end
+  check(s.count_entities_filtered { name = "transport-belt" } > 50 and #s.find_entities_filtered { type = "entity-ghost" } == 0, "real belts, no ghosts")
   player.cheat_mode = false
 end)
 

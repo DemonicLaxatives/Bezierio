@@ -120,8 +120,9 @@ end
 --- @field blueprint_source boolean    # blueprints carry the curve and preset
 --- @field cover_tiles string[]|nil    # cover items for force builds, in order (build/cover.lua)
 --- @field draw_on_map boolean         # the curve and the warning marks are drawn on the map too (draw.render_modes)
+--- @field ghosts_only boolean         # debug mode only: ghosts even in the map editor and cheat mode (executor.builds_instantly)
 --- (cover_tiles: none set means each tile's own default cover, build/cover.lua)
-lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true }
+lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, ghosts_only = false }
 
 --- A player's setting (its default if never set).
 --- @param player_index integer
@@ -166,7 +167,7 @@ end
 --- The game doesn't raise on_configuration_changed when it only applied
 --- migrations (2.1.24, mod version unchanged), so `rebuild_needed` makes the next
 --- access do what on_configuration_changed does (lib.ensure_rebuilt).
-lib.SCHEMA_VERSION = 9
+lib.SCHEMA_VERSION = 10
 
 --- Bézierio's windows (the main one, settings, a layer's settings, import / export).
 local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window" }

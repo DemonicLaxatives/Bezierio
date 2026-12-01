@@ -14,7 +14,7 @@ return {
     output = "entity",
     priority = 50,
     fields = {
-        common.spacing(function() return 20 end),
+        common.turret_spacing,
         common.facing,
         common.priority_targets,
         common.ignore_unprioritised,
@@ -45,14 +45,28 @@ return {
             end,
         },
         {
+            -- Artillery: whether it fires at enemies in range on its own.
+            name = "auto_targeting", widget = "checkbox", default = true,
+            visible_if = function(layer) return layer.artillery == true end,
+        },
+        {
             name = "pipe_feed", widget = "checkbox", default = false,
             visible_if = function(layer) return layer.fluid_ports ~= nil end,
         },
         {
+            -- Up to what fits: the turret's ammo slots full of the chosen ammo, a
+            -- stack each, or as many as an artillery turret takes in a slot (its
+            -- ammo_stack_limit: 15 shells, which stack to 1). The ammo's stack is
+            -- looked up here, as it may have just been picked; none picked yet: a
+            -- few times what inserters top it up to.
             name = "ammo_count", widget = "slider", min = 1,
-            max = function(layer) return math.max(10, 5 * (layer.ammo_auto or 10)) end,
+            max = function(layer)
+                local item = layer.ammo and prototypes and prototypes.item[layer.ammo]
+                if not item then return math.max(10, 5 * (layer.ammo_auto or 10)) end
+                return math.max(1, (layer.ammo_slots or 1) * (layer.ammo_stack_limit or item.stack_size))
+            end,
             default = function(layer) return layer.ammo_auto or 10 end,
-            visible_if = function(layer) return layer.ammo_inventory ~= nil end,
+            visible_if = function(layer) return layer.ammo_inventory ~= nil and layer.ammo ~= nil end,
         },
     },
     --- @param layer Layer
@@ -69,6 +83,12 @@ return {
         end
         layer.ammo_categories = attack and attack.ammo_categories or {}
         layer.ammo_auto = prototype.automated_ammo_count or 10
+        -- What fits: the ammo inventory's slots (times a stack of the chosen ammo).
+        local inventory = layer.ammo_inventory and defines.inventory[layer.ammo_inventory]
+        layer.ammo_slots = inventory and prototype.get_inventory_size(inventory, layer.quality or "normal") or nil
+        -- (artillery only: reading it on other turrets is an error)
+        layer.artillery = prototype.type == "artillery-turret" or nil
+        layer.ammo_stack_limit = layer.artillery and prototype.ammo_stack_limit or nil
         -- Fluid connections, facing north (fluid turrets).
         layer.fluid_ports = nil
         if prototype.type == "fluid-turret" then
@@ -109,6 +129,8 @@ return {
         if layer.ammo and layer.ammo_inventory then
             entity.ammo = { name = layer.ammo, quality = "normal", count = layer.ammo_count or 10, inventory = layer.ammo_inventory }
         end
+        -- (on is the game's default: only off is carried)
+        if layer.artillery and layer.auto_targeting == false then entity.auto_targeting = false end
     end,
     --- Whether the turret gets an inserter or a pipe stub.
     --- @param layer Layer

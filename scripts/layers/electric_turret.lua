@@ -10,12 +10,7 @@ return {
     output = "entity",
     priority = 50,
     fields = {
-        {
-            name = "spacing", widget = "slider",
-            min = function(layer) return layer.size end,
-            max = function(layer) return math.max(layer.size, 10) end,
-            default = function(layer) return layer.size end,
-        },
+        common.turret_spacing,
         common.facing,
         common.priority_targets,
         common.ignore_unprioritised,

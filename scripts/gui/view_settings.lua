@@ -6,6 +6,7 @@
 local palette = require("scripts.palette")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
+local debug = require("scripts.debug")
 
 local lib = {}
 
@@ -104,6 +105,18 @@ local function fill(pane, player_index)
         tooltip = { "tooltip.setting-blueprint-source" },
         tags = { group = "view", action = "set_blueprint_source" },
     }
+
+    -- Development only: ghosts in the map editor and cheat mode too, to test ghost builds.
+    if debug.debug then
+        builds.add { type = "label", caption = { "label.setting-ghosts-only" }, tooltip = { "tooltip.setting-ghosts-only" } }
+        builds.add {
+            type = "checkbox",
+            name = "setting_ghosts_only",
+            state = state.setting(player_index, "ghosts_only") == true,
+            tooltip = { "tooltip.setting-ghosts-only" },
+            tags = { group = "view", action = "set_ghosts_only" },
+        }
+    end
 
     local cover_label = builds.add { type = "label", caption = { "label.setting-cover-tiles" }, tooltip = { "tooltip.setting-cover-tiles" } }
     cover_label.style.horizontally_stretchable = true
@@ -255,6 +268,12 @@ end
 --- @param e EventData.on_gui_checked_state_changed
 lib["set_blueprint_source"] = function(e)
     state.set_setting(e.player_index, "blueprint_source", e.element.state)
+end
+
+--- Debug mode: build ghosts even where builds are instant (map editor, cheat mode).
+--- @param e EventData.on_gui_checked_state_changed
+lib["set_ghosts_only"] = function(e)
+    state.set_setting(e.player_index, "ghosts_only", e.element.state)
 end
 
 --- The curve and the warning marks on the map too (the curve is redrawn; marks

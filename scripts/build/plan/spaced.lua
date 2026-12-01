@@ -123,8 +123,9 @@ end
 --- @param pos Vector
 --- @param frame integer|nil
 --- @param arc number|nil
+--- @param along number|nil
 --- @return PlannedEntity
-make_entity = function(job, layer, pos, frame, arc)
+make_entity = function(job, layer, pos, frame, arc, along)
     local entity = {
         name = layer.name, quality = layer.quality, position = pos, size = layer.size, layer = layer.idx, frame = frame,
     }
@@ -132,7 +133,7 @@ make_entity = function(job, layer, pos, frame, arc)
     if def.decorate then
         local n = frame and job.frames[frame] and job.frames[frame].n or { x = 0, y = -1 }
         local side = layer.idx < 0 and -1 or 1
-        def.decorate(layer, entity, { outward = { x = side * n.x, y = side * n.y }, arc = arc })
+        def.decorate(layer, entity, { outward = { x = side * n.x, y = side * n.y }, arc = arc, along = along })
     end
     common.fit_footprint(layer, entity)
     return entity
@@ -141,7 +142,7 @@ end
 --- For turrets with a feed: the nearest spot (also shifted along the curve, as
 --- search_spot) where the feed fits.
 --- @return Vector|nil, number used
-feed_spot = function(job, layer, target, direction, frame, arc)
+feed_spot = function(job, layer, target, direction, frame, arc, along)
     local def = registry.type_of(layer)
     local size = layer.size
     local used = 0
@@ -155,7 +156,7 @@ feed_spot = function(job, layer, target, direction, frame, arc)
         for _, pos in ipairs(free_spots(job, size, vect.add(target, vect.scale(shift, direction)))) do
             used = used + C.COST.place * 4
             cells(pos, true)
-            local ok = def.can_attach(layer, make_entity(job, layer, pos, frame, arc), feed_context(job, layer))
+            local ok = def.can_attach(layer, make_entity(job, layer, pos, frame, arc, along), feed_context(job, layer))
             cells(pos, false)
             if ok then return pos, used end
         end
@@ -169,7 +170,8 @@ end
 --- @param pos Vector
 --- @param frame integer|nil  # the curve sample it was placed at
 --- @param arc number|nil      # distance along the curve it was aimed at
-local function commit(job, layer, pos, frame, arc)
+--- @param along number|nil    # ... as a fraction of the curve's length
+local function commit(job, layer, pos, frame, arc, along)
     local size = layer.size
     local x0, y0 = footprint_origin(pos, size)
     for dx = 0, size - 1 do
@@ -179,7 +181,7 @@ local function commit(job, layer, pos, frame, arc)
     end
     local plan = job.plan
     local def = registry.type_of(layer)
-    local entity = make_entity(job, layer, pos, frame, arc)
+    local entity = make_entity(job, layer, pos, frame, arc, along)
     table.insert(plan.entities, entity)
     plan.counts[layer.idx] = (plan.counts[layer.idx] or 0) + 1
     if def.attach then def.attach(layer, entity, feed_context(job, layer)) end
@@ -233,7 +235,7 @@ local function place(job, layer, walk, target, direction)
     local pos, used
     if def.wants_feed and def.wants_feed(layer) then
         -- Turrets with a feed: a spot where the inserter or pipe stub fits, if any.
-        pos, used = feed_spot(job, layer, target, direction, walk.i and math.min(walk.i, #job.frames) or nil, walk.aim)
+        pos, used = feed_spot(job, layer, target, direction, walk.i and math.min(walk.i, #job.frames) or nil, walk.aim, walk.along)
         if not pos then
             local more
             pos, more = search_spot(job, layer.size, target, direction)
@@ -256,7 +258,7 @@ local function place(job, layer, walk, target, direction)
             return used
         end
     end
-    commit(job, layer, pos, walk.i and math.min(walk.i, #job.frames) or nil, walk.aim)
+    commit(job, layer, pos, walk.i and math.min(walk.i, #job.frames) or nil, walk.aim, walk.along)
     walk.last = pos
     return used
 end
@@ -302,6 +304,7 @@ local function stage_spaced(job, budget)
                 walk = { i = 2, travelled = 0, next_at = spacing, last = nil, centre = 0 }
                 job.walk = walk
                 walk.aim = 0
+                walk.along = 0
                 walk.first = geometry.offset_point(frames[1], u_mid)
                 used = used + place(job, layer, walk, walk.first, frames[1].t)
             end
@@ -316,6 +319,7 @@ local function stage_spaced(job, budget)
             local a = geometry.offset_point(frames[walk.i - 1], u_mid)
             local b = geometry.offset_point(frames[walk.i], u_mid)
             local seg = vect.distance(a, b)
+            local centre_seg = vect.distance(frames[walk.i - 1].p, frames[walk.i].p)
             -- A loop ends where it started: in its second half, a spot within half a
             -- spacing of the first entity is left out (the seam gets 0.5 to 1.5
             -- spacings, not an entity a tile from the first one).
@@ -325,13 +329,16 @@ local function stage_spaced(job, budget)
                 local direction = vect.scale(1 / seg, vect.sub(b, a))
                 local target = vect.add(a, vect.scale(k, vect.sub(b, a)))
                 walk.aim = walk.next_at
+                -- (the same point on the curve itself, as a fraction of its length)
+                local length = job.plan.length
+                walk.along = length > 0 and math.min(1, ((walk.centre or 0) + k * centre_seg) / length) or 0
                 if not (seam and vect.distance(target, walk.first) < spacing / 2) then
                     used = used + place(job, layer, walk, target, direction)
                 end
                 walk.next_at = walk.next_at + spacing
             end
             walk.travelled = walk.travelled + seg
-            walk.centre = (walk.centre or 0) + vect.distance(frames[walk.i - 1].p, frames[walk.i].p)
+            walk.centre = (walk.centre or 0) + centre_seg
             walk.i = walk.i + 1
             used = used + C.COST.frame
         end

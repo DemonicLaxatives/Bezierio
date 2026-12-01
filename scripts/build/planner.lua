@@ -48,6 +48,8 @@ lib.bands = bands.bands
 --- @field direction integer|nil  # defines.direction (0..15), if not north
 --- @field arrow false|nil        # no arrow in the preview: a direction that tells the player nothing (rail supports)
 --- @field color Color|nil        # lamps
+--- @field always_on true|nil     # lamps: on even without a circuit condition, day and night
+--- @field auto_targeting false|nil  # artillery: doesn't fire at enemies on its own (on: nil, the game's default)
 --- @field ammo {name: string, quality: string, count: integer, inventory: string}|nil  # turrets: ammo to request
 --- @field belt_type "input"|"output"|nil  # underground belts
 --- @field w integer|nil          # footprint when not size x size (pumps)
@@ -111,6 +113,7 @@ lib.bands = bands.bands
 --- @field travelled number       # along the layer's line so far
 --- @field next_at number         # where the next entity goes
 --- @field aim number|nil         # where the current one was aimed
+--- @field along number|nil       # ... as a fraction of the curve's length (0..1)
 --- @field last Vector|nil        # the previous entity
 --- @field first Vector|nil       # where the first one was aimed (closed loops: the seam)
 --- @field centre number|nil      # along the centre line so far

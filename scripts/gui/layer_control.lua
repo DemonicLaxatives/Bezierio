@@ -163,7 +163,10 @@ lib["set_value"] = function(e)
 
     layer[field_name] = value
     local player = game.get_player(e.player_index)
-    if player then layer_view.sync_value(player, layer, field_name) end
+    if player then
+        layer_view.sync_value(player, layer, field_name)
+        layer_view.sync_swatches(player, layer) -- (e.g. the lamp colour preview)
+    end
     state.changed(e.player_index)
 end
 

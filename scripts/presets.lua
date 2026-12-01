@@ -160,6 +160,11 @@ function lib.from_data(data, make_layer)
             if entry.connect_with_circuit_wires ~= nil and entry.red_wire == nil then
                 entry.red_wire, entry.green_wire = entry.connect_with_circuit_wires, entry.connect_with_circuit_wires
             end
+            -- Settings in an older form (lamp colours before 0.2.4), whichever type takes them.
+            for _, name in ipairs(registry.type_names()) do
+                local upgrade = registry.types[name].upgrade
+                if upgrade then upgrade(entry) end
+            end
             local layer
             if type(entry.item) == "string" then
                 layer = make_layer(idx, entry.item, type(entry.quality) == "string" and entry.quality or "normal")

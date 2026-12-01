@@ -11,6 +11,7 @@
 --- copies end to end). With track, the grid keeps to the 2x2 rail grid: its corner
 --- on an even tile and its size even (up to a tile more each way).
 local wires = require("scripts.build.wires")
+local insert_plan = require("scripts.build.insert_plan")
 
 local lib = {}
 
@@ -155,6 +156,8 @@ local function step_entities(job, budget)
             quality = (e.quality and e.quality ~= "normal") and e.quality or nil,
             direction = (e.direction and e.direction ~= 0) and e.direction or nil,
             color = e.color,
+            always_on = e.always_on,
+            artillery_auto_targeting = e.auto_targeting,
             type = e.belt_type,
             rail_layer = e.rail_layer,
             -- the curve and preset, for loading them back
@@ -167,12 +170,7 @@ local function step_entities(job, budget)
             entry["priority-list"] = list
             entry["ignore-unprioritised"] = e.ignore_unprioritised == true or nil
         end
-        if e.ammo then
-            entry.items = { {
-                id = { name = e.ammo.name, quality = e.ammo.quality },
-                items = { in_inventory = { { inventory = defines.inventory[e.ammo.inventory], stack = 0, count = e.ammo.count } } },
-            } }
-        end
+        if e.ammo then entry.items = insert_plan.ammo(e.name, e.ammo) end
         job.entities[i] = entry
         job.cursor = i + 1
         used = used + lib.COST.entity

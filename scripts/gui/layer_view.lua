@@ -42,6 +42,14 @@ function lib.add_slider_field(flow, layer, field)
     }
     label.style.width = 110
 
+    -- Only one value possible (artillery: one shell fits): no slider to move (the
+    -- game refuses a slider whose minimum isn't below its maximum), just the value.
+    if not (min and max and min < max) then
+        local fixed = frame.add { type = "label", name = name .. "_value", caption = field.labels and field.labels[value] or tostring(value) }
+        fixed.style.width = 80
+        return frame
+    end
+
     local slider = frame.add {
         type = "slider",
         name = name .. "_slider",
@@ -91,6 +99,8 @@ function lib.sync_value(player, layer, field_name)
     local field = registry.field(layer, field_name)
     if field and field.labels then
         indicator.caption = field.labels[value]
+    elseif indicator.type == "label" then
+        indicator.caption = tostring(value) -- (a fixed value, no slider)
     else
         indicator.text = tostring(value)
     end
@@ -133,6 +143,53 @@ local function add_choice_field(flow, layer, field)
         tooltip = { "tooltip." .. key },
         tags = { group = "layer", action = "set_choice", field = field.name, idx = layer.idx },
     }
+end
+
+--- Width of a swatch row's colours: a slider and its number box.
+local SWATCH_WIDTH = 168
+
+--- Fill a swatch with its colours: flat bars side by side, sharing the width.
+--- @param bars LuaGuiElement  # the swatch's flow
+--- @param layer Layer
+--- @param field LayerField
+local function fill_swatch(bars, layer, field)
+    local colors = field.colors and field.colors(layer) or {}
+    if #bars.children ~= #colors then
+        bars.clear()
+        local width = math.floor(SWATCH_WIDTH / math.max(1, #colors))
+        for _ = 1, #colors do
+            local bar = bars.add { type = "progressbar", style = "bezierio_swatch", value = 1, ignored_by_interaction = true }
+            bar.style.width = width
+        end
+    end
+    for i, color in ipairs(colors) do bars.children[i].style.color = color end
+end
+
+--- A captioned row of colours (display only). Names: <field>_frame, <field> (the bars' flow).
+--- @param flow LuaGuiElement
+--- @param layer Layer
+--- @param field LayerField
+local function add_swatch_field(flow, layer, field)
+    local key = locale_key(field.name)
+    local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
+    frame.style.vertical_align = "center"
+    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
+    label.style.width = 110
+    local bars = frame.add { type = "flow", name = field.name, direction = "horizontal", tooltip = { "tooltip." .. key } }
+    bars.style.horizontal_spacing = 0
+    fill_swatch(bars, layer, field)
+end
+
+--- Show a layer's swatches as its settings are now (a slider moved).
+--- @param player LuaPlayer
+--- @param layer Layer
+function lib.sync_swatches(player, layer)
+    for _, field in ipairs(registry.type_of(layer).fields) do
+        if field.widget == "swatch" then
+            local bars = window.find(player, field.name)
+            if bars and bars.valid then fill_swatch(bars, layer, field) end
+        end
+    end
 end
 
 --- What a turret's priority list may hold: enemies and asteroids. (Types a game
@@ -178,7 +235,23 @@ local function add_targets_field(flow, layer, field)
     end
 end
 
---- A captioned item picker (e.g. ammo), offering what the force has unlocked.
+--- What an item field's picker offers: the items matching its filters that the
+--- layer can use (turret ammo: only what that turret fires).
+--- @param layer Layer
+--- @param field LayerField
+--- @return string[]
+local function item_names(layer, field)
+    local names = unlocks.names(field.item_filters)
+    if not field.valid then return names end
+    local usable = {}
+    for _, name in ipairs(names) do
+        if field.valid(layer, name) then usable[#usable + 1] = name end
+    end
+    return usable
+end
+
+--- A captioned item picker (e.g. ammo), offering what the force has unlocked and
+--- the layer can use (a choice it can't use is still refused, layer_control.set_item).
 --- Name: <field> (the picker).
 --- @param flow LuaGuiElement
 --- @param layer Layer
@@ -193,7 +266,7 @@ local function add_item_field(flow, layer, field)
         type = "choose-elem-button",
         name = field.name,
         elem_type = "item",
-        elem_filters = unlocks.filter(flow.gui.player.force --[[@as LuaForce]], unlocks.names(field.item_filters), layer[field.name]),
+        elem_filters = unlocks.filter(flow.gui.player.force --[[@as LuaForce]], item_names(layer, field), layer[field.name]),
         tags = { group = "layer", action = "set_item", field = field.name, idx = layer.idx },
     }
     picker.elem_value = layer[field.name]
@@ -244,6 +317,8 @@ local function fill_detail(detail, layer)
             add_item_field(detail, layer, field)
         elseif field.widget == "targets" then
             add_targets_field(detail, layer, field)
+        elseif field.widget == "swatch" then
+            add_swatch_field(detail, layer, field)
         end
     end
 end
@@ -446,7 +521,7 @@ function lib.refresh_item_filters(player)
         local frame = field.widget == "item" and detail[field.name .. "_frame"]
         local picker = frame and frame[field.name]
         if picker then
-            picker.elem_filters = unlocks.filter(force, unlocks.names(field.item_filters), layer[field.name])
+            picker.elem_filters = unlocks.filter(force, item_names(layer, field), layer[field.name])
         end
     end
 end

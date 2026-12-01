@@ -8,7 +8,8 @@ local lib = {}
 
 ---@class LayerField
 ---@field name string                                        # key in the layer table
----@field widget "slider"|"checkbox"|"choice"|"item"|"targets"  # targets: a list of entity names (turret priorities)
+---@field widget "slider"|"checkbox"|"choice"|"item"|"targets"|"swatch"  # targets: a list of entity names (turret priorities); swatch: shows colours, stores nothing
+---@field colors? fun(layer: Layer): Color[]           # swatch: the colours to show, left to right
 ---@field options? string[]                              # choice: the values, in menu order (labels: label_prefix .. value)
 ---@field label_prefix? string                           # choice: locale section for the option labels
 ---@field item_filters? table                            # item: elem_filters for the picker
@@ -36,6 +37,7 @@ local lib = {}
 ---@field wants_feed? fun(layer: Layer): boolean  # spaced layers: whether each entity gets a feed (attach)
 ---@field can_attach? fun(layer: Layer, entity: PlannedEntity, ctx: FeedContext): boolean  # ... and whether it fits there
 ---@field thickness? fun(layer: Layer): number  # band width in grid units (default: footprint size)
+---@field upgrade? fun(entry: table)  # an imported layer (export data) from an older version: its settings in the current form
 ---@field join_corners? boolean        # band layers: cells meeting only at a corner get a corner cell (walls; not with a checkerboard)
 
 ---@class Layer
@@ -53,6 +55,7 @@ local lib = {}
 ---@class PlacementInfo
 ---@field outward Vector    # unit vector away from the curve on the layer's side (layer 0: layer 1's side)
 ---@field arc number|nil    # distance along the curve where it was aimed
+---@field along number|nil  # how far along the curve that is, 0 (start) to 1 (end), by the curve's length
 
 local TYPE_FILES = {
     "scripts.layers.empty",
@@ -75,6 +78,8 @@ local TYPE_FILES = {
 
 --- @type table<string, LayerType>
 lib.types = {}
+--- @type string[]  # the type names, in the order they were registered
+local type_order = {}
 --- @type table<string, LayerType>  # entity prototype type -> layer type
 local by_entity_type = {}
 --- @type LayerType|nil
@@ -113,6 +118,7 @@ end
 function lib.register(def)
     assert(not lib.types[def.name], "layer type registered twice: " .. def.name)
     lib.types[def.name] = def
+    type_order[#type_order + 1] = def.name
     for _, entity_type in ipairs(def.entity_types or {}) do
         by_entity_type[entity_type] = def
     end
@@ -121,6 +127,12 @@ end
 
 for _, file in ipairs(TYPE_FILES) do
     lib.register(require(file))
+end
+
+--- The layer type names, in a fixed order (as registered).
+--- @return string[]
+function lib.type_names()
+    return type_order
 end
 
 --- @param layer Layer

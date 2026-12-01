@@ -15,6 +15,32 @@ local function finish(built, entity)
     end
 end
 
+--- Move the characters standing on a ghost to the nearest free spot outside it,
+--- as building a new entity does (create_entity's move_stuck_players; reviving a
+--- ghost has no such option and fails instead).
+--- @param ghost LuaEntity
+--- @return boolean  # someone was moved
+local function move_characters_off(ghost)
+    local surface, box = ghost.surface, ghost.bounding_box
+    local l, t, r, b = box.left_top.x, box.left_top.y, box.right_bottom.x, box.right_bottom.y
+    local moved = false
+    for _, character in pairs(surface.find_entities_filtered { type = "character", area = box }) do
+        local p = character.position
+        local best, best_d
+        -- (searched from just past each side; a ghost doesn't collide, so a spot
+        -- found inside it is no good)
+        for _, from in ipairs({ { x = l - 1, y = p.y }, { x = r + 1, y = p.y }, { x = p.x, y = t - 1 }, { x = p.x, y = b + 1 } }) do
+            local spot = surface.find_non_colliding_position("character", from, 8, 0.25)
+            if spot and not (spot.x > l - 0.5 and spot.x < r + 0.5 and spot.y > t - 0.5 and spot.y < b + 0.5) then
+                local d = (spot.x - p.x) ^ 2 + (spot.y - p.y) ^ 2
+                if not best_d or d < best_d then best, best_d = spot, d end
+            end
+        end
+        if best and character.teleport(best) then moved = true end
+    end
+    return moved
+end
+
 --- @type BuildOutput
 return {
     name = "instant",
@@ -43,6 +69,10 @@ return {
 
     matching_entity_ghost = function(job, player, ghost, entity)
         local _, revived, proxy = ghost.revive { raise_revive = true }
+        -- (a character in the way: moved aside, then again)
+        if not revived and ghost.valid and move_characters_off(ghost) then
+            _, revived, proxy = ghost.revive { raise_revive = true }
+        end
         -- (raise_revive: another mod may have removed it already)
         if not (revived and revived.valid) then return "existing" end
         -- The ghost's item request (our ammo, from a ghost build) is filled here.
@@ -58,7 +88,8 @@ return {
     create_entity = function(job, player, entity, undo_index)
         local built = job.surface.create_entity {
             name = entity.name, position = entity.position, quality = entity.quality,
-            direction = entity.direction --[[@as defines.direction?]], color = entity.color, type = entity.belt_type,
+            direction = entity.direction --[[@as defines.direction?]], color = entity.color, always_on = entity.always_on, type = entity.belt_type,
+            artillery_auto_targeting = entity.auto_targeting,
             rail_layer = entity.rail_layer and defines.rail_layer[entity.rail_layer] or nil,
             force = job.force, player = player, raise_built = true, move_stuck_players = true,
             undo_index = undo_index,

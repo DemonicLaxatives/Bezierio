@@ -10,6 +10,7 @@ local budgets = { 1, 7, 50, 1000 }
 local failures = 0
 for i = 1, cases do
     local points, layers = helpers.random_points(r), helpers.random_layers(r)
+    if not helpers.take() then goto continue end -- (inputs drawn above: the same cases however it's split)
     local expected = helpers.canonical(helpers.plan(points, layers))
     for _, budget in ipairs(budgets) do
         local plan, steps = helpers.plan(points, layers, budget)
@@ -21,6 +22,7 @@ for i = 1, cases do
             print(string.format("FAIL case %d: budget 1 finished in only %d steps, so work isn't split", i, steps))
         end
     end
+    ::continue::
 end
 -- The newer placements too: smart poles (with refining), turrets, lamps, wired mines.
 local special = {
@@ -28,19 +30,21 @@ local special = {
     [1] = { idx = 1, type = "electric-pole", name = "pole", quality = "normal", size = 1, offset = 0, spacing = 3, wire_distance = 9, reach = 2.5, smart = true },
     [2] = { idx = 2, type = "electric-turret", name = "turret", quality = "normal", size = 2, offset = 1, spacing = 7, needs_power = true },
     [-1] = { idx = -1, type = "land-mine", name = "mine", quality = "normal", size = 1, offset = 0, radius = 3, density = 20, red_wire = true, circuit_distance = 9 },
-    [-2] = { idx = -2, type = "lamp", name = "lamp", quality = "normal", size = 1, offset = 0, spacing = 5, color = "rainbow", rainbow_length = 30 },
+    [-2] = { idx = -2, type = "lamp", name = "lamp", quality = "normal", size = 1, offset = 0, spacing = 5, color = "cyclic", cyclic_colormap = "rainbow", cycle_length = 30 },
     [3] = { idx = 3, type = "belt", name = "belt", quality = "normal", size = 1, offset = 0, lines = 2, line_gap = 0, flow = "forward", undergrounds = true, underground_name = "ug", underground_distance = 5 },
     [-3] = { idx = -3, type = "pipe", name = "pipe", quality = "normal", size = 1, offset = 0, lines = 2, line_gap = 1, undergrounds = true, underground_name = "ptg", underground_distance = 10, pumps = true, pump_name = "pump", pump_spacing = 25 },
 }
 local extra = 0
 for i = 1, 8 do
     local points = helpers.random_points(r)
-    local expected = helpers.canonical(helpers.plan(points, special))
-    for _, budget in ipairs(budgets) do
-        extra = extra + 1
-        if helpers.canonical(helpers.plan(points, special, budget)) ~= expected then
-            failures = failures + 1
-            print(string.format("FAIL special case %d: budget %d gives a different plan", i, budget))
+    extra = extra + #budgets
+    if helpers.take() then
+        local expected = helpers.canonical(helpers.plan(points, special))
+        for _, budget in ipairs(budgets) do
+            if helpers.canonical(helpers.plan(points, special, budget)) ~= expected then
+                failures = failures + 1
+                print(string.format("FAIL special case %d: budget %d gives a different plan", i, budget))
+            end
         end
     end
 end
@@ -49,7 +53,7 @@ cases = cases + extra / #budgets
 -- A long belt and pipe line is split over many steps, not routed or built in one
 -- (corners are joined a segment, and pieces made a part, at a time: up to about
 -- twice the budget here).
-do
+if helpers.take() then
     local planner = require("scripts.build.planner")
     local curve = require("scripts.curve.curve")
     local c = curve.new()
@@ -72,11 +76,12 @@ do
 end
 
 -- A finished job keeps only what's read afterwards (it stays in the save).
-do
+local finished_points = helpers.random_points(r) -- (drawn here, so the cases after it are the same however it's split)
+if helpers.take() then
     local planner = require("scripts.build.planner")
     local curve = require("scripts.curve.curve")
     local c = curve.new()
-    for _, p in ipairs(helpers.random_points(r)) do curve.append(c, p) end
+    for _, p in ipairs(finished_points) do curve.append(c, p) end
     local job = planner.new_job(c, special)
     while not planner.step(job, 50) do end
     for field in pairs(job) do
@@ -92,7 +97,8 @@ do
 end
 -- What the preview draws while planning (the entities before `plan.draft_from`)
 -- is final: a smart pole line's poles wait until refining has moved or dropped them.
-do
+-- (one piece of work: its cases are drawn last, nothing after depends on them)
+if helpers.take() then
     local planner = require("scripts.build.planner")
     local curve = require("scripts.curve.curve")
     local held, changed = 0, 0

@@ -71,6 +71,12 @@ function lib.direction(v, count)
     return index * (16 / count)
 end
 
+--- Turrets' spacing: from their size up to twice their range (attack range for
+--- their quality, without research bonuses), where neighbours' reach just meets
+--- halfway between them along the line. (Range unknown: 20.)
+--- @type LayerField
+lib.turret_spacing = lib.spacing(function(layer) return layer.range and math.ceil(2 * layer.range) or 20 end)
+
 --- Turrets that can't turn all the way round face away from the curve (or towards it).
 --- @type LayerField
 lib.facing = {
@@ -93,12 +99,15 @@ lib.ignore_unprioritised = {
     visible_if = function(layer) return layer.can_prioritise == true and layer.priority_targets ~= nil end,
 }
 
---- Derived values for turrets: whether they turn all the way round, in how many
---- directions they can be built, and what ammo they take.
+--- Derived values for turrets: their range (for their quality), whether they turn all the way
+--- round, in how many directions they can be built, and what ammo they take.
 --- @param layer Layer
 --- @param prototype LuaEntityPrototype
 function lib.init_turret(layer, prototype)
     local attack = prototype.attack_parameters
+    -- (quality lengthens it: QualityPrototype.range_multiplier, 1 + 0.1 a level by default)
+    local quality = prototypes.quality[layer.quality or "normal"]
+    layer.range = attack and attack.range and attack.range * (quality and quality.range_multiplier or 1) or nil
     layer.turn_limited = attack ~= nil and (attack.turn_range or 1) < 1 or nil
     layer.directions = (prototype.flags and prototype.flags["building-direction-8-way"]) and 8 or 4
     layer.tile_w, layer.tile_h = prototype.tile_width, prototype.tile_height
