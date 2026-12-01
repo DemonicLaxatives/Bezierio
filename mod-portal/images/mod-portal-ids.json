@@ -28,6 +28,13 @@
         "thumbnail": "https://assets-mod.factorio.com/assets/28f7b7267e90c1d302ea6bcb84c650a3f7adc9e0.thumb.png"
     },
     {
+        "name_in_repo": "rainbow-spiral.png",
+        "sha1": "9529842e823129d02776bc247280c44422479204",
+        "id_on_mod_portal": "9529842e823129d02776bc247280c44422479204",
+        "url": "https://assets-mod.factorio.com/assets/9529842e823129d02776bc247280c44422479204.png",
+        "thumbnail": "https://assets-mod.factorio.com/assets/9529842e823129d02776bc247280c44422479204.thumb.png"
+    },
+    {
         "name_in_repo": "expanded-gui.png",
         "sha1": "a2fae6ad97691f8d250e14b57faa3d1cd4163d8b",
         "id_on_mod_portal": "a2fae6ad97691f8d250e14b57faa3d1cd4163d8b",
