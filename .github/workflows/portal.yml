@@ -15,10 +15,10 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # (all branches' history: the tag's branch, for the ids commit)
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -r release/requirements.txt
@@ -59,7 +59,7 @@ jobs:
             echo "artifact=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.record.outputs.artifact == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mod-portal-ids
           path: mod-portal/images/mod-portal-ids.json
