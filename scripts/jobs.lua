@@ -24,6 +24,7 @@ local export_string = require("scripts.export_string")
 local window = require("scripts.gui.window")
 local highlight = require("scripts.highlight")
 local presets = require("scripts.presets")
+local preset_book = require("scripts.preset_book")
 
 local lib = {}
 
@@ -385,6 +386,16 @@ function lib.update(player, controller)
         budget = budget - highlight.step(player, controller, budget)
     end
 
+    local book = work.book
+    if book and budget > 0 then
+        local done, used = preset_book.step(book, budget)
+        budget = budget - used
+        if done then
+            work.book = nil
+            preset_book.finish(player, book)
+        end
+    end
+
     update_window(player, controller)
 end
 
@@ -395,7 +406,7 @@ end
 function lib.is_idle(player_index, controller)
     local work = controller.work
     if controller.redraw or controller.redraw_points or work.revision ~= controller.revision then return false end
-    if work.pending_build or work.build or highlight.pending(controller) then return false end
+    if work.pending_build or work.build or work.book or highlight.pending(controller) then return false end
     local sprites = storage.sprites and storage.sprites[player_index]
     if sprites and sprites.trash and #sprites.trash > 0 then return false end
     local needed = plan_needed(controller)

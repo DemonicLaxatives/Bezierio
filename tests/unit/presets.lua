@@ -47,6 +47,49 @@ c = controller()
 for _ = 1, presets.MAX_PRESETS + 3 do presets.duplicate(c) end
 check(#c.presets == presets.MAX_PRESETS, "list capped")
 
+-- the preset manager: reorder, copy in place, hide, delete by index
+local function names(ctl)
+    local out = {}
+    for i, p in ipairs(ctl.presets) do out[i] = p.name .. (p.hidden and "*" or "") end
+    return table.concat(out, ",")
+end
+local function list(...)
+    local ctl = { ui = { preset_index = 1 }, presets = {} }
+    for i, name in ipairs({ ... }) do ctl.presets[i] = { name = name, layers = { [0] = wall(0) } } end
+    return ctl
+end
+c = list("A", "B", "C", "D")
+c.ui.preset_index = 2
+check(presets.move(c, 2, 1) and names(c) == "A,C,B,D" and c.ui.preset_index == 3, "move down: the selection goes along")
+check(presets.move(c, 2, -1) and names(c) == "C,A,B,D" and c.ui.preset_index == 3, "moving another past it keeps the selected one")
+check(not presets.move(c, 1, -1) and not presets.move(c, 4, 1) and names(c) == "C,A,B,D", "no moving past the ends")
+check(presets.copy(c, 1) and names(c) == "C,C 2,A,B,D" and c.ui.preset_index == 4, "copy goes right after, the selection stays on its preset")
+c.presets[2].layers[0].radius = 7
+check(c.presets[1].layers[0].radius == 1, "the copy is independent")
+
+c = list("A", "B", "C")
+check(select(2, presets.set_hidden(c, 2, true)) == false and names(c) == "A,B*,C" and c.ui.preset_index == 1, "hide another: no switch")
+check(table.concat(presets.visible(c), ",") == "1,3", "visible indices")
+check(not presets.select(c, 2) and c.ui.preset_index == 1, "a hidden preset can't be selected")
+local changed, switched = presets.set_hidden(c, 1, true)
+check(changed and switched and c.ui.preset_index == 3 and names(c) == "A*,B*,C", "hide the selected: the nearest shown one after it")
+check(not presets.can_hide(c, 3) and not presets.set_hidden(c, 3, true) and names(c) == "A*,B*,C", "the last shown one can't be hidden")
+check(presets.set_hidden(c, 2, false) and names(c) == "A*,B,C", "shown again")
+changed, switched = presets.set_hidden(c, 3, true)
+check(switched and c.ui.preset_index == 2, "hide the selected: the nearest shown one before it first")
+check(presets.copy(c, 1) and names(c) == "A*,A 2,B,C*" and c.ui.preset_index == 3, "a copy of a hidden preset is shown")
+
+c = list("A", "B", "C", "D")
+c.presets[3].hidden, c.ui.preset_index = true, 4
+check(presets.delete(c, 1) and names(c) == "B,C*,D" and c.ui.preset_index == 3, "delete before the selected one")
+check(presets.delete(c) and names(c) == "B,C*" and c.ui.preset_index == 1, "delete the selected: the one before it is hidden, the nearest shown one")
+c = list("A", "B", "C")
+c.presets[1].hidden, c.presets[2].hidden, c.ui.preset_index = true, true, 3
+check(presets.delete(c, 3) and names(c) == "A*,B" and c.ui.preset_index == 2, "delete the only shown one: the one before it is shown and selected")
+check(presets.delete(c, 1) and names(c) == "B" and not presets.delete(c, 1), "the last preset stays")
+local exported = presets.to_data({ name = "X", hidden = true, layers = { [0] = wall(0) } })
+check(exported.hidden == nil, "hidden isn't exported")
+
 -- export data round trip
 local preset = { name = "Defence", layers = { [0] = wall(0), [1] = pole(1), [-1] = registry.new_empty(-1) } }
 preset.layers[0].radius, preset.layers[0].checkerboard = 3, -2

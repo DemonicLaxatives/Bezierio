@@ -17,8 +17,9 @@ scripts/
   jobs.lua               per-tick runner: planning, drawing, building, within a budget
   draw.lua               rendering: control points, curve, build preview, bend warnings
   highlight.lua          marks on unpowered / unfed entities after a build, toggled from the window
-  presets.lua            named layer stacks: copy, rename, delete, export/import strings
+  presets.lua            named layer stacks: copy, rename, delete, reorder, hide, export/import strings
   export_string.lua      export strings: encoded or indented plain JSON; import reads either
+  preset_book.lua        every shown preset to a blueprint book (a planned slice each, tagged with the preset; a job over ticks) and presets back from one
   palette.lua            one colour per layer; named colours and defaults for the view settings
   colormap_data.lua      matplotlib's colormaps, sampled, for lamp layers, generated (tests/gen-colormaps.py): don't edit
   unlocks.lua            which items a force has unlocked (an enabled recipe makes them), for the layer pickers
@@ -50,7 +51,7 @@ scripts/
       joins.lua            the joins stage: corner-only wall cells joined
       spaced.lua           the spaced stage: poles, turrets, lamps, ... and their feeds
     executor.lua         BuildPlan -> world, as a resumable job (incl. wiring)
-    blueprint.lua        BuildPlan -> blueprint in the cursor, as a resumable job
+    blueprint.lua        BuildPlan -> blueprint in the cursor, as a resumable job (or only collected, then filled into any blueprint item)
     wires.lua            walking a plan's pole chains and links, for the executor and the blueprint
     cover.lua            cover tiles (landfill, foundation, ...) for force builds, from the prototypes
     paths.lua            belt and pipe lines: segments, corners, pieces
@@ -69,7 +70,8 @@ scripts/
     control.lua          Build section: Draw / Preview / Build buttons, status and totals lines (group "control")
     curve_control.lua    Curve section: pointer button, closed loop, reverse, point list (group "curve")
     view_settings.lua    settings window: colours, curve width, preview opacity, mark time, blueprint source (group "view")
-    preset_control.lua   preset bar above the layer list (group "preset")
+    preset_control.lua   preset bar above the layer list, and the preset manager's actions (group "preset")
+    preset_manager.lua   preset manager window: every preset, to select, reorder, hide, rename, copy, delete; blueprint book buttons
     string_window.lua    import / export window for curve and preset strings (group "strings")
     layer_view.lua       layer list, and the layer settings window
     layer_control.lua    layer actions (group "layer")
@@ -804,6 +806,41 @@ unique across all of them):
   (`state.SETTING_DEFAULTS`, read with `state.setting`: missing ones read as
   their default, so old saves need nothing). They were per-user mod settings
   before.
+- **Preset manager** (`bezierio_preset_window`, the list button on the preset
+  bar, wide window only): a row per preset, in order. Clicking a shown preset's
+  name selects it; each row moves it up or down, hides or shows it (the eye),
+  renames it (a name field in the row, `ui.manager_rename`), copies it (right
+  after it; the selection stays) or deletes it. Its actions are the preset
+  group's (`preset_control.lua`), and `preset_control.refresh` rebuilds it with
+  the preset bar. Like the main window it is locked while a layer's settings are
+  open (`window.LOCKED`: greyed out by `lock_main`, its events ignored), since
+  switching presets would drop the edit. It's not `player.opened` (no Esc).
+
+  `preset.hidden` leaves a preset out of the main window's drop-down (which maps
+  its entries to preset indices through `presets.visible`). The selected preset is
+  never hidden and one preset is always shown: hiding the selected one selects
+  the nearest shown one (before it first), the last shown one can't be hidden,
+  and a delete that would leave none shown shows the one it selects. Export
+  strings leave `hidden` out, so imports are shown.
+
+  Its blueprint book buttons (`preset_book.lua`) put every shown preset in a
+  blueprint book in the cursor, and add the presets a held book or single
+  blueprint carries. Each preset's blueprint is a slice: the preset planned
+  along a straight line `SLICE_LENGTH` (2) tiles long, rail ramps off, so it holds
+  one of each spaced entity, a track piece and a few cells of the band and path
+  layers; `blueprint.step_collect` and `blueprint.fill` turn it into the
+  blueprint. Exporting is a job in `work.book` (`preset_book.new_job`, `step`,
+  `finish`), run by jobs.lua within the work budget like the others: the button
+  only snapshots the shown presets (export string and layers), the slices are
+  planned and collected over the next ticks, and the last step writes the book
+  into the cursor. Clicking again meanwhile starts over. Load from generated
+  blueprint takes a preset book's blueprint too: it adds the preset and leaves
+  the curve alone.
+  Its first entity's `bezierio` tag holds `{preset = <export string>}` (no
+  curve). A tiles-only slice gets a constant combinator (`preset_book.CARRIER`) left
+  of its tiles to carry the tag; a preset that places nothing is left out.
+  Import reads the tag from every blueprint in the book (books in books, library
+  records too), generated blueprints included.
 - **Import / export** (`bezierio_string_window`): the curve's and the preset
   bar's export and import buttons open it, one at a time (another replaces it;
   the same button again closes it). It becomes `player.opened`, so Esc closes it,
@@ -897,7 +934,7 @@ tests/run_all.sh                                       # everything below except
 tests/unit/run_all.sh                                  # all unit tests, no game needed, in parallel (JOBS=n: processes per slow test)
 tests/run.sh smoke                                     # loads, runs 120 ticks with a player
 tests/run.sh points                                    # the pointer, point list, closed loops
-tests/run.sh layers                                    # layer list and detail pane, presets, view settings
+tests/run.sh layers                                    # layer list and detail pane, presets, view settings, the preset manager, presets to a blueprint book and back
 tests/run.sh build                                     # preview, totals, builds in all modes, blueprints
 tests/run.sh types                                     # turrets, lamps, mines, radars, solar panels, accumulators, built over with new settings (lamp colours, flamethrowers turned, priorities, ammo requested or loaded, artillery auto targeting; lamp ghosts replaced), the ammo picker and count (with space-age: railguns fed, lightning rods on Fulgora)
 tests/run.sh paths                                     # belts and pipes: real entities flow, undergrounds pair, turned ones turned back in place (instant and ghost builds), Ghosts only (debug mode), pumps split segments, the pump picker

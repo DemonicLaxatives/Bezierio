@@ -155,7 +155,8 @@ local function held_blueprint(player)
 end
 
 --- Load the curve and preset a Bézierio blueprint carries (see jobs.lua): they are
---- tags on its first entity.
+--- tags on its first entity. A preset book's blueprint (preset_book.lua) carries
+--- only a preset: that's added, the curve left alone.
 --- @param e EventData.on_gui_click
 lib["blueprint_load"] = function(e)
     local player = game.get_player(e.player_index)
@@ -170,7 +171,7 @@ lib["blueprint_load"] = function(e)
         -- (first entity; a few more in case the blueprint was edited)
         for i = 1, math.min(bp.get_blueprint_entity_count(), 20) do
             local tag = bp.get_blueprint_entity_tag(i, "bezierio")
-            if type(tag) == "table" and tag.curve and tag.preset then
+            if type(tag) == "table" and tag.preset then
                 source = tag
                 break
             end
@@ -178,6 +179,10 @@ lib["blueprint_load"] = function(e)
     end
     if not source then
         player.print({ "bezierio-message.blueprint-load-no-data" })
+        return
+    end
+    if not source.curve then
+        if preset_control.load(player, source.preset) then player.print({ "bezierio-message.blueprint-loaded-preset" }) end
         return
     end
     local curve_ok = curve_control.load(player, source.curve)

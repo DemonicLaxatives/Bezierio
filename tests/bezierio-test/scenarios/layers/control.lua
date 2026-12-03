@@ -367,6 +367,161 @@ step("settings window", function(player)
   check(not player.gui.screen.bezierio_settings_window and not el(player, "settings_button").toggled, "settings window closed")
 end)
 
+step("preset manager: select, reorder, hide, rename, copy, delete", function(player)
+  dev("add_builtin_presets", P)
+  local function names()
+    local out = {}
+    for i, p in ipairs(controller().presets) do out[i] = p.name .. (p.hidden and "*" or "") end
+    return table.concat(out, ",")
+  end
+  local function dropdown()
+    local d, out = el(player, "preset_select"), {}
+    for i = 1, #d.items do out[i] = d.get_item(i) end
+    return table.concat(out, ",")
+  end
+  check(names() == "Default,early-game wall,mid-game wall,railway", "four presets: " .. names())
+  dev("click", P, "preset_manager_button")
+  check(player.gui.screen.bezierio_preset_window and el(player, "preset_manager_button").toggled
+    and el(player, "preset_manager_label_4") and not el(player, "preset_manager_label_5"), "manager open, a row per preset")
+  check(not el(player, "preset_manager_up_1").enabled and not el(player, "preset_manager_down_4").enabled, "no moving past the ends")
+
+  dev("click", P, "preset_manager_label_2")
+  check(controller().ui.preset_index == 2 and el(player, "preset_select").selected_index == 2, "a name clicked: selected")
+  dev("click", P, "preset_manager_down_2")
+  check(names() == "Default,mid-game wall,early-game wall,railway" and controller().ui.preset_index == 3, "moved down, still selected")
+  check(dropdown() == "Default,mid-game wall,early-game wall,railway" and el(player, "preset_select").selected_index == 3, "the drop-down follows")
+  dev("click", P, "preset_manager_up_3")
+  check(names() == "Default,early-game wall,mid-game wall,railway" and controller().ui.preset_index == 2, "and back up")
+
+  dev("click", P, "preset_manager_visible_3")
+  check(names() == "Default,early-game wall,mid-game wall*,railway" and dropdown() == "Default,early-game wall,railway", "hidden from the drop-down")
+  check(el(player, "preset_manager_label_3").tags.action == nil and el(player, "preset_manager_visible_3").toggled == false, "a hidden one can't be selected")
+  dev("select", P, "preset_select", 3)
+  check(controller().ui.preset_index == 4, "the drop-down's third entry is the fourth preset")
+  dev("click", P, "preset_manager_visible_4")
+  check(names() == "Default,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 2
+    and el(player, "preset_select").selected_index == 2, "hiding the selected one selects the nearest shown one")
+  dev("click", P, "preset_manager_visible_1")
+  check(not el(player, "preset_manager_visible_2").enabled, "the last shown one can't be hidden")
+  dev("click", P, "preset_manager_visible_1")
+  check(names() == "Default,early-game wall,mid-game wall*,railway*", "shown again")
+
+  dev("click", P, "preset_manager_rename_1")
+  dev("set_text", P, "preset_manager_name_1", "Start")
+  check(names():sub(1, 6) == "Start," and dropdown():sub(1, 6) == "Start," and el(player, "preset_manager_label_1"), "renamed in the manager")
+  dev("click", P, "preset_manager_copy_1")
+  check(names() == "Start,Start 2,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 3, "a copy right after, the selection stays")
+  dev("click", P, "preset_manager_delete_2")
+  check(names() == "Start,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 2, "deleted")
+  dev("click", P, "preset_manager_delete_2")
+  check(names() == "Start,mid-game wall*,railway*" and controller().ui.preset_index == 1, "the selected one deleted: the one before it")
+  dev("click", P, "preset_manager_new")
+  check(names() == "Start,mid-game wall*,railway*,Preset" and controller().ui.preset_index == 4, "a new one, selected")
+  dev("click", P, "preset_manager_delete_4")
+
+  -- locked while a layer's settings are open
+  dev("click", P, "layer_settings_1")
+  check(not el(player, "preset_manager_delete_1").enabled and not el(player, "preset_manager_visible_2").enabled
+    and not el(player, "preset_manager_new").enabled, "manager greyed out")
+  dev("set_value", P, "offset_slider", 2) -- (a live edit rebuilds the main window's rows)
+  dev("click_raw", P, "preset_manager_button")
+  dev("click_raw", P, "preset_manager_button")
+  check(not el(player, "preset_manager_new").enabled and not el(player, "preset_manager_delete_1").enabled, "still greyed out after a rebuild")
+  dev("click_raw", P, "preset_manager_visible_2")
+  check(names() == "Start,mid-game wall*,railway*", "and its buttons do nothing")
+  dev("click", P, "layer_cancel")
+  check(el(player, "preset_manager_delete_1").enabled and el(player, "preset_manager_visible_2").enabled, "usable again")
+  dev("click", P, "preset_manager_close")
+  check(not player.gui.screen.bezierio_preset_window and not el(player, "preset_manager_button").toggled, "closed")
+  dev("click", P, "preset_manager_button")
+  dev("click", P, "preset_manager_visible_2")
+  dev("click", P, "preset_manager_visible_3")
+  dev("click", P, "preset_manager_delete_2")
+  dev("click", P, "preset_manager_delete_2")
+  check(names() == "Start", "back to one preset")
+  dev("click", P, "preset_manager_rename_1")
+  dev("set_text", P, "preset_manager_name_1", "Default")
+  dev("click", P, "preset_manager_button")
+end)
+
+step("presets to a blueprint book and back", function(player)
+  dev("add_builtin_presets", P)
+  dev("click", P, "preset_new") -- builds nothing: left out of the book
+  -- tiles only: a constant combinator carries it
+  dev("click", P, "preset_import")
+  el(player, "preset_import_text").text = '{"format":"bezierio-preset","version":1,"name":"Path","layers":[{"idx":0,"offset":0,"item":"stone-brick","quality":"normal"}]}'
+  dev("click", P, "preset_import_confirm")
+  local list = controller().presets
+  local n = #list
+  check(n == 6 and list[5].layers[1] == nil and list[6].name == "Path" and list[6].layers[0].type == "tile",
+    "four presets with entities, an empty one and a tiles-only one")
+  dev("click", P, "preset_manager_button")
+  dev("click", P, "preset_manager_visible_2") -- hidden: left out of the book
+  dev("click", P, "preset_book_export")
+  check(not (player.cursor_stack.valid_for_read and player.cursor_stack.is_blueprint_book) and controller().work.book, "made over the next ticks")
+end, "idle")
+
+step("... the book in the cursor, and back", function(player)
+  local list = controller().presets
+  local n = #list
+  local book = player.cursor_stack
+  check(book and book.valid_for_read and book.is_blueprint_book and book.label == "Bézierio presets", "a book in the cursor")
+  local inv = book.get_inventory(defines.inventory.item_main) --[[@as LuaInventory]]
+  local bps = {}
+  for i = 1, #inv do if inv[i].valid_for_read then bps[#bps + 1] = inv[i] end end
+  check(#bps == 4 and bps[1].label == list[1].name and bps[2].label == "mid-game wall" and bps[3].label == "railway"
+    and bps[4].label == "Path", "a blueprint for each shown preset that builds, in order: " .. #bps)
+  local tag = bps[2].get_blueprint_entity_tag(1, "bezierio")
+  local data = tag and helpers.json_to_table(helpers.decode_string(tag.preset) --[[@as string]])
+  check(data and data.name == "mid-game wall" and tag.curve == nil, "the first entity carries the preset (no curve)")
+  local function names(bp)
+    local count = {}
+    for _, e in pairs(bp.get_blueprint_entities() or {}) do count[e.name] = (count[e.name] or 0) + 1 end
+    return count
+  end
+  local mid = names(bps[2])
+  check(mid["flamethrower-turret"] == 1 and (mid["stone-wall"] or 0) > 0 and (mid["pipe"] or 0) > 0, "mid-game slice: one flamethrower, walls, pipe")
+  local railway = names(bps[3])
+  check((railway["straight-rail"] or 0) >= 1 and railway["big-electric-pole"] == 1 and not railway["rail-ramp"], "railway slice: track and one big pole")
+  local path = names(bps[4])
+  local path_tag = bps[4].get_blueprint_entity_tag(1, "bezierio")
+  check(path["constant-combinator"] == 1 and table_size(path) == 1 and #(bps[4].get_blueprint_tiles() or {}) > 0
+    and path_tag and helpers.json_to_table(helpers.decode_string(path_tag.preset) --[[@as string]]).name == "Path",
+    "tiles-only slice: its tiles, and a constant combinator carrying the preset")
+  check(bps[1].blueprint_absolute_snapping == false and bps[1].blueprint_description:find("Bézierio", 1, true), "no snapping, a note")
+
+  -- the whole book back: every preset added (shown), the last one selected
+  dev("click", P, "preset_book_import")
+  check(#controller().presets == n + 4 and controller().ui.preset_index == n + 4
+    and controller().presets[n + 2].name == "mid-game wall 2" and not controller().presets[n + 2].hidden
+    and controller().presets[n + 4].name == "Path 2" and controller().presets[n + 4].layers[0].type == "tile", "book imported: " .. #controller().presets)
+  local a, b = controller().presets[3].layers, controller().presets[n + 2].layers
+  check(b[-1].name == a[-1].name and b[-1].spacing == a[-1].spacing and b[0].name == a[0].name, "the same layers")
+  -- a single blueprint from it
+  local scratch = game.create_inventory(1)
+  scratch[1].set_stack(bps[3])
+  player.cursor_stack.set_stack(scratch[1])
+  scratch.destroy()
+  dev("click", P, "preset_book_import")
+  check(#controller().presets == n + 5 and controller().presets[n + 5].name == "railway 3", "one blueprint imported: "
+    .. tostring(controller().presets[n + 5] and controller().presets[n + 5].name))
+  -- Load from generated blueprint takes its preset too (the curve stays)
+  local curve_before = helpers.table_to_json(controller().curve)
+  dev("click", P, "blueprint_load")
+  check(#controller().presets == n + 6 and controller().presets[n + 6].name == "railway 4"
+    and helpers.table_to_json(controller().curve) == curve_before, "Load from generated blueprint: the preset added, the curve kept")
+  -- nothing held, or not a blueprint
+  player.clear_cursor()
+  dev("click", P, "preset_book_import")
+  player.cursor_stack.set_stack { name = "iron-plate", count = 1 }
+  dev("click", P, "preset_book_import")
+  check(#controller().presets == n + 6, "nothing to import without a blueprint")
+  player.clear_cursor()
+  while #controller().presets > 1 do dev("click", P, "preset_manager_delete_2") end
+  dev("click", P, "preset_manager_button")
+  check(controller().ui.preset_index == 1 and not controller().presets[1].hidden, "one preset left, selected")
+end)
+
 step("close and reopen keeps state", function(player)
   dev("click", P, "draw_curve")
   if player.gui.screen.bezierio_layer_window then dev("click", P, "layer_ok") end

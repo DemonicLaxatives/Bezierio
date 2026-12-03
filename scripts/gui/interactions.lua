@@ -52,12 +52,15 @@ function lib.handle_event(e)
     local group_tag = element.tags.group
     if not group_tag then return end -- passive element (labels, frames, ...)
 
-    -- While a layer's settings are open the main window is locked: its events do
-    -- nothing (the window still takes the click, so it doesn't reach the world).
+    -- While a layer's settings are open the main window and the preset manager
+    -- are locked: their events do nothing (the window still takes the click, so
+    -- it doesn't reach the world).
     if controller and controller.ui.editing then
         local root = element
         while root.parent and root.parent.parent do root = root.parent end
-        if root.name == "bezierio_window" then return end
+        for _, name in ipairs(window.LOCKED) do
+            if root.name == name then return end
+        end
     end
 
     local group = lib[group_tag]

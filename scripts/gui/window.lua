@@ -1,5 +1,5 @@
 --- Finding things in Bézierio's windows (the main window, the settings window, the
---- layer settings window, the import / export window). Element names are unique across them, so code (and
+--- layer settings window, the import / export window, the preset manager). Element names are unique across them, so code (and
 --- tests) can find elements by name regardless of layout.
 local lib = {}
 
@@ -23,7 +23,7 @@ end
 lib.find_in = find_in
 
 --- The windows, searched in this order.
-lib.WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window" }
+lib.WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window" }
 
 --- Elements found before, per player (not saved: names are unique, so a valid
 --- element of that name is the one; results never depend on this).
@@ -70,19 +70,32 @@ local function walk(element, fn)
     for _, child in pairs(element.children) do walk(child, fn) end
 end
 
---- While a layer's settings are open, grey out the main window's controls, so
---- nothing there looks usable (interactions.lua ignores its events anyway). The
+--- The windows locked while a layer's settings are open: the main one, and the
+--- preset manager (switching presets would drop the edit).
+lib.LOCKED = { "bezierio_window", "bezierio_preset_window" }
+
+--- @param player LuaPlayer
+--- @param fn fun(element: LuaGuiElement)
+local function walk_locked(player, fn)
+    for _, name in ipairs(lib.LOCKED) do
+        local frame = player.gui.screen[name]
+        if frame then walk(frame, fn) end
+    end
+end
+
+--- While a layer's settings are open, grey out the main window's controls (and the
+--- preset manager's), so nothing there looks usable (interactions.lua ignores
+--- their events anyway). The
 --- ones greyed out here are remembered (`editing.locked`, by element index), so
 --- unlocking leaves those disabled for their own reasons (layer 0's delete)
 --- alone. Run again after part of the window was rebuilt meanwhile.
 --- @param player LuaPlayer
 --- @param ui InterfaceState
 function lib.lock_main(player, ui)
-    local main = lib.get(player)
     local editing = ui.editing
-    if not (main and editing) then return end
+    if not editing then return end
     local before, now = editing.locked or {}, {}
-    walk(main, function(el)
+    walk_locked(player, function(el)
         local interactive = INTERACTIVE[el.type] or (el.type == "label" and el.tags.action ~= nil)
         if not interactive then return end
         if before[el.index] then
@@ -99,9 +112,8 @@ end
 --- @param player LuaPlayer
 --- @param locked table<integer, true>|nil
 function lib.unlock_main(player, locked)
-    local main = lib.get(player)
-    if not (main and locked) then return end
-    walk(main, function(el)
+    if not locked then return end
+    walk_locked(player, function(el)
         if locked[el.index] then el.enabled = true end
     end)
 end

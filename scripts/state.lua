@@ -26,8 +26,9 @@ local lib = {}
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open
---- @field editing {idx: integer, backup: Layer|nil, new: boolean|nil, revision: integer|nil, locked: table<integer, true>|nil}|nil  # layer settings window open (backup: to cancel to; revision: when it opened; locked: main window elements greyed out, window.lock_main)
+--- @field editing {idx: integer, backup: Layer|nil, new: boolean|nil, revision: integer|nil, locked: table<integer, true>|nil}|nil  # layer settings window open (backup: to cancel to; revision: when it opened; locked: main window and preset manager elements greyed out, window.lock_main)
 --- @field reopen_main boolean|nil      # make the main window the opened GUI next tick (window.focus_main)
+--- @field manager_rename integer|nil    # the preset manager row showing a name field
 --- @field export_raw boolean|nil       # the import / export window shows plain JSON, not the encoded string
 --- @field picking boolean|nil          # an item picker's popup may be open (interactions.on_confirm_gui)
 --- @field marks_off table<HighlightKind, true>|nil  # warning marks the player clicked off (shown by default)
@@ -35,6 +36,7 @@ local lib = {}
 --- @class Preset
 --- @field name string
 --- @field layers table<integer, Layer>   # layer index (… -1, 0, 1 …) -> layer
+--- @field hidden true|nil                 # left out of the main window's drop-down (preset manager)
 
 --- @class DrawProgress
 --- @field curve_cursor integer           # next curve sample to draw
@@ -55,6 +57,7 @@ local lib = {}
 --- @field totals_revision integer|nil    # revision whose totals are shown
 --- @field marks_revision integer|nil     # revision whose warning marks were shown by default
 --- @field highlight HighlightQueue|nil    # unpowered / unfed marks being drawn (highlight.lua)
+--- @field book PresetBookJob|nil         # presets being put in a blueprint book (preset_book.lua)
 
 --- @class Controller
 --- @field ui InterfaceState
@@ -170,8 +173,8 @@ end
 --- access do what on_configuration_changed does (lib.ensure_rebuilt).
 lib.SCHEMA_VERSION = 10
 
---- Bézierio's windows (the main one, settings, a layer's settings, import / export).
-local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window" }
+--- Bézierio's windows (the main one, settings, a layer's settings, import / export, preset manager).
+local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window" }
 
 --- Close every Bézierio window of every player: after a mod change they may be
 --- built by older code (other names, tags), and a layer edit can't be cancelled

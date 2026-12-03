@@ -10,6 +10,10 @@
 --- so that it snaps exactly onto where the plan was previewed (and stamps further
 --- copies end to end). With track, the grid keeps to the 2x2 rail grid: its corner
 --- on an even tile and its size even (up to a tile more each way).
+---
+--- `step_collect` runs the stages before writing (for data not meant for the
+--- cursor), and `fill` writes the result into any blueprint item (the preset
+--- book: preset_book.lua).
 local wires = require("scripts.build.wires")
 local insert_plan = require("scripts.build.insert_plan")
 
@@ -23,12 +27,12 @@ lib.NOTE =
 lib.COST = { entity = 1, tile = 1, wire = 1, write = 0.5 }
 
 --- @class BlueprintSource
---- @field curve string    # curve export string
---- @field preset string   # preset export string
+--- @field curve string|nil  # curve export string (not in a preset book's blueprints)
+--- @field preset string     # preset export string
 
 --- @class BlueprintJob: WireWalk
 --- @field kind "blueprint"
---- @field player_index integer
+--- @field player_index integer|nil  # (nil: collected, not for a cursor)
 --- @field plan BuildPlan
 --- @field label string
 --- @field source BlueprintSource|nil
@@ -46,7 +50,7 @@ lib.COST = { entity = 1, tile = 1, wire = 1, write = 0.5 }
 --- @field result {entities: integer, tiles: integer}|nil
 --- @field error string|nil                     # locale key suffix, when it couldn't be written
 
---- @param player LuaPlayer
+--- @param player LuaPlayer|nil
 --- @param plan BuildPlan  # must be done
 --- @param label string
 --- @param source BlueprintSource|nil
@@ -55,7 +59,7 @@ function lib.new_job(player, plan, label, source)
     local chain_keys = wires.chain_keys(plan)
     return {
         kind = "blueprint",
-        player_index = player.index,
+        player_index = player and player.index,
         plan = plan,
         label = label,
         source = source,
@@ -219,6 +223,23 @@ local function step_wires(job, budget)
     return used
 end
 
+--- Write collected data into a blueprint item (the cursor's, a book's, ...).
+--- @param stack LuaItemStack
+--- @param job BlueprintJob|PresetBookSlice  # collected (stage "write" or later); snapping needs a job's size and origin
+--- @param snap boolean  # absolute snapping onto where the plan lies
+function lib.fill(stack, job, snap)
+    stack.set_blueprint_entities(job.entities, false)
+    stack.set_blueprint_tiles(job.tiles)
+    stack.label = job.label
+    stack.preview_icons = stack.default_icons
+    if snap then
+        local size, origin = job.size, job.origin
+        stack.blueprint_snap_to_grid = { x = size.x, y = size.y }
+        stack.blueprint_absolute_snapping = true
+        stack.blueprint_position_relative_to_grid = { x = origin.x % size.x, y = origin.y % size.y }
+    end
+end
+
 --- Put the blueprint in the cursor. One engine call for the whole blueprint.
 --- @param job BlueprintJob
 --- @param player LuaPlayer
@@ -239,18 +260,25 @@ local function write(job, player)
         job.error = "blueprint-cursor"
         return 0
     end
-    stack.set_blueprint_entities(job.entities, false)
-    stack.set_blueprint_tiles(job.tiles)
-    stack.label = job.label
+    lib.fill(stack, job, true)
     if job.source and job.result.entities > 0 then stack.blueprint_description = lib.NOTE end
-    stack.preview_icons = stack.default_icons
-    local size, origin = job.size, job.origin
-    stack.blueprint_snap_to_grid = { x = size.x, y = size.y }
-    stack.blueprint_absolute_snapping = true
-    stack.blueprint_position_relative_to_grid = { x = origin.x % size.x, y = origin.y % size.y }
     -- The data now lives in the item; don't keep a second copy in storage.
     job.entities, job.tiles = {}, {}
     return (job.result.entities + job.result.tiles) * lib.COST.write
+end
+
+--- The stages before writing, up to about `budget` units of work; done when the
+--- job's stage is "write".
+--- @param job BlueprintJob
+--- @param budget number
+--- @return number used
+local function step_collect(job, budget)
+    local used = 0
+    if job.stage == "bounds" then used = used + step_bounds(job, budget) end
+    if job.stage == "entities" and used < budget then used = used + step_entities(job, budget - used) end
+    if job.stage == "tiles" and used < budget then used = used + step_tiles(job, budget - used) end
+    if job.stage == "wires" and used < budget then used = used + step_wires(job, budget - used) end
+    return used
 end
 
 --- Do up to about `budget` units of work.
@@ -258,18 +286,15 @@ end
 --- @param budget number
 --- @return boolean done, number used
 function lib.step(job, budget)
-    local player = game.get_player(job.player_index)
+    local player = job.player_index and game.get_player(job.player_index)
     if not (player and player.valid) then
         job.stage = "done"
         return true, 0
     end
-    local used = 0
-    if job.stage == "bounds" then used = used + step_bounds(job, budget) end
-    if job.stage == "entities" and used < budget then used = used + step_entities(job, budget - used) end
-    if job.stage == "tiles" and used < budget then used = used + step_tiles(job, budget - used) end
-    if job.stage == "wires" and used < budget then used = used + step_wires(job, budget - used) end
+    local used = step_collect(job, budget)
     if job.stage == "write" and used < budget then used = used + write(job, player) end
     return job.stage == "done", used
 end
+lib.step_collect = step_collect
 
 return lib
