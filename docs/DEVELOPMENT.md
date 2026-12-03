@@ -18,6 +18,7 @@ scripts/
   draw.lua               rendering: control points, curve, build preview, bend warnings
   highlight.lua          marks on unpowered / unfed entities after a build, toggled from the window
   presets.lua            named layer stacks: copy, rename, delete, export/import strings
+  export_string.lua      export strings: encoded or indented plain JSON; import reads either
   palette.lua            one colour per layer; named colours and defaults for the view settings
   colormap_data.lua      matplotlib's colormaps, sampled, for lamp layers, generated (tests/gen-colormaps.py): don't edit
   unlocks.lua            which items a force has unlocked (an enabled recipe makes them), for the layer pickers
@@ -807,7 +808,13 @@ unique across all of them):
   bar's export and import buttons open it, one at a time (another replaces it;
   the same button again closes it). It becomes `player.opened`, so Esc closes it,
   but the main window stays usable. A successful import closes it; switching
-  presets closes a preset's.
+  presets closes a preset's. Exports are encoded strings, or indented plain JSON
+  with the Plain JSON checkbox (`ui.export_raw`); imports take either
+  (`export_string.lua`). A curve string holds only the active kind
+  (`curve_lib.to_data`); importing one (`curve_lib.apply_data`) writes that kind's
+  points, direction and, for a spline, closed, and makes it the active kind: the
+  other kinds keep their points. Strings from before, which held every kind, give
+  only their active kind.
 
 When the layer or import window closes, the main window gets its place as the
 opened GUI back (`window.focus_main`), unless it's pinned. From an
@@ -923,6 +930,7 @@ parallel on 24 threads):
 | `curve_edit.lua` | Inserting (including where a shift-click goes); reversing keeps the points and samples the curve backwards. |
 | `layers.lua` | Which layer settings survive picking another item (`registry.carry_over`). |
 | `presets.lua` | Preset list operations; export data round trip and import validation. |
+| `export_string.lua` | Plain JSON indented to read, values kept as written; what isn't JSON comes back unchanged. |
 | `layer_types.lua` | Turret facing (both sides, inward) and non-square footprints (other types too), ammo, lamp colours (RGB; cyclic colormaps with length and phase, seamless; stretched colormaps from the curve's start to its end, on a bend too; the preview matching the planned lamps) and always on, radar and lightning attractor spacing, land mine density, determinism and wires; side wall layers around a circle joined side by side. |
 | `paths.lua` | Belts fed only from behind and lines continuous, undergrounds paired within reach, pipe lines connected and apart, pumps (1x3 ones too); on a gentle curve, a loop and random curves. |
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |

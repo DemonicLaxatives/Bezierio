@@ -6,6 +6,7 @@ local shapes = require("scripts.curve.shapes")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local string_window = require("scripts.gui.string_window")
+local export_string = require("scripts.export_string")
 
 local lib = {}
 
@@ -276,20 +277,19 @@ lib["toggle_import"] = function(e)
     if player then string_window.toggle(player, "curve", "import") end
 end
 
---- Replace the whole curve (every kind's points) with one from an export string.
+--- Load a curve from an export string (encoded, or plain JSON): the string's
+--- kind gets its points and becomes the active one; the other kinds keep theirs.
 --- @param player LuaPlayer
 --- @param text string
 --- @return boolean ok  # (otherwise the player was told why)
 function lib.load(player, text)
-    text = tostring(text or ""):gsub("%s", "")
-    local json = text ~= "" and helpers.decode_string(text)
-    local curve, err = curve_lib.from_data(json and helpers.json_to_table(json))
-    if not curve then
+    local controller = state.get(player.index)
+    local curve = controller.curve
+    local ok, err = curve_lib.apply_data(curve, export_string.decode(text))
+    if not ok then
         player.print({ "bezierio-message.curve-" .. (err or "not-a-curve") })
         return false
     end
-    local controller = state.get(player.index)
-    controller.curve = curve
     controller.ui.selected_point = nil
     string_window.close_window(player)
     local kind = window.find(player, "curve_kind")

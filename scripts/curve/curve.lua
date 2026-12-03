@@ -339,8 +339,11 @@ lib.VERSION = 1
 --- Most points an imported list may have.
 lib.MAX_IMPORT_POINTS = 1000
 
---- Plain data for an export string: every kind's points, the active kind, the
---- closed flag and the directions.
+--- Plain data for an export string: the active kind only. A spline: its points
+--- and closed flag; a shape: its handles (as handles[kind]). Its direction when
+--- reversed. (Still version 1: strings from before held every kind and import
+--- here as their active kind. An older Bézierio imports these as a whole curve,
+--- the other kinds empty; its import replaced every kind anyway.)
 --- @param curve Curve
 --- @return table
 function lib.to_data(curve)
@@ -349,22 +352,26 @@ function lib.to_data(curve)
         for i, p in ipairs(list or {}) do out[i] = { x = p.x, y = p.y } end
         return out
     end
-    local handles = {}
-    for kind, list in pairs(curve.handles or {}) do handles[kind] = copy(list) end
-    local reversed = {}
-    for kind, flag in pairs(type(curve.reversed) == "table" and curve.reversed or {}) do reversed[kind] = flag end
-    return {
-        format = lib.FORMAT, version = lib.VERSION, kind = curve.kind,
-        points = copy(curve.points), closed = curve.closed == true, handles = handles, reversed = reversed,
-    }
+    local data = { format = lib.FORMAT, version = lib.VERSION, kind = curve.kind }
+    if lib.is_spline(curve) then
+        data.points, data.closed = copy(curve.points), curve.closed == true
+    else
+        data.handles = { [curve.kind] = copy(curve.handles and curve.handles[curve.kind]) }
+    end
+    if lib.is_reversed(curve) then data.reversed = { [curve.kind] = true } end
+    return data
 end
 
---- A curve from export data, or nil and an error key.
+--- Import export data into a curve: only the string's kind is written (its
+--- points or handles, its direction, and for a spline closed), and becomes the
+--- active kind; the other kinds keep their points. A missing or unknown kind is
+--- the spline. Nothing is written when it fails: false and an error key.
+--- @param curve Curve
 --- @param data any
---- @return Curve|nil, string|nil
-function lib.from_data(data)
-    if type(data) ~= "table" or data.format ~= lib.FORMAT then return nil, "not-a-curve" end
-    if data.version ~= lib.VERSION then return nil, "unknown-version" end
+--- @return boolean ok, string|nil err
+function lib.apply_data(curve, data)
+    if type(data) ~= "table" or data.format ~= lib.FORMAT then return false, "not-a-curve" end
+    if data.version ~= lib.VERSION then return false, "unknown-version" end
     local function points(list, max)
         local out = {}
         if type(list) ~= "table" then return out end
@@ -377,18 +384,31 @@ function lib.from_data(data)
         end
         return out
     end
+    local kind = "catmull_rom"
+    for _, k in ipairs(lib.KINDS) do
+        if data.kind == k then kind = k end
+    end
+    curve.kind = kind
+    if shapes.HANDLES[kind] then
+        curve.handles = curve.handles or {}
+        curve.handles[kind] = points(type(data.handles) == "table" and data.handles[kind], #shapes.HANDLES[kind])
+    else
+        curve.points = points(data.points, lib.MAX_IMPORT_POINTS)
+        curve.closed = data.closed == true
+    end
+    if type(curve.reversed) ~= "table" then curve.reversed = {} end
+    curve.reversed[kind] = (type(data.reversed) == "table" and data.reversed[kind] == true) or nil
+    return true
+end
+
+--- A new curve from export data (apply_data on an empty one), or nil and an
+--- error key.
+--- @param data any
+--- @return Curve|nil, string|nil
+function lib.from_data(data)
     local curve = lib.new()
-    curve.points = points(data.points, lib.MAX_IMPORT_POINTS)
-    curve.closed = data.closed == true
-    for _, kind in ipairs(lib.KINDS) do
-        if shapes.HANDLES[kind] then
-            curve.handles[kind] = points(type(data.handles) == "table" and data.handles[kind], #shapes.HANDLES[kind])
-        end
-        if type(data.reversed) == "table" and data.reversed[kind] == true then curve.reversed[kind] = true end
-    end
-    for _, kind in ipairs(lib.KINDS) do
-        if data.kind == kind then curve.kind = kind end
-    end
+    local ok, err = lib.apply_data(curve, data)
+    if not ok then return nil, err end
     return curve
 end
 

@@ -8,6 +8,7 @@
 --- out-of-range values are handled the same way.
 local registry = require("scripts.layers.registry")
 local builtin_strings = require("scripts.builtin_presets")
+local export_string = require("scripts.export_string")
 
 local lib = {}
 
@@ -190,9 +191,10 @@ end
 -- Game-only parts (they use `helpers` and `prototypes`). --------------------------
 
 --- @param preset Preset
+--- @param raw boolean|nil  # plain JSON instead of the encoded string
 --- @return string
-function lib.export(preset)
-    return helpers.encode_string(helpers.table_to_json(lib.to_data(preset))) --[[@as string]]
+function lib.export(preset, raw)
+    return export_string.encode(lib.to_data(preset), raw)
 end
 
 --- A layer for an item as the GUI picker makes it, or nil if the item is gone or
@@ -220,16 +222,13 @@ function lib.builtin()
     return out
 end
 
---- Add a preset from an export string and select it.
+--- Add a preset from an export string (encoded, or plain JSON) and select it.
 --- @param controller Controller
 --- @param text string
 --- @return boolean ok, string[]|string missing_or_error  # error: a locale key suffix
 function lib.import(controller, text)
     if #controller.presets >= lib.MAX_PRESETS then return false, "too-many" end
-    text = tostring(text or ""):gsub("%s", "")
-    local json = text ~= "" and helpers.decode_string(text)
-    local data = json and helpers.json_to_table(json)
-    local preset, missing = lib.from_data(data, make_layer)
+    local preset, missing = lib.from_data(export_string.decode(text), make_layer)
     if not preset then return false, missing end
     preset.name = lib.unique_name(controller.presets, preset.name)
     table.insert(controller.presets, preset)

@@ -300,20 +300,50 @@ check(h[1].x == -5 and h[1].y == 0 and h[2].x == -5 and h[2].y == 10, "circle mo
 curve_lib.clear(k)
 check(#curve_lib.active(k) == 0 and #k.points == 3, "clear empties only the active kind")
 
--- Export / import: every kind's points, the active kind, closed, directions
+-- Export / import: only the active kind (its points, closed, direction); import
+-- writes that kind, switches to it, and leaves the other kinds' points alone
 local ex = curve_lib.new()
 curve_lib.append(ex, { x = 1, y = 2 }); curve_lib.append(ex, { x = 3.333, y = 4 }); curve_lib.append(ex, { x = 5, y = -6 })
 ex.closed = true
 curve_lib.reverse(ex)
+local spline_data = curve_lib.to_data(ex)
 ex.kind = "arc"
 curve_lib.append(ex, { x = 0, y = 0 }); curve_lib.append(ex, { x = 10, y = 0 }); curve_lib.append(ex, { x = 0, y = 10 })
-local back = curve_lib.from_data(curve_lib.to_data(ex))
-check(back and back.kind == "arc" and back.closed and #back.points == 3 and back.points[2].x == 3.33, "spline points, kind and closed kept")
-check(back and #back.handles.arc == 3 and back.handles.arc[3].y == 10 and back.reversed.catmull_rom == true, "shape handles and directions kept")
+local arc_data = curve_lib.to_data(ex)
+check(spline_data.kind == "catmull_rom" and #spline_data.points == 3 and spline_data.closed == true and spline_data.handles == nil
+    and spline_data.reversed.catmull_rom == true, "spline export: its points, closed and direction only")
+check(arc_data.kind == "arc" and arc_data.points == nil and arc_data.closed == nil and arc_data.reversed == nil
+    and #arc_data.handles.arc == 3 and next(arc_data.handles, next(arc_data.handles)) == nil, "shape export: its handles only")
+local back = curve_lib.from_data(spline_data)
+check(back and back.kind == "catmull_rom" and back.closed and #back.points == 3 and back.points[2].x == 3.33
+    and back.reversed.catmull_rom == true, "spline points, closed and direction kept")
+back = curve_lib.from_data(arc_data)
+check(back and back.kind == "arc" and #back.handles.arc == 3 and back.handles.arc[3].y == 10 and #back.points == 0, "shape handles kept")
 check(back and #curve_lib.samples(back, 0.25) == #curve_lib.samples(ex, 0.25), "samples the same")
+
+local into = curve_lib.new()
+curve_lib.append(into, { x = 7, y = 7 }); curve_lib.append(into, { x = 8, y = 8 })
+into.kind = "circle"
+curve_lib.append(into, { x = 0, y = 0 }); curve_lib.append(into, { x = 3, y = 0 })
+into.reversed.arc = true
+check(curve_lib.apply_data(into, arc_data) and into.kind == "arc" and #into.handles.arc == 3 and into.reversed.arc == nil,
+    "import switches to the string's kind, with its handles and direction")
+check(#into.points == 2 and #into.handles.circle == 2 and not into.closed, "other kinds' points (and closed) untouched by a shape")
+check(curve_lib.apply_data(into, spline_data) and into.kind == "catmull_rom" and #into.points == 3 and into.closed
+    and #into.handles.arc == 3 and #into.handles.circle == 2, "a spline import: its points and closed, shapes untouched")
+-- a string from before (every kind's points): only its active kind is taken
+local old = { format = "bezierio-curve", version = 1, kind = "circle", closed = true, points = { { x = 1, y = 1 } },
+    handles = { circle = { { x = 0, y = 0 }, { x = 4, y = 0 } }, arc = {} }, reversed = { catmull_rom = true, circle = true } }
+check(curve_lib.apply_data(into, old) and into.kind == "circle" and #into.handles.circle == 2 and into.handles.circle[2].x == 4
+    and into.reversed.circle == true and #into.points == 3 and #into.handles.arc == 3, "an old string: only its active kind imported")
+check(not curve_lib.apply_data(into, { format = "bezierio-curve", version = 9, kind = "arc" }) and into.kind == "circle"
+    and #into.handles.arc == 3, "a refused string changes nothing")
 local junk = curve_lib.from_data({ format = "bezierio-curve", version = 1, kind = "lemniscate", points = { { x = 1, y = 1 }, { x = "a" }, "x", { x = 1e9, y = 0 }, { x = 2, y = 2 } },
     handles = { circle = { { x = 0, y = 0 }, { x = 5, y = 0 }, { x = 9, y = 9 } } } })
-check(junk and junk.kind == "catmull_rom" and #junk.points == 2 and #junk.handles.circle == 2, "bad points dropped, extra handles cut, unknown kind ignored")
+check(junk and junk.kind == "catmull_rom" and #junk.points == 2, "bad points dropped, unknown kind: the spline")
+local cut = curve_lib.from_data({ format = "bezierio-curve", version = 1, kind = "circle",
+    handles = { circle = { { x = 0, y = 0 }, { x = 5, y = 0 }, { x = 9, y = 9 } } } })
+check(cut and #cut.handles.circle == 2, "extra handles cut")
 check(curve_lib.from_data({ format = "bezierio-preset" }) == nil and select(2, curve_lib.from_data({ format = "bezierio-curve", version = 9 })) == "unknown-version", "wrong strings refused")
 
 -- Closed loops: no spaced entity right next to the first one at the seam

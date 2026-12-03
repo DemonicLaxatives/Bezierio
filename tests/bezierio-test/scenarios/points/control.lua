@@ -285,6 +285,23 @@ step("export and import the curve", function(player)
   check(point_count() == 3 and not player.gui.screen.bezierio_string_window and not el(player, "curve_import").toggled, "curve back, window closed")
   check(player.opened == player.gui.screen.bezierio_window, "the main window is the opened GUI again")
   check(helpers.table_to_json(controller().curve) == before, "exactly the same curve")
+
+  -- plain JSON: shown with the checkbox, kept for the next export, imported too
+  dev("click", P, "curve_export")
+  dev("set_checked", P, "string_raw", true)
+  local json = el(player, "curve_string").text
+  check(json:sub(1, 1) == "{" and json:find("\n  \"", 1, true) and helpers.json_to_table(json) ~= nil, "plain JSON shown, indented")
+  check(helpers.json_to_table(json).kind == "catmull_rom" and helpers.json_to_table(json).handles == nil, "only the active kind exported (the shapes from before left out)")
+  dev("click", P, "curve_export")
+  dev("click", P, "curve_export")
+  check(el(player, "string_raw").state == true and el(player, "curve_string").text == json, "plain JSON kept for the next export")
+  dev("set_checked", P, "string_raw", false)
+  check(el(player, "curve_string").text == text and controller().ui.export_raw == nil, "back to the encoded string")
+  dev("click", P, "control_points_clear")
+  dev("click", P, "curve_import")
+  el(player, "curve_import_text").text = "  " .. json .. "\n"
+  dev("click", P, "curve_import_confirm")
+  check(helpers.table_to_json(controller().curve) == before, "plain JSON imported: the same curve")
 end)
 
 step("clear points", function(player)

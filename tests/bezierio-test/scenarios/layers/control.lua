@@ -311,6 +311,22 @@ step("presets", function(player)
     .. tostring(odd.offset) .. ", radius " .. tostring(odd.radius))
   dev("click", P, "preset_delete")
 
+  -- plain JSON export and import (a name with spaces keeps them)
+  dev("select", P, "preset_select", 1)
+  dev("click", P, "preset_export")
+  dev("set_checked", P, "string_raw", true)
+  local json = el(player, "preset_string").text
+  check(json:sub(1, 1) == "{" and helpers.json_to_table(json).name == "Default", "preset as plain JSON")
+  dev("set_checked", P, "string_raw", false)
+  data = helpers.json_to_table(json) --[[@as table]]
+  data.name = "Plain json"
+  dev("click", P, "preset_import")
+  el(player, "preset_import_text").text = helpers.table_to_json(data)
+  dev("click", P, "preset_import_confirm")
+  check(#presets() == 4 and presets()[4].name == "Plain json" and presets()[4].layers[2].spacing == presets()[1].layers[2].spacing,
+    "plain JSON imported")
+  dev("click", P, "preset_delete")
+
   dev("click", P, "preset_delete")
   dev("click", P, "preset_delete")
   check(#presets() == 1 and presets()[1].name == "Default" and controller().ui.preset_index == 1, "deleted back to one")

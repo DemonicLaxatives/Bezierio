@@ -20,6 +20,7 @@ local planner = require("scripts.build.planner")
 local executor = require("scripts.build.executor")
 local blueprint = require("scripts.build.blueprint")
 local curve_lib = require("scripts.curve.curve")
+local export_string = require("scripts.export_string")
 local window = require("scripts.gui.window")
 local highlight = require("scripts.highlight")
 local presets = require("scripts.presets")
@@ -106,7 +107,7 @@ end
 local function blueprint_source(player, controller, preset)
     if not state.setting(player.index, "blueprint_source") then return nil end
     return {
-        curve = helpers.encode_string(helpers.table_to_json(curve_lib.to_data(controller.curve))) --[[@as string]],
+        curve = export_string.encode(curve_lib.to_data(controller.curve)),
         preset = presets.export(preset),
     }
 end

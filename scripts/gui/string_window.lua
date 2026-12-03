@@ -2,10 +2,14 @@
 --- copy, or a box to paste one into. One at a time: opening another replaces it.
 --- It becomes the opened GUI, so Esc closes it; the main window stays usable.
 ---
---- Element names: curve_string / preset_string (export), curve_import_text /
---- preset_import_text and curve_import_confirm / preset_import_confirm (import, run
---- by the curve and preset groups).
+--- Exports are encoded strings, or plain JSON with the string_raw checkbox (kept
+--- in ui.export_raw); imports take either.
+---
+--- Element names: curve_string / preset_string and string_raw (export),
+--- curve_import_text / preset_import_text and curve_import_confirm /
+--- preset_import_confirm (import, run by the curve and preset groups).
 local curve_lib = require("scripts.curve.curve")
+local export_string = require("scripts.export_string")
 local presets = require("scripts.presets")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
@@ -34,15 +38,17 @@ local function sync_buttons(player)
     end
 end
 
+--- The string to copy: encoded, or plain JSON (ui.export_raw).
 --- @param player LuaPlayer
 --- @param kind StringKind
 --- @return string
-local function export_string(player, kind)
+local function string_for(player, kind)
     local controller = state.get(player.index)
+    local raw = controller.ui.export_raw == true
     if kind == "curve" then
-        return helpers.encode_string(helpers.table_to_json(curve_lib.to_data(controller.curve))) --[[@as string]]
+        return export_string.encode(curve_lib.to_data(controller.curve), raw)
     end
-    return presets.export(controller.presets[controller.ui.preset_index])
+    return presets.export(controller.presets[controller.ui.preset_index], raw)
 end
 
 --- @param player LuaPlayer
@@ -85,12 +91,23 @@ function lib.open(player, kind, mode)
     local box = content.add {
         type = "text-box",
         name = kind .. (mode == "export" and "_string" or "_import_text"),
-        text = mode == "export" and export_string(player, kind) or "",
+        text = mode == "export" and string_for(player, kind) or "",
     }
     box.word_wrap = true
     box.style.width = 420
     box.style.height = 160
     box.style.top_margin = 4
+    if mode == "export" then
+        local raw = content.add {
+            type = "checkbox",
+            name = "string_raw",
+            caption = { "checkbox.export-raw" },
+            tooltip = { "tooltip.export-raw" },
+            state = state.ui(player.index).export_raw == true,
+            tags = { group = "strings", action = "raw" },
+        }
+        raw.style.top_margin = 4
+    end
 
     local buttons = frame.add { type = "flow", direction = "horizontal", style = "dialog_buttons_horizontal_flow" }
     buttons.add {
@@ -133,6 +150,21 @@ function lib.toggle(player, kind, mode)
     else
         lib.open(player, kind, mode)
     end
+end
+
+--- The plain JSON checkbox (exporting): the box shows the other form, selected
+--- to copy. Kept for the next export.
+--- @param e EventData.on_gui_checked_state_changed
+lib["raw"] = function(e)
+    local player = game.get_player(e.player_index)
+    local frame = player and lib.get(player)
+    if not (player and frame) then return end
+    state.ui(player.index).export_raw = e.element.state or nil
+    local box = window.find(player, frame.tags.kind .. "_string")
+    if not box then return end
+    box.text = string_for(player, frame.tags.kind --[[@as StringKind]])
+    box.focus()
+    box.select_all()
 end
 
 --- The close button, or Cancel.

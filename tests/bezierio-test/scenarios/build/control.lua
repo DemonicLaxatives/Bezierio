@@ -349,10 +349,20 @@ step("blueprint in the cursor, snaps onto the plan", function(player)
   -- Load them back: the curve replaced, the preset added and selected.
   storage.points = #controller().curve.points
   storage.preset_count = #controller().presets
+  check(curve_data and curve_data.handles == nil, "only the active curve type carried")
   dev("click", P, "control_points_clear")
   check(#controller().curve.points == 0, "curve cleared")
+  -- another type's points, made after the blueprint (imported: plain JSON)
+  dev("click", P, "curve_import")
+  el(player, "curve_import_text").text = '{"format":"bezierio-curve","version":1,"kind":"circle","handles":{"circle":[{"x":1,"y":1},{"x":4,"y":1}]}}'
+  dev("click", P, "curve_import_confirm")
+  check(controller().curve.kind == "circle" and #controller().curve.handles.circle == 2 and #controller().curve.points == 0, "a circle imported")
   dev("click", P, "blueprint_load")
-  check(#controller().curve.points == storage.points, "curve loaded from the blueprint")
+  check(#controller().curve.points == storage.points and controller().curve.kind == "catmull_rom", "curve loaded from the blueprint, its type active")
+  check(#controller().curve.handles.circle == 2, "the other type's points kept")
+  dev("select", P, "curve_kind", 2)
+  dev("click", P, "control_points_clear")
+  dev("select", P, "curve_kind", 1)
   check(#controller().presets == storage.preset_count + 1 and controller().ui.preset_index == storage.preset_count + 1, "preset added and selected")
   dev("click", P, "preset_delete")
   -- ... also from inside a blueprint book
