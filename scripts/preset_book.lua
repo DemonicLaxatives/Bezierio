@@ -1,5 +1,6 @@
 --- Every shown preset in one blueprint book, and presets back from such a book
---- (the preset manager's buttons). Game-only.
+--- (the preset manager's buttons); or the selected preset as a single blueprint
+--- like the book's (the preset export window's button). Game-only.
 ---
 --- Exporting is a job spread over ticks (lib.new_job / step / finish, run by
 --- jobs.lua as work.book). Each preset gets a blueprint of a slice of what it builds: the preset planned
@@ -12,7 +13,8 @@
 ---
 --- Importing reads that tag from what the player holds: every blueprint in a book
 --- (books in books too), or a single blueprint, generated ones included; from the
---- inventory or the blueprint library.
+--- inventory or the blueprint library. The preset bar's import button imports
+--- straight away when what's held carries a preset (lib.holds_presets).
 local blueprint = require("scripts.build.blueprint")
 local curve_lib = require("scripts.curve.curve")
 local planner = require("scripts.build.planner")
@@ -28,7 +30,7 @@ lib.SLICE_LENGTH = 2
 lib.BOOK_LABEL = "Bézierio presets"
 --- The description of a preset's blueprint.
 lib.NOTE =
-"A Bézierio preset. To add it to your presets, hold this blueprint (or its book) and click Import from blueprint book in Bézierio's preset manager (the list button above the layers)."
+"A Bézierio preset. To add it to your presets, hold this blueprint (or its book) and click Bézierio's preset import button (above the layers), or Import from blueprint book in the preset manager."
 --- How many entities of a blueprint are looked at for the tag (the first one
 --- carries it; a few more in case the blueprint was edited).
 lib.TAG_SEARCH = 20
@@ -90,23 +92,33 @@ end
 --- amount per tick; the last step writes the book into the cursor. Plain data.
 --- @class PresetBookJob
 --- @field kind "preset_book"
---- @field entries PresetBookEntry[]  # the shown presets, as they were when the button was clicked
+--- @field single boolean|nil         # one preset, as a blueprint instead of a book
+--- @field entries PresetBookEntry[]  # the shown presets (or the one), as they were when the button was clicked
 --- @field cursor integer             # the entry being worked on
 --- @field plan PlannerJob|nil        # its slice being planned
 --- @field collect BlueprintJob|nil   # its blueprint data being collected
 --- @field slices PresetBookSlice[]
 --- @field left_out string[]          # names of the presets that place nothing
 
---- A job exporting every shown preset (not hidden from the drop-down).
+--- @param preset Preset
+--- @return PresetBookEntry
+local function entry(preset)
+    return { name = preset.name, text = presets.export(preset), layers = slice_layers(preset) }
+end
+
+--- A job exporting every shown preset (not hidden from the drop-down) to a book,
+--- or with `single`, the selected preset to a blueprint.
 --- @param controller Controller
+--- @param single boolean|nil
 --- @return PresetBookJob
-function lib.new_job(controller)
+function lib.new_job(controller, single)
     local entries = {}
-    for _, i in ipairs(presets.visible(controller)) do
-        local preset = controller.presets[i]
-        entries[#entries + 1] = { name = preset.name, text = presets.export(preset), layers = slice_layers(preset) }
+    if single then
+        entries[1] = entry(controller.presets[controller.ui.preset_index])
+    else
+        for _, i in ipairs(presets.visible(controller)) do entries[#entries + 1] = entry(controller.presets[i]) end
     end
-    return { kind = "preset_book", entries = entries, cursor = 1, slices = {}, left_out = {} }
+    return { kind = "preset_book", single = single or nil, entries = entries, cursor = 1, slices = {}, left_out = {} }
 end
 
 --- Plan and collect up to about `budget` units of work.
@@ -147,10 +159,31 @@ function lib.step(job, budget)
     return job.cursor > #job.entries, used
 end
 
---- Write a finished job's book into the player's cursor, and say how it went.
+--- A single preset's blueprint into the player's cursor.
+--- @param player LuaPlayer
+--- @param job PresetBookJob
+local function finish_single(player, job)
+    local slice = job.slices[1]
+    if not slice then
+        player.print({ "bezierio-message.preset-blueprint-empty", job.entries[1].name })
+        return
+    end
+    local stack = player.cursor_stack
+    if not (player.clear_cursor() and stack and stack.set_stack { name = "blueprint", count = 1 }) then
+        player.print({ "bezierio-message.preset-blueprint-cursor" })
+        return
+    end
+    blueprint.fill(stack, slice, false)
+    stack.blueprint_description = lib.NOTE
+    player.print({ "bezierio-message.preset-blueprint-exported", job.entries[1].name })
+end
+
+--- Write a finished job's book (or blueprint) into the player's cursor, and say
+--- how it went.
 --- @param player LuaPlayer
 --- @param job PresetBookJob
 function lib.finish(player, job)
+    if job.single then return finish_single(player, job) end
     if #job.left_out > 0 then
         player.print({ "bezierio-message.preset-book-left-out", table.concat(job.left_out, ", ") })
     end
@@ -227,6 +260,21 @@ local function held(player)
     local record = player.cursor_record
     if record and record.valid then return record end
     return nil
+end
+
+--- Whether what the player holds carries a preset (a blueprint of one, a book of
+--- them, a generated blueprint).
+--- @param player LuaPlayer
+--- @return boolean
+function lib.holds_presets(player)
+    local item = held(player)
+    if not item then return false end
+    local list = {}
+    blueprints_in(item, list, 0)
+    for _, bp in ipairs(list) do
+        if preset_tag(bp) then return true end
+    end
+    return false
 end
 
 --- @class PresetBookImport

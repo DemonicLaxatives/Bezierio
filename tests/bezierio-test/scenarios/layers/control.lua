@@ -522,6 +522,33 @@ step("... the book in the cursor, and back", function(player)
   check(controller().ui.preset_index == 1 and not controller().presets[1].hidden, "one preset left, selected")
 end)
 
+step("a preset as a blueprint", function(player)
+  dev("click", P, "preset_export")
+  dev("click", P, "preset_export_blueprint")
+  check(controller().work.book and controller().work.book.single, "made over the next ticks")
+end, "idle")
+
+step("... in the cursor, and back with the import button", function(player)
+  local bp = player.cursor_stack
+  local name = controller().presets[1].name
+  check(bp and bp.valid_for_read and bp.is_blueprint and bp.label == name, "a blueprint of the preset in the cursor")
+  local tag = bp.get_blueprint_entity_tag(1, "bezierio")
+  local data = tag and helpers.json_to_table(helpers.decode_string(tag.preset) --[[@as string]])
+  check(data and data.name == name and bp.blueprint_description:find("Bézierio", 1, true), "carrying the preset, with the note")
+  dev("click", P, "preset_import")
+  check(#controller().presets == 2 and controller().ui.preset_index == 2 and controller().presets[2].name == name .. " 2"
+    and not player.gui.screen.bezierio_string_window and not el(player, "preset_import").toggled, "imported straight away")
+  -- holding something else: the import window, as before
+  player.cursor_stack.set_stack { name = "iron-plate", count = 1 }
+  dev("click", P, "preset_import")
+  local frame = player.gui.screen.bezierio_string_window
+  check(frame and frame.tags.mode == "import" and #controller().presets == 2, "an iron plate: the import window")
+  dev("click", P, "preset_import")
+  player.clear_cursor()
+  dev("click", P, "preset_delete")
+  check(#controller().presets == 1 and controller().ui.preset_index == 1, "one preset left")
+end)
+
 step("close and reopen keeps state", function(player)
   dev("click", P, "draw_curve")
   if player.gui.screen.bezierio_layer_window then dev("click", P, "layer_ok") end

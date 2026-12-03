@@ -2,7 +2,9 @@
 --- delete, export and import layer stacks, and the preset manager window's
 --- actions (gui/preset_manager.lua builds it): select, reorder, hide, rename,
 --- copy and delete any preset, every shown preset to a blueprint book and presets
---- back from one. The drop-down lists the shown presets only.
+--- back from one. The drop-down lists the shown presets only. The export window
+--- also makes a blueprint of the preset, like the book's; the import button imports
+--- straight away while the player holds such a blueprint (or book).
 local presets = require("scripts.presets")
 local preset_book = require("scripts.preset_book")
 local preset_manager = require("scripts.gui.preset_manager")
@@ -163,10 +165,27 @@ lib["toggle_export"] = function(e)
     if player then string_window.toggle(player, "preset", "export") end
 end
 
+local import_held
+
+--- Holding a blueprint (or book) that carries presets: import them straight away.
+--- Otherwise the import window, to paste a string.
 --- @param e EventData.on_gui_click
 lib["toggle_import"] = function(e)
     local player = game.get_player(e.player_index)
-    if player then string_window.toggle(player, "preset", "import") end
+    if not player then return end
+    if preset_book.holds_presets(player) then
+        import_held(player)
+    else
+        string_window.toggle(player, "preset", "import")
+    end
+end
+
+--- Export window: the selected preset as a blueprint in the cursor, like the
+--- book's (made over the next ticks: jobs.lua, work.book).
+--- @param e EventData.on_gui_click
+lib["export_blueprint"] = function(e)
+    local controller = state.get(e.player_index)
+    controller.work.book = preset_book.new_job(controller, true)
 end
 
 --- @param e EventData.on_gui_confirmed
@@ -220,22 +239,28 @@ lib["export_book"] = function(e)
     controller.work.book = preset_book.new_job(controller)
 end
 
---- Preset manager: the presets the held book (or blueprint) carries, added.
---- @param e EventData.on_gui_click
-lib["import_book"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
+--- The presets the held book (or blueprint) carries, added.
+--- @param player LuaPlayer
+import_held = function(player)
     local result = preset_book.import(player)
     if result.imported > 0 then
         preset_changed(player)
         player.print({ "bezierio-message.preset-book-imported", result.imported })
-    elseif result.error and not result.full then
-        player.print({ "bezierio-message." .. result.error })
+    else
+        lib.refresh(player) -- (the import button: not left pressed)
+        if result.error and not result.full then player.print({ "bezierio-message." .. result.error }) end
     end
     if result.full then player.print({ "bezierio-message.preset-too-many" }) end
     if #result.missing > 0 then
         player.print({ "bezierio-message.preset-missing-items", table.concat(result.missing, ", ") })
     end
+end
+
+--- Preset manager: the presets the held book (or blueprint) carries, added.
+--- @param e EventData.on_gui_click
+lib["import_book"] = function(e)
+    local player = game.get_player(e.player_index)
+    if player then import_held(player) end
 end
 
 --- The preset bar's list button, and the manager's close button.

@@ -19,7 +19,7 @@ scripts/
   highlight.lua          marks on unpowered / unfed entities after a build, toggled from the window
   presets.lua            named layer stacks: copy, rename, delete, reorder, hide, export/import strings
   export_string.lua      export strings: encoded or indented plain JSON; import reads either
-  preset_book.lua        every shown preset to a blueprint book (a planned slice each, tagged with the preset; a job over ticks) and presets back from one
+  preset_book.lua        every shown preset to a blueprint book, or one to a blueprint (a planned slice each, tagged with the preset; a job over ticks), and presets back from them
   palette.lua            one colour per layer; named colours and defaults for the view settings
   colormap_data.lua      matplotlib's colormaps, sampled, for lamp layers, generated (tests/gen-colormaps.py): don't edit
   unlocks.lua            which items a force has unlocked (an enabled recipe makes them), for the layer pickers
@@ -841,6 +841,14 @@ unique across all of them):
   of its tiles to carry the tag; a preset that places nothing is left out.
   Import reads the tag from every blueprint in the book (books in books, library
   records too), generated blueprints included.
+
+  The preset export window's Export as blueprint button runs the same job for
+  the selected preset alone (`new_job(controller, true)`, `job.single`): the
+  same slice, tag and note, as one blueprint in the cursor instead of a book.
+  The preset bar's import button imports straight away while the player holds
+  something that carries a preset (`preset_book.holds_presets`: such a blueprint,
+  a book of them, a generated blueprint), as the manager's import button does;
+  holding anything else, it opens the import window.
 - **Import / export** (`bezierio_string_window`): the curve's and the preset
   bar's export and import buttons open it, one at a time (another replaces it;
   the same button again closes it). It becomes `player.opened`, so Esc closes it,

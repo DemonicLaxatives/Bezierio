@@ -5,6 +5,9 @@
 --- Exports are encoded strings, or plain JSON with the string_raw checkbox (kept
 --- in ui.export_raw); imports take either.
 ---
+--- A preset's export also has a button for a blueprint of it, like the preset
+--- book's (preset_export_blueprint, run by the preset group).
+---
 --- Element names: curve_string / preset_string and string_raw (export),
 --- curve_import_text / preset_import_text and curve_import_confirm /
 --- preset_import_confirm (import, run by the curve and preset groups).
@@ -121,6 +124,15 @@ function lib.open(player, kind, mode)
     filler.style.horizontally_stretchable = true
     filler.style.height = 32
     filler.drag_target = frame
+    if mode == "export" and kind == "preset" then
+        buttons.add {
+            type = "button",
+            name = "preset_export_blueprint",
+            caption = { "button.preset-export-blueprint" },
+            tooltip = { "tooltip.preset-export-blueprint" },
+            tags = { group = "preset", action = "export_blueprint" },
+        }
+    end
     if mode == "import" then
         buttons.add {
             type = "button",
