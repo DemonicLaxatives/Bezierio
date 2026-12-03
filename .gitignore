@@ -3,5 +3,6 @@
 *.png~
 dist/
 .pytest_cache/
+.venv/
 .vscode/launch.json
 .vscode/settings.json

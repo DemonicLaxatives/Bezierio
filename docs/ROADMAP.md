@@ -13,7 +13,7 @@ gets a scenario in `tests/`, so it stays fixed.
 1. Merge `refactor` into `main` (CI runs there).
 2. The repository secret `FACTORIO_API_KEY` needs "ModPortal: Upload Mods" as well
    as "ModPortal: Edit Mods" (the page sync already uses that).
-3. `python3 release/bump.py --version 0.2.0` (the changelog's top section is
+3. `uv run fmr bump --version 0.2.0` (the changelog's top section is
    already 0.2.0: it sets today's date), commit, tag `v0.2.0`, push the tag. The
    release workflow validates, packages, tests the zip and publishes; see the
    README, Releasing.

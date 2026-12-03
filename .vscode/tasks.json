@@ -103,15 +103,15 @@
             "problemMatcher": []
         },
         {
-            "label": "Test: release scripts (pytest)",
+            "label": "Test: lint scripts (pytest)",
             "options": {
                 "statusbar": {
                     "label": "$(beaker) Pytest",
-                    "detail": "The release scripts' tests"
+                    "detail": "The lint scripts' tests"
                 }
             },
             "type": "shell",
-            "command": "pytest -q release/tests tests/lint",
+            "command": "uv run pytest -q tests/lint",
             "group": "test",
             "problemMatcher": []
         },
@@ -124,7 +124,7 @@
                 }
             },
             "type": "shell",
-            "command": "python3 release/bump.py --version '${input:version}'",
+            "command": "uv run fmr bump --version '${input:version}'",
             "problemMatcher": []
         },
         {
@@ -136,7 +136,7 @@
                 }
             },
             "type": "shell",
-            "command": "release/push_tag.sh portal '${input:portalName}'",
+            "command": "uv run fmr tag portal '${input:portalName}'",
             "problemMatcher": []
         },
         {
@@ -148,7 +148,7 @@
                 }
             },
             "type": "shell",
-            "command": "release/push_tag.sh release '${input:releaseVersion}'",
+            "command": "uv run fmr tag release '${input:releaseVersion}'",
             "problemMatcher": []
         }
     ],

@@ -1,0 +1,30 @@
+[project]
+name = "bezierio-dev"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+# The release tooling (fmr) and its settings: see
+# https://github.com/DemonicLaxatives/factorio-mod-release
+[tool.factorio-mod-release]
+portal_dir = "mod-portal"
+
+# Release stops while a locale comment still awaits review (see CLAUDE.md).
+[tool.factorio-mod-release.review]
+files = ["locale/en/Bezierio.cfg"]
+marker = "[unreviewed]"
+
+# Debug output off in the zip, not the repository.
+[[tool.factorio-mod-release.release_switch]]
+file = "scripts/debug.lua"
+from = "lib.debug = true"
+to = "lib.debug = false"
+
+[tool.uv.sources]
+factorio-mod-release = { git = "https://github.com/DemonicLaxatives/factorio-mod-release", rev = "v0.1.0" }
+
+[dependency-groups]
+dev = [
+    "factorio-mod-release",
+    "pytest>=9.2.0",
+]

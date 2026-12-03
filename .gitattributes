@@ -1,8 +1,7 @@
-# Not in the release zip (release/package.py uses git archive).
+# Not in the release zip (fmr package uses git archive).
 tests/ export-ignore
 docs/ export-ignore
 mod-portal/ export-ignore
-release/ export-ignore
 .github/ export-ignore
 .vscode/ export-ignore
 python_scripts/ export-ignore
@@ -10,3 +9,6 @@ CLAUDE.md export-ignore
 README.md export-ignore
 .gitignore export-ignore
 .gitattributes export-ignore
+pyproject.toml export-ignore
+uv.lock export-ignore
+.python-version export-ignore
