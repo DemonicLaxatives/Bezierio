@@ -225,6 +225,34 @@ step("shapes with the pointer", function(player)
   check(#active() == 3 and not dev("plan", P).closed and #dev("plan", P).entities > 10, "arc planned")
   local info = el(player, "shape_info").caption
   check(info[2] == "15.0" and info[3] == "90", "arc shown as radius 15, 90 degrees (the end handle's distance doesn't count)")
+
+  -- a rounded rectangle, a hexagon, a spiral and a wave
+  dev("select", P, "curve_kind", 5)
+  check(el(player, "no_points").caption[2][1] == "bezierio-handle.center", "rectangle: centre first")
+  for _, at in ipairs({ { x = 0.5, y = 0.5 }, { x = 20.5, y = 10.5 }, { x = 16.5, y = 6.5 } }) do dev("pointer", P, at) end
+  info = el(player, "shape_info").caption
+  check(info[1] == "label.shape-info-rectangle" and info[2] == "40.0" and info[3] == "20.0" and info[4] == "4.0", "rectangle 40 x 20, corner radius 4")
+  plan = dev("plan", P)
+  check(plan.closed and #plan.entities > 80, "rectangle planned: " .. #plan.entities)
+  dev("select", P, "curve_kind", 6)
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 15, y = 0 }, { x = 7, y = 13 }, { x = 13, y = 0 } }) do dev("pointer", P, at) end
+  info = el(player, "shape_info").caption
+  -- (the rounding handle 15 cos 30° - 13 cos 30° from the sides at the first vertex)
+  check(info[1] == "label.shape-info-polygon" and info[2] == "6" and info[3] == "15.0" and info[4] == "1.7", "hexagon of radius 15, corners rounded 1.7")
+  dev("select", P, "curve_kind", 7)
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 3, y = 0 }, { x = 11, y = 0 }, { x = -27, y = 0 } }) do dev("pointer", P, at) end
+  info = el(player, "shape_info").caption
+  check(info[1] == "label.shape-info-spiral" and info[2] == "3.5" and info[3] == "8.0", "spiral: 3.5 turns, 8 apart")
+  check(#dev("plan", P).entities > 100, "spiral planned")
+  dev("select", P, "curve_kind", 8)
+  check(el(player, "no_points").caption[2][1] == "bezierio-handle.wave-start", "wave: start first")
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 60, y = 0 }, { x = 7.5, y = 5 } }) do dev("pointer", P, at) end
+  info = el(player, "shape_info").caption
+  check(info[1] == "label.shape-info-wave" and info[2] == "30.0" and info[3] == "5.0", "wave: wavelength 30, amplitude 5")
+  dev("pointer", P, { x = 0, y = 0 })          -- select the start
+  dev("pointer", P, { x = 0, y = 10 })         -- move it: the start alone
+  check(active()[1].y == 10 and active()[2].y == 0, "a wave's start moves alone")
+  dev("pointer_remove", P, { x = 0, y = 0 })
   dev("select", P, "curve_kind", 1)
   check(controller().curve.kind == "catmull_rom" and el(player, "closed_loop").visible
     and #controller().curve.points == #spline and el(player, "cp_label_1").caption == "P1", "back to the curve, points kept")

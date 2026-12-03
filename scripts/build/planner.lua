@@ -132,6 +132,7 @@ lib.bands = bands.bands
 --- @field umin number
 --- @field umax number
 --- @field seen table<string, boolean>    # cells already classified
+--- @field waiting table<integer, WaitingCell[]>|nil  # rasterize: classified cells waiting for their frame
 --- @field occupied table<string, boolean|"rail">  # cells taken by entities ("rail": by a rail piece)
 --- @field spaced integer[]               # indices into bands, in placement order
 --- @field spaced_cursor integer

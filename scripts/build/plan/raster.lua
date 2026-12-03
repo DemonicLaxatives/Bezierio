@@ -14,6 +14,12 @@ local collect_path_cell
 --- How many of a layer's latest band entities a new one looks at for a wire partner.
 lib.LINK_WINDOW = 40
 
+--- A cell whose own frame is more than this many frames ahead of the one probing
+--- (a later stretch of a curve that comes back near itself: the next turn of a
+--- tight spiral) waits until the sweep gets there, so that placements, and the
+--- preview drawing them, follow the curve.
+lib.AHEAD = 8
+
 --- Band layers with wires (land mines): connect a new entity to the nearest of the
 --- layer's recent ones within wire reach. Cells come in order along the curve, so
 --- the recent ones are the near ones; the wires form one tree per stretch that is
@@ -95,15 +101,65 @@ local function emit_cell(job, band, x, y, key)
     return false
 end
 
+--- A classified cell: its own band first; then an underlay, unless that placed a tile.
+--- @param job PlannerJob
+--- @param x integer
+--- @param y integer
+--- @param key string
+--- @param u number  # grid distance from the curve
+--- @param j integer # the frame it belongs to
+local function place_cell(job, x, y, key, u, j)
+    local bands = job.bands
+    local placed_tile = false
+    for _, band in ipairs(bands) do
+        if not band.under and u >= band.lo and u < band.hi then
+            if registry.type_of(band.layer).placement == "path" then
+                collect_path_cell(job, band, x, y, key, u, j)
+            else
+                placed_tile = emit_cell(job, band, x, y, key)
+            end
+            break
+        end
+    end
+    if not placed_tile then
+        for _, band in ipairs(bands) do
+            if band.under and u >= band.lo and u < band.hi then
+                emit_cell(job, band, x, y, key)
+                break
+            end
+        end
+    end
+end
+
+--- @class WaitingCell  # a classified cell waiting for its frame (see lib.AHEAD)
+--- @field x integer
+--- @field y integer
+--- @field key string
+--- @field u number
+
+--- Place the cells that waited for frame j (see lib.AHEAD).
+--- @param job PlannerJob
+--- @param j integer
+--- @return number used
+local function place_waiting(job, j)
+    --- @type WaitingCell[]|nil
+    local list = job.waiting and job.waiting[j] or nil
+    if not list then return 0 end
+    job.waiting[j] = nil
+    for _, c in ipairs(list) do place_cell(job, c.x, c.y, c.key, c.u, j) end
+    return #list * C.COST.cell
+end
+
 --- Classify the cells around one frame and emit band placements: probe across
---- the curve along the frame's normal, `shift` tiles along its tangent.
+--- the curve along the frame's normal, `shift` tiles along its tangent. Cells of a
+--- frame far ahead wait for it (lib.AHEAD).
 --- @param job PlannerJob
 --- @param f CurveFrame
 --- @param shift number|nil
 --- @return number used
 local function rasterize_frame(job, f, shift)
     local used = 0
-    local bands, seen = job.bands, job.seen
+    local seen = job.seen
     local px, py = f.p.x, f.p.y
     if shift then px, py = px + f.t.x * shift, py + f.t.y * shift end
     local v = job.umin - 1
@@ -117,27 +173,16 @@ local function rasterize_frame(job, f, shift)
             seen[key] = true
             used = used + C.COST.cell
             local u, j = geometry.grid_distance(job.frames, job.index, { x = x + 0.5, y = y + 0.5 })
-            if u then
-                -- The cell's own band first; then an underlay, unless that placed a tile.
-                local placed_tile = false
-                for _, band in ipairs(bands) do
-                    if not band.under and u >= band.lo and u < band.hi then
-                        if registry.type_of(band.layer).placement == "path" then
-                            collect_path_cell(job, band, x, y, key, u, j)
-                        else
-                            placed_tile = emit_cell(job, band, x, y, key)
-                        end
-                        break
-                    end
+            if u and j and j > job.cursor + lib.AHEAD then
+                job.waiting = job.waiting or {}
+                local list = job.waiting[j]
+                if not list then
+                    list = {}
+                    job.waiting[j] = list
                 end
-                if not placed_tile then
-                    for _, band in ipairs(bands) do
-                        if band.under and u >= band.lo and u < band.hi then
-                            emit_cell(job, band, x, y, key)
-                            break
-                        end
-                    end
-                end
+                list[#list + 1] = { x = x, y = y, key = key, u = u } --[[@as WaitingCell]]
+            elseif u and j then
+                place_cell(job, x, y, key, u, j)
             end
         end
         v = v + C.SAMPLE_STEP
@@ -169,6 +214,7 @@ local function stage_rasterize(job, budget)
     local used, frames = 0, job.frames
     while job.cursor <= #frames and used < budget do
         local f = frames[job.cursor]
+        used = used + place_waiting(job, job.cursor)
         used = used + rasterize_frame(job, f)
         if not job.plan.closed then
             if job.cursor == 1 then used = used + rasterize_end(job, f, -1) end

@@ -29,7 +29,7 @@ scripts/
   curve/
     curve.lua            curve data ({points, closed}), editing, resumable sampling
     catmull_rom.lua      centripetal Catmull-Rom spline through the points
-    shapes.lua           circles, ellipses and arcs from handles, sampled exactly
+    shapes.lua           circles, ellipses, arcs, rectangles, polygons, spirals, waves from handles, sampled exactly
   layers/
     registry.lua         layer types: lookup, fields, new layers, item picker filter
     common.lua           pieces shared by layer types
@@ -237,17 +237,37 @@ reverse button flips the active kind's direction (see Curve kinds); the
 points stay as they are.
 
 **Curve kinds.** `curve.kind` is `"catmull_rom"` (the spline through
-`curve.points`) or a shape: `"circle"`, `"ellipse"` or `"arc"`, defined by the
-handles in `curve.handles[kind]` (see `curve/shapes.lua` for what each handle
-means). Each kind keeps its own points. The editing functions in `curve.lua`
+`curve.points`) or a shape: `"circle"`, `"ellipse"`, `"arc"`, `"rectangle"`,
+`"polygon"`, `"spiral"` or `"wave"`, defined by the handles in
+`curve.handles[kind]` (`shapes.HANDLES`; see `curve/shapes.lua` for what each
+handle means). Each kind keeps its own points (a kind's list is made when it is
+first used, so a new kind needs no migration). The editing functions in `curve.lua`
 (append, set_point, remove, point_near, ...) and the pointer work on the active
-kind's list (`curve_lib.active`). Shapes cap their handle count, and moving a
-shape's centre moves the whole shape. Shapes are sampled exactly from their
-parameters, so no control-point approximation is involved. Loops end on exactly
-their first sample, as the planner expects. `shapes.construction` gives what the drawing shows about how the handles are
-used: the ellipse's axes, and where its width handle (projected onto the
-perpendicular axis) and the arc's end handle (its direction, at the start's
-radius) actually land. `curve.reversed[kind]` makes that kind run
+kind's list (`curve_lib.active`). Shapes cap their handle count. Moving a shape's
+centre (a first handle named `center`, `shapes.moves_whole`) moves the whole
+shape; a wave has no centre, so its start moves alone and a move shifts the middle
+of its handles. Shapes are sampled exactly from their parameters, so no
+control-point approximation is involved. `shapes.describe` gives one of four
+forms: an ellipse (circle, ellipse, arc), a path of lines and arcs at unit speed
+(rectangle, polygon: a convex polygon with its sides pulled in by the corner
+radius, joined by arcs round the pulled-in corners), a spiral or a wave. Each has a `speed` (an upper
+bound on the distance per unit of t), from which the sampler picks its step, and
+a path has `breaks` (its corners), which get a sample each. Loops end on exactly
+their first sample, as the planner expects. Handles that are only partly used
+have their effect snapped or projected (the polygon's next vertex to 360°/n, the
+wave's crest to whole half waves between start and end, the spiral's end to the
+turn passing nearest), and `shapes.construction` gives what the drawing shows
+about it: the ellipse's axes, and where each partly used handle actually lands
+(the ellipse's width on the perpendicular axis, the arc's end at the start's
+radius, the spiral's next turn and end, the wave's first crest). Projections are
+perpendicular: the polygon's next-vertex handle onto the line from the centre
+through the snapped vertex (drawn through both: `spokes`), and a rounding handle
+(rectangle, polygon) onto the nearest side, or its extension when the handle is
+outside past a corner, with a line as long as the corner radius and none from the
+centre (`loose`). The nearest side is the one whose segment is nearest, so a
+handle outside projects onto the side it is beside. When the foot lies off the
+side's straight part (in a rounded corner, or past the side's end), the side's
+line is drawn on from the straight part's nearer end to the foot (`extensions`). `curve.reversed[kind]` makes that kind run
 the other way, for the spline too: its points keep their order and numbers, and
 it is sampled backwards (a loop keeps its seam at P1). Move
 mode (`ui.pointer_mode = "move"`) makes clicks move `curve_lib.center` to the
@@ -376,7 +396,11 @@ clamped to the new range, plus the offset.
    - Each cell gets at most one band, so layers never overlap. Underlay bands are
      the exception: a cell also gets the first underlay containing it, unless its
      own band placed a tile there.
-   - Band layers emit placements as cells are classified.
+   - Band layers emit placements as cells are classified, in order along the
+     curve: a cell whose own frame is more than `raster.AHEAD` frames ahead of the
+     probing one (a later stretch passing near, like a tight spiral's next turn)
+     waits in `job.waiting` until the sweep reaches that frame, so the preview
+     doesn't draw the next turn's walls early.
    - Open curves also get a few probes past each end (`END_PROBE_STEP`): cells
      count as beside the curve up to half a grid unit past its end, and no probe
      across the end frame may cross them.
@@ -903,7 +927,7 @@ parallel on 24 threads):
 | `paths.lua` | Belts fed only from behind and lines continuous, undergrounds paired within reach, pipe lines connected and apart, pumps (1x3 ones too); on a gentle curve, a loop and random curves. |
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
 | `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
-| `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses and arcs; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam. |
+| `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses, arcs, rectangles and polygons (corners hit, rounded corners turning smoothly), spirals and waves; snapping of partly used handles; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam; the new shapes plan. |
 | `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, current data untouched, newer data reset. |
 
 `helpers.plan` is the only place the tests touch the planner API.

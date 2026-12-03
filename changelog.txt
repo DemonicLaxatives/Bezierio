@@ -1,4 +1,14 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.2.5
+Date: 03.12.2026
+  Features:
+    - Rectangle curve type: a centre, a corner, and a rounding handle that sets the corner radius, from square corners up to a stadium.
+    - Polygon curve type: a centre, a vertex, the next vertex, whose angle sets the number of sides (3 to 64), and a rounding handle that sets the corner radius, up to a circle.
+    - Spiral curve type: a centre, a start, a handle setting the gap between turns, and an end.
+    - Wave curve type: a sine wave from a start to an end, with a crest handle setting the amplitude and the wavelength (rounded so that the wave ends on the end handle).
+  Bugfixes:
+    - Where a curve comes back near itself (a tight spiral's next turn), the preview no longer draws the walls of the later stretch before planning gets there.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.4
 Date: 02.12.2026
   Features:

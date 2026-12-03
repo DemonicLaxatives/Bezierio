@@ -23,7 +23,15 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 
 ## What it does
 
-- **Curves:** a smooth curve through any number of points, or a circle, ellipse or arc, open or closed, placed with a pointer on the map.
+- **Curves:**:
+    - smooth curve through any number of control points
+    - circle
+    - ellipse
+    - circular arc
+    - rounded rectangle
+    - regular polygon
+    - spiral
+    - sine-wave
 - **Layers** side by side along the curve, each with its own item and settings:
     - walls and floor tiles, in a checkerboard if you like;
     - electric poles, wired red and green, or placed smartly so everything in the build gets power;

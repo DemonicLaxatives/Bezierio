@@ -2,9 +2,10 @@
 ---
 --- A curve is plain data. Its `kind` is either "catmull_rom", a centripetal
 --- Catmull-Rom spline through an ordered list of control points (optionally a
---- closed loop), or a shape (circle, ellipse, arc; see shapes.lua) defined by a few
---- handles. Each kind keeps its own points, so switching kinds loses nothing; the
---- editing functions below work on the active kind's points.
+--- closed loop), or a shape (circle, ellipse, arc, rectangle, polygon, spiral,
+--- wave; see shapes.lua) defined by a few handles. Each kind keeps its own points,
+--- so switching kinds loses nothing; the editing functions below work on the
+--- active kind's points.
 --- Everything downstream only sees sample points.
 local vect = require("scripts.vector_math")
 local catmull_rom = require("scripts.curve.catmull_rom")
@@ -13,9 +14,9 @@ local shapes = require("scripts.curve.shapes")
 local lib = {}
 
 --- Curve kinds, in menu order (locale: bezierio-curve-kind.<kind>).
-lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc" }
+lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc", "rectangle", "polygon", "spiral", "wave" }
 
---- @alias CurveKind "catmull_rom"|"circle"|"ellipse"|"arc"
+--- @alias CurveKind "catmull_rom"|"circle"|"ellipse"|"arc"|"rectangle"|"polygon"|"spiral"|"wave"
 
 --- @class Curve
 --- @field kind CurveKind
@@ -32,7 +33,7 @@ end
 --- @param curve Curve
 --- @return boolean
 function lib.is_spline(curve)
-    return curve.kind ~= "circle" and curve.kind ~= "ellipse" and curve.kind ~= "arc"
+    return shapes.HANDLES[curve.kind] == nil
 end
 
 --- The points being edited: the spline's control points, or the shape's handles.
@@ -82,12 +83,19 @@ function lib.set_point(curve, idx, point)
     local list = lib.active(curve)
     local old = list[idx]
     if not old then return end
-    if idx == 1 and not lib.is_spline(curve) then
+    if idx == 1 and lib.moves_whole(curve) then
         local p = rounded(point)
         lib.translate(curve, p.x - old.x, p.y - old.y)
         return
     end
     list[idx] = rounded(point)
+end
+
+--- Whether moving the first point moves the whole curve (a shape's centre).
+--- @param curve Curve
+--- @return boolean
+function lib.moves_whole(curve)
+    return shapes.moves_whole(curve.kind)
 end
 
 --- Move every point of the active kind.
@@ -99,14 +107,14 @@ function lib.translate(curve, dx, dy)
     for i, p in ipairs(list) do list[i] = rounded({ x = p.x + dx, y = p.y + dy }) end
 end
 
---- The point a move puts where you click: a shape's centre, or the middle of a
---- spline's points (their bounding box).
+--- The point a move puts where you click: a shape's centre, or the middle of the
+--- points (their bounding box) for a spline or a shape without one.
 --- @param curve Curve
 --- @return Vector|nil
 function lib.center(curve)
     local list = lib.active(curve)
     if #list == 0 then return nil end
-    if not lib.is_spline(curve) then return { x = list[1].x, y = list[1].y } end
+    if lib.moves_whole(curve) then return { x = list[1].x, y = list[1].y } end
     local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
     for _, p in ipairs(list) do
         x1, y1 = math.min(x1, p.x), math.min(y1, p.y)
@@ -261,7 +269,7 @@ function lib.shape(curve)
 end
 
 --- Whether the curve is drawn as a loop: a spline with the closed flag and enough
---- points, a circle or an ellipse.
+--- points, or a closed shape (circle, ellipse, rectangle, polygon).
 --- @param curve Curve
 --- @return boolean
 function lib.is_closed(curve)

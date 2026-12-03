@@ -4,6 +4,8 @@
 --   lua5.4 tests/unit/shapes.lua
 local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/unit/helpers.lua")
 local curve_lib = require("scripts.curve.curve")
+local shapes = require("scripts.curve.shapes")
+local con
 
 local failures, checks = 0, 0
 local function check(cond, msg)
@@ -68,9 +70,191 @@ check(#long > 2.9 * #s and #long < 3.1 * #s, "east to north clockwise is three q
 s = curve_lib.samples(shape("arc", { { x = 0, y = 0 }, { x = 0, y = -20 }, { x = 50, y = 0 } }, true), 0.25)
 check(near(s[1].x, 20) and near(s[#s].y, -20), "reversed arc runs from the end back to the start")
 
+-- Distance from p to the segment a-b.
+local function to_segment(p, a, b)
+    local dx, dy = b.x - a.x, b.y - a.y
+    local t = math.max(0, math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)))
+    return math.sqrt((p.x - a.x - t * dx) ^ 2 + (p.y - a.y - t * dy) ^ 2)
+end
+local function steps_ok(samples, max)
+    local longest = 0
+    for i = 2, #samples do
+        longest = math.max(longest, math.sqrt((samples[i].x - samples[i - 1].x) ^ 2 + (samples[i].y - samples[i - 1].y) ^ 2))
+    end
+    return longest <= max + 1e-9, longest
+end
+local function has(samples, x, y)
+    for _, p in ipairs(samples) do if near(p.x, x, 1e-9) and near(p.y, y, 1e-9) then return true end end
+    return false
+end
+
+-- Rectangle: centre, corner, rounding (distance from the nearest side)
+local rect = shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = -6 }, { x = 4, y = 6 } })
+d = curve_lib.shape(rect)
+check(d and d.width == 20 and d.height == 12 and d.rounding == 0 and curve_lib.is_closed(rect), "rectangle 20 x 12, square corners (rounding handle on a side)")
+s = curve_lib.samples(rect, 0.25)
+local on_edge = true
+for _, p in ipairs(s) do
+    if not (near(math.abs(p.x), 10, 1e-9) and math.abs(p.y) <= 6 + 1e-9 or near(math.abs(p.y), 6, 1e-9) and math.abs(p.x) <= 10 + 1e-9) then on_edge = false end
+end
+check(on_edge, "samples on the rectangle's sides")
+check(has(s, 10, -6) and has(s, 10, 6) and has(s, -10, 6) and has(s, -10, -6), "a sample exactly on every corner")
+check(near(s[1].x, 0) and near(s[1].y, -6) and s[5].x > 0 and s[#s].x == s[1].x and s[#s].y == s[1].y, "from the top middle, clockwise, back to the start")
+local ok, longest = steps_ok(s, 0.25)
+check(ok, "rectangle steps short enough: " .. longest)
+check(near(#s, 64 / 0.25 + 1, 8), "about one sample per quarter tile of perimeter: " .. #s)
+d = curve_lib.shape(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 7, y = 3 } }))
+check(near(d.rounding, 3) and near(d.length, 2 * (14 + 6) + 2 * math.pi * 3), "rounding 3 tiles in from the corner: radius 3")
+s = curve_lib.samples(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 7, y = 3 } }), 0.25)
+local rounded_ok = true
+for _, p in ipairs(s) do
+    local qx, qy = math.abs(p.x), math.abs(p.y)
+    if qx > 7 + 1e-9 and qy > 3 + 1e-9 and not near(math.sqrt((qx - 7) ^ 2 + (qy - 3) ^ 2), 3, 1e-9) then rounded_ok = false end
+end
+check(rounded_ok, "rounded corners are quarter circles")
+d = curve_lib.shape(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 1, y = 0 } }))
+check(near(d.rounding, 6), "rounding at most half the short side (a stadium)")
+check(not curve_lib.is_drawable(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 0.2 }, { x = 1, y = 0 } })), "flat rectangle not drawn")
+con = shapes.construction("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = -8, y = 2 } })
+check(near(con.used[1].at.x, -10) and near(con.used[1].at.y, 2) and con.loose[3], "construction: the rounding handle projected straight onto the nearest side, no line from the centre")
+d = curve_lib.shape(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = -8, y = 2 } }))
+check(near(d.rounding, 2), "the projection is as long as the corner radius")
+-- outside: onto the side it is beside, or that side's extension past a corner
+con = shapes.construction("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 25, y = 0 } })
+check(near(con.used[1].at.x, 10) and near(con.used[1].at.y, 0), "outside beside the right side: onto it, not onto the top side's line")
+check(near(curve_lib.shape(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 25, y = 0 } })).rounding, 6), "(15 out: at most the half height)")
+con = shapes.construction("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 14, y = 8 } })
+check(near(con.used[1].at.x, 14) and near(con.used[1].at.y, 6), "outside past a corner: onto the nearer side's extension")
+check(near(curve_lib.shape(shape("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 14, y = 8 } })).rounding, 2), "(2 from the bottom side's line)")
+local ext = con.extensions[1]
+check(ext and near(ext.from.x, 8) and near(ext.from.y, 6) and near(ext.to.x, 14) and near(ext.to.y, 6),
+    "past the corner: the bottom side extended from where its straight part ends (radius 2) to the foot")
+con = shapes.construction("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = -8, y = 2 } })
+check(#con.extensions == 0, "a foot on the straight part needs no extension")
+con = shapes.construction("rectangle", { { x = 0, y = 0 }, { x = 10, y = 6 }, { x = 9.5, y = -12 } })
+ext = con.extensions[1]
+-- (the top side's segment is nearest: foot (9.5, -6), radius 6, the top's straight part from -4 to 4)
+check(ext and near(ext.to.x, 9.5) and near(ext.to.y, -6) and near(ext.from.x, 4) and near(ext.from.y, -6), "a foot in a rounded corner: extended from the straight part's end")
+
+-- Polygon: centre, vertex, next vertex (its angle snapped to 360 / n)
+local hex = shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = 8 }, { x = 10, y = 0 } })
+d = curve_lib.shape(hex)
+check(d and d.sides == 6 and near(d.radius, 10) and curve_lib.is_closed(hex), "about 58 degrees: a hexagon")
+s = curve_lib.samples(hex, 0.25)
+local vertices = {}
+for k = 0, 5 do vertices[k + 1] = { x = 10 * math.cos(k * math.pi / 3), y = 10 * math.sin(k * math.pi / 3) } end
+local all_on, all_corners = true, true
+for _, p in ipairs(s) do
+    local best = math.huge
+    for k = 1, 6 do best = math.min(best, to_segment(p, vertices[k], vertices[k % 6 + 1])) end
+    if best > 1e-9 then all_on = false end
+end
+for _, v in ipairs(vertices) do if not has(s, v.x, v.y) then all_corners = false end end
+check(all_on and all_corners, "samples on the sides, one on every vertex")
+check(near(s[1].x, 10) and s[5].y > 0, "from the vertex, clockwise (on screen: y grows)")
+check(curve_lib.shape(shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 10, y = -10 }, { x = 10, y = 0 } })).sides == 8, "45 degrees, counter-clockwise: an octagon")
+check(curve_lib.shape(shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 0, y = -10 }, { x = 10, y = 0 } })).sides == 4, "90 degrees either way: a square")
+check(curve_lib.shape(shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = -10, y = 1 }, { x = 10, y = 0 } })).sides == 3, "too wide an angle: still a triangle")
+check(curve_lib.shape(shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 100, y = 0.01 }, { x = 10, y = 0 } })).sides == shapes.MAX_SIDES, "tiny angle: at most MAX_SIDES")
+con = shapes.construction("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = -8 }, { x = 10, y = 0 } })
+-- the next-vertex handle (5, -8) onto the line through the snapped vertex at -60 degrees, perpendicular
+local ux, uy = 0.5, -math.sin(math.pi / 3)
+local f = 5 * ux - 8 * uy
+at = con.used[1].at
+check(near(at.x, f * ux) and near(at.y, f * uy) and near((5 - at.x) * ux + (-8 - at.y) * uy, 0, 1e-9),
+    "construction: the next-vertex handle projected perpendicularly onto the snapped vertex's line")
+local spoke = con.spokes[3]
+check(near(spoke.from.x, 0) and near(spoke.from.y, 0) and near(spoke.to.x, 10 * ux) and near(spoke.to.y, 10 * uy),
+    "the line runs from the centre to the vertex (the foot lies on it)")
+con = shapes.construction("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 8, y = -16 }, { x = 10, y = 0 } })
+check(near(con.spokes[3].to.x, con.used[1].at.x) and con.used[1].at.x > 5, "a handle beyond the vertex: the line reaches its foot")
+-- rounded: the corners are arcs, the outline turns smoothly, and it starts in the middle of the first corner
+local apothem = 10 * math.cos(math.pi / 6)
+local round_hex = shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = 8 }, { x = apothem - 2, y = 0 } })
+d = curve_lib.shape(round_hex)
+-- (apothem - 2 along the vertex's direction: its distance from the two sides at the vertex)
+local expect = (10 - 6.66) * math.cos(math.pi / 6) -- (handles are rounded to 0.01)
+check(near(d.rounding, expect, 1e-6), "polygon corner radius from the rounding handle: " .. d.rounding)
+s = curve_lib.samples(round_hex, 0.25)
+local inner = (apothem - d.rounding) / math.cos(math.pi / 6)
+check(near(s[1].x, inner + d.rounding) and near(s[1].y, 0), "starts in the middle of the first corner")
+local worst_turn, far = 0, 0
+for i = 2, #s - 1 do
+    local ax, ay, bx, by = s[i].x - s[i - 1].x, s[i].y - s[i - 1].y, s[i + 1].x - s[i].x, s[i + 1].y - s[i].y
+    local la, lb = math.sqrt(ax * ax + ay * ay), math.sqrt(bx * bx + by * by)
+    if la > 1e-9 and lb > 1e-9 then worst_turn = math.max(worst_turn, math.acos(math.max(-1, math.min(1, (ax * bx + ay * by) / (la * lb))))) end
+    far = math.max(far, math.sqrt(s[i].x ^ 2 + s[i].y ^ 2))
+end
+check(worst_turn < 0.25 / d.rounding + 1e-6, "no sharp corner: at most a step's worth of arc per step (" .. string.format("%.3f", worst_turn) .. ")")
+check(near(far, inner + d.rounding, 0.01) and far < 10, "the corners cut inside the vertices")
+local any_side = true
+for _, p in ipairs(s) do
+    if math.sqrt(p.x ^ 2 + p.y ^ 2) < apothem - 1e-9 then any_side = false end
+end
+check(any_side, "never inside the sides")
+d = curve_lib.shape(shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = 8 }, { x = 0, y = 0 } }))
+check(near(d.rounding, apothem) and near(d.length, 2 * math.pi * apothem, 1e-6), "rounding at most the inradius: a circle")
+con = shapes.construction("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = 8 }, { x = 6, y = 6 } })
+local foot = con.used[2].at
+-- side from (10, 0) to (5, 8.66): its outward normal, the foot on it, the handle straight out from it
+local sx, sy = 5 - 10, 10 * math.sin(math.pi / 3)
+check(con.used[2].handle == 4 and con.loose[4] and near(((foot.x - 10) * sy - (foot.y) * sx), 0, 1e-9)
+    and near((6 - foot.x) * sx + (6 - foot.y) * sy, 0, 1e-9), "construction: the rounding handle's foot on the side, perpendicular")
+-- beside a rounded vertex, outside: the side's line from its tangent point (r tan 30 from the vertex) to the foot
+con = shapes.construction("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = 8 }, { x = 11, y = -1 } })
+d = curve_lib.shape(shape("polygon", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 5, y = 8 }, { x = 11, y = -1 } }))
+ext = con.extensions[1]
+local tangent = d.rounding * math.tan(math.pi / 6)
+check(ext and near(math.sqrt((ext.from.x - 10) ^ 2 + ext.from.y ^ 2), tangent, 1e-9) and near(ext.to.x, d.foot.x) and near(ext.to.y, d.foot.y),
+    "polygon: the side extended from where the rounding starts to the foot")
+
+-- Spiral: centre, start, gap (distance from the start), end (its angle, nearest turn)
+local sp = shape("spiral", { { x = 0, y = 0 }, { x = 2, y = 0 }, { x = 5, y = 0 }, { x = 0, y = 12 } })
+d = curve_lib.shape(sp)
+-- r = 2 + 3 * turns; at the end's angle (a quarter turn on) r = 2.75, 5.75, 8.75, 11.75: three turns more
+check(d and near(d.pitch, 3) and near(d.total, 2 * math.pi * 3.25) and not curve_lib.is_closed(sp), "spiral: 3.25 turns, 3 apart")
+s = curve_lib.samples(sp, 0.25)
+check(near(s[1].x, 2) and near(s[1].y, 0) and near(s[#s].x, 0, 1e-9) and near(s[#s].y, 11.75), "from the start to the end handle's angle")
+local grows = true
+for i = 2, #s do if math.sqrt(s[i].x ^ 2 + s[i].y ^ 2) < math.sqrt(s[i - 1].x ^ 2 + s[i - 1].y ^ 2) then grows = false end end
+check(grows and s[5].y > 0, "outwards, clockwise")
+ok, longest = steps_ok(s, 0.25)
+check(ok, "spiral steps short enough: " .. longest)
+check(near(curve_lib.shape(shape("spiral", { { x = 0, y = 0 }, { x = 2, y = 0 }, { x = 5, y = 0 }, { x = 0, y = 1 } })).total, math.pi / 2), "end inside the first turn: a quarter turn")
+check(not curve_lib.is_drawable(shape("spiral", { { x = 0, y = 0 }, { x = 2, y = 0 }, { x = 2.2, y = 0 }, { x = 0, y = 9 } })), "no gap: not drawn")
+con = shapes.construction("spiral", { { x = 0, y = 0 }, { x = 2, y = 0 }, { x = 5, y = 4 }, { x = 0, y = 12 } })
+check(near(con.used[1].at.x, 7) and near(con.used[1].at.y, 0) and near(con.used[2].at.y, 2 + 5 * 2.25), "construction: one turn out from the start, and the end")
+local rs = curve_lib.samples(shape("spiral", { { x = 0, y = 0 }, { x = 2, y = 0 }, { x = 5, y = 0 }, { x = 0, y = 12 } }, true), 0.25)
+check(near(rs[1].y, 11.75) and near(rs[#rs].x, 2), "reversed spiral runs inwards")
+
+-- Wave: start, end, crest; whole half waves, so it ends on the end
+local wv = shape("wave", { { x = 0, y = 0 }, { x = 40, y = 0 }, { x = 4.6, y = 3 } })
+d = curve_lib.shape(wv)
+-- a quarter wave of 4.6: 40 / 9.2 = 4.3 half waves -> 4, a wavelength of 20
+check(d and near(d.wavelength, 20) and near(d.amplitude, 3) and not curve_lib.is_closed(wv), "wave: wavelength snapped to 20, amplitude 3")
+s = curve_lib.samples(wv, 0.25)
+local on_sine = true
+for _, p in ipairs(s) do if not near(p.y, 3 * math.sin(2 * math.pi * p.x / 20), 1e-9) then on_sine = false end end
+check(on_sine and near(s[1].x, 0) and near(s[#s].x, 40) and near(s[#s].y, 0, 1e-9), "on the sine, from the start to the end")
+ok, longest = steps_ok(s, 0.25)
+check(ok, "wave steps short enough: " .. longest)
+d = curve_lib.shape(shape("wave", { { x = 0, y = 0 }, { x = 0, y = 30 }, { x = -2, y = 5 } }))
+check(near(d.amplitude, 2) and near(d.wavelength, 20), "a crest to the right of the direction of travel has a positive amplitude")
+check(not curve_lib.is_drawable(shape("wave", { { x = 0, y = 0 }, { x = 40, y = 0 }, { x = -3, y = 3 } })), "crest behind the start: not drawn")
+con = shapes.construction("wave", { { x = 0, y = 0 }, { x = 40, y = 0 }, { x = 4.6, y = 3 } })
+check(near(con.used[1].at.x, 5) and near(con.used[1].at.y, 3), "construction: the first crest a quarter wave along")
+-- the wave's start moves alone (it is no centre); a move shifts the middle
+local mw = shape("wave", { { x = 0, y = 0 }, { x = 40, y = 0 }, { x = 4.6, y = 3 } })
+curve_lib.set_point(mw, 1, { x = 2, y = 0 })
+check(curve_lib.active(mw)[2].x == 40, "moving the wave's start leaves the end")
+curve_lib.move_to(mw, { x = 0, y = 0 })
+local cw = curve_lib.center(mw)
+check(near(cw.x, 0) and near(cw.y, 0) and near(curve_lib.active(mw)[1].x, -19), "a wave moves by the middle of its handles")
+local wex = curve_lib.from_data(curve_lib.to_data(wv))
+check(wex and wex.kind == "wave" and #wex.handles.wave == 3, "wave handles kept in a curve string")
+
 -- Construction: what the drawing shows about how the handles are used
-local shapes = require("scripts.curve.shapes")
-local con = shapes.construction("ellipse", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 7, y = -4 } })
+con = shapes.construction("ellipse", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 7, y = -4 } })
 local at = con.used[1].at
 check(con.used[1].handle == 3 and near(at.x, 0) and near(at.y, -4), "ellipse width handle projected onto the perpendicular axis")
 check(#con.axes == 2 and near(con.axes[1].from.x, -10) and near(con.axes[1].to.x, 10)
@@ -127,7 +311,7 @@ local back = curve_lib.from_data(curve_lib.to_data(ex))
 check(back and back.kind == "arc" and back.closed and #back.points == 3 and back.points[2].x == 3.33, "spline points, kind and closed kept")
 check(back and #back.handles.arc == 3 and back.handles.arc[3].y == 10 and back.reversed.catmull_rom == true, "shape handles and directions kept")
 check(back and #curve_lib.samples(back, 0.25) == #curve_lib.samples(ex, 0.25), "samples the same")
-local junk = curve_lib.from_data({ format = "bezierio-curve", version = 1, kind = "spiral", points = { { x = 1, y = 1 }, { x = "a" }, "x", { x = 1e9, y = 0 }, { x = 2, y = 2 } },
+local junk = curve_lib.from_data({ format = "bezierio-curve", version = 1, kind = "lemniscate", points = { { x = 1, y = 1 }, { x = "a" }, "x", { x = 1e9, y = 0 }, { x = 2, y = 2 } },
     handles = { circle = { { x = 0, y = 0 }, { x = 5, y = 0 }, { x = 9, y = 9 } } } })
 check(junk and junk.kind == "catmull_rom" and #junk.points == 2 and #junk.handles.circle == 2, "bad points dropped, extra handles cut, unknown kind ignored")
 check(curve_lib.from_data({ format = "bezierio-preset" }) == nil and select(2, curve_lib.from_data({ format = "bezierio-curve", version = 9 })) == "unknown-version", "wrong strings refused")
@@ -144,6 +328,47 @@ for _, r in ipairs({ 10.4, 10.52, 10.6, 15.3, 20.9 }) do
         end
     end
     check(closest >= 3, "lamps every 6 round a circle of radius " .. r .. ": at least 3 apart (" .. string.format("%.2f", closest) .. ")")
+end
+
+-- The new shapes plan: a wall round each, and lamps along it
+local wall = { idx = 0, type = "wall", name = "stone-wall", quality = "normal", radius = 1, checkerboard = 0, size = 1, offset = 0, priority = 100 }
+local lamps = { idx = 1, type = "lamp", name = "small-lamp", quality = "normal", size = 1, offset = 3, priority = 30, spacing = 6 }
+for _, case in ipairs({
+    { "rectangle", { { x = 0.5, y = 0.5 }, { x = 20.5, y = 12.5 }, { x = 16.5, y = 8.5 } } },
+    { "polygon", { { x = 0, y = 0 }, { x = 20, y = 0 }, { x = 10, y = 17 }, { x = 14, y = 0 } } },
+    { "spiral", { { x = 0, y = 0 }, { x = 4, y = 0 }, { x = 14, y = 0 }, { x = 0, y = 30 } } },
+    { "wave", { { x = 0, y = 0 }, { x = 60, y = 0 }, { x = 7.5, y = 6 } } },
+}) do
+    local plan = helpers.plan_curve(helpers.shape_curve(case[1], case[2]), { [0] = wall, [1] = lamps })
+    local counts = {}
+    for _, e in ipairs(plan.entities) do counts[e.name] = (counts[e.name] or 0) + 1 end
+    check((counts["stone-wall"] or 0) > 40 and (counts["small-lamp"] or 0) > 5,
+        case[1] .. " plans walls and lamps: " .. (counts["stone-wall"] or 0) .. ", " .. (counts["small-lamp"] or 0))
+end
+
+-- A tight spiral: walls are placed in order along it, never on the next turn while
+-- the sweep is still on this one (the preview draws them as they come)
+do
+    local planner = require("scripts.build.planner")
+    local geometry = require("scripts.build.geometry")
+    local raster = require("scripts.build.plan.raster")
+    local checker = { idx = 0, type = "wall", name = "stone-wall", quality = "normal", radius = 2, checkerboard = 1, size = 1, offset = 0, priority = 100 }
+    local job = planner.new_job(helpers.shape_curve("spiral", { { x = 0.5, y = 0.5 }, { x = 4.5, y = 0.5 }, { x = 8.5, y = 0.5 }, { x = 0.5, y = 30.5 } }), { [0] = checker })
+    local seen, worst, during = 0, -math.huge, 0
+    repeat
+        local done = planner.step(job, 50)
+        if job.frames and job.index and job.stage == "rasterize" then
+            for i = seen + 1, #job.plan.entities do
+                local _, j = geometry.grid_distance(job.frames, job.index, job.plan.entities[i].position)
+                worst = math.max(worst, j - job.cursor)
+                during = during + 1
+            end
+        end
+        seen = #job.plan.entities
+    until done
+    -- (a frame's probes reach the cells of a few frames on)
+    check(during > 100 and worst <= raster.AHEAD + 4, "tight spiral: walls placed along the curve, at most " .. worst .. " frames ahead of the sweep")
+    check(job.waiting == nil or next(job.waiting) == nil, "no cell left waiting")
 end
 
 print(string.format("%d/%d shape checks passed", checks - failures, checks))

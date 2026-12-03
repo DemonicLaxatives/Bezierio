@@ -1,5 +1,5 @@
---- The curve panel (group = "curve"): pointer button, curve kind (spline, circle,
---- ellipse, arc), closed-loop toggle, reverse, move, clear, and the list of the
+--- The curve panel (group = "curve"): pointer button, curve kind (spline or one of
+--- the shapes), closed-loop toggle, reverse, move, clear, and the list of the
 --- active kind's points.
 local curve_lib = require("scripts.curve.curve")
 local shapes = require("scripts.curve.shapes")
@@ -111,19 +111,29 @@ local function fill_point_list(pane, player_index)
         }
         delete.style.size = 24
     end
-    -- What the handles make (the ellipse's width and the arc's end are only
-    -- partly used; the drawing shows how).
+    -- What the handles make (some handles are only partly used; the drawing
+    -- shows how).
     local shape = curve_lib.shape(curve)
     if shape then
+        local function f(x) return string.format("%.1f", x) end
         local caption
         if curve.kind == "ellipse" then
-            caption = { "label.shape-info-ellipse", string.format("%.1f", shape.a), string.format("%.1f", shape.b) }
+            caption = { "label.shape-info-ellipse", f(shape.a), f(shape.b) }
         elseif curve.kind == "arc" then
-            caption = { "label.shape-info-arc", string.format("%.1f", shape.a), string.format("%.0f", math.deg(shape.span)) }
+            caption = { "label.shape-info-arc", f(shape.a), string.format("%.0f", math.deg(shape.span)) }
+        elseif curve.kind == "rectangle" then
+            caption = { "label.shape-info-rectangle", f(shape.width), f(shape.height), f(shape.rounding) }
+        elseif curve.kind == "polygon" then
+            caption = { "label.shape-info-polygon", tostring(shape.sides), f(shape.radius), f(shape.rounding) }
+        elseif curve.kind == "spiral" then
+            caption = { "label.shape-info-spiral", f(shape.total / (2 * math.pi)), f(shape.pitch) }
+        elseif curve.kind == "wave" then
+            caption = { "label.shape-info-wave", f(shape.wavelength), f(math.abs(shape.amplitude)) }
         else
-            caption = { "label.shape-info-circle", string.format("%.1f", shape.a) }
+            caption = { "label.shape-info-circle", f(shape.a) }
         end
-        pane.add { type = "label", name = "shape_info", caption = caption }
+        local info = pane.add { type = "label", name = "shape_info", caption = caption }
+        info.style.single_line = false
     end
 end
 
@@ -495,7 +505,7 @@ lib["update_cp"] = function(e)
     curve_lib.set_point(curve, idx, point)
     element.text = tostring(list[idx][axis])
     -- A shape's centre moves the other handles too.
-    if idx == 1 and not curve_lib.is_spline(curve) then
+    if idx == 1 and curve_lib.moves_whole(curve) then
         lib.points_changed(player)
     else
         state.changed(e.player_index)

@@ -128,9 +128,9 @@ local function base_params(player)
 end
 
 --- Point markers: a spline's control points and the dashed lines joining them in
---- order, or a shape's handles with dashed lines from its centre. The point
---- selected for the pointer is highlighted; in move mode, so is the centre the
---- move puts where you click.
+--- order, or a shape's handles with dashed lines from its first handle (the centre,
+--- or a wave's start). The point selected for the pointer is highlighted; in move
+--- mode, so is the centre the move puts where you click.
 --- @param player LuaPlayer
 --- @param controller Controller
 local function draw_control_points(player, controller)
@@ -172,8 +172,8 @@ local function draw_control_points(player, controller)
     local count = #points
     if names then
         -- How the handles are used: the ellipse's axes, and where a handle that is
-        -- only partly used (ellipse width, arc end) actually lands, with a thin
-        -- line from the handle to it.
+        -- only partly used (ellipse width, arc end, polygon's next vertex, ...)
+        -- actually lands, with a thin line from the handle to it.
         local construction = shapes.construction(curve.kind, points)
         local used = {}
         for _, u in ipairs(construction and construction.used or {}) do used[u.handle] = u.at end
@@ -181,8 +181,19 @@ local function draw_control_points(player, controller)
             line.from, line.to = axis.from, axis.to
             add(rendering.draw_line, line)
         end
+        -- a side extended to where a rounding handle projects past its straight part
+        for _, ext in pairs(construction and construction.extensions or {}) do
+            line.from, line.to = ext.from, ext.to
+            add(rendering.draw_line, line)
+        end
+        local loose = construction and construction.loose or {}
+        local spokes = construction and construction.spokes or {}
         for i = 2, count do
-            if not (construction and construction.axes[1] and i == 2) then -- the axis covers it
+            -- (the axis covers the ellipse's; a rounding handle only shows its projection)
+            if spokes[i] then
+                line.from, line.to = spokes[i].from, spokes[i].to
+                add(rendering.draw_line, line)
+            elseif not (construction and construction.axes[1] and i == 2) and not loose[i] then
                 line.from, line.to = points[1], used[i] or points[i]
                 add(rendering.draw_line, line)
             end
