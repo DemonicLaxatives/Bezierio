@@ -51,6 +51,7 @@ local function fill_bar(frame, player)
             tooltip = { "tooltip.preset-name" },
         }
         field.style.horizontally_stretchable = true
+        field.style.horizontally_squashable = true
         field.style.minimal_width = 0
         field.focus()
         field.select_all()
@@ -68,7 +69,10 @@ local function fill_bar(frame, player)
             tags = { group = "preset", action = "switch" },
             tooltip = { "tooltip.preset-select" },
         }
+        -- A drop-down is as wide as its text: squashable, so a long preset name
+        -- is cut off rather than pushing the buttons out of the window.
         select.style.horizontally_stretchable = true
+        select.style.horizontally_squashable = true
         select.style.minimal_width = 0
     end
     -- (narrow window: switching only)
