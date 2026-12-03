@@ -35,6 +35,7 @@ function lib.add_slider_field(flow, layer, field)
 
     local frame = flow.add { type = "flow", name = name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
+    frame.style.horizontal_spacing = 8
     local label = frame.add {
         type = "label",
         caption = { "slider-caption." .. key },
@@ -128,6 +129,7 @@ local function add_choice_field(flow, layer, field)
     local key = locale_key(field.name)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
+    frame.style.horizontal_spacing = 8
     local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
     label.style.width = 110
     local items, selected = {}, 1
@@ -173,6 +175,7 @@ local function add_swatch_field(flow, layer, field)
     local key = locale_key(field.name)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
+    frame.style.horizontal_spacing = 8
     local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
     label.style.width = 110
     local bars = frame.add { type = "flow", name = field.name, direction = "horizontal", tooltip = { "tooltip." .. key } }
@@ -213,6 +216,7 @@ local function add_targets_field(flow, layer, field)
     local key = locale_key(field.name)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
+    frame.style.horizontal_spacing = 8
     local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
     label.style.width = 110
     local slots = frame.add { type = "table", name = field.name .. "_slots", column_count = 5 }
@@ -260,6 +264,7 @@ local function add_item_field(flow, layer, field)
     local key = locale_key(field.name)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
+    frame.style.horizontal_spacing = 8
     local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
     label.style.width = 110
     local picker = frame.add {
@@ -274,12 +279,24 @@ local function add_item_field(flow, layer, field)
     if layer[field.name] then picker.elem_tooltip = { type = "item", name = layer[field.name] } end
 end
 
+--- A bordered section of the settings window, to hold rows.
+--- @param detail LuaGuiElement
+--- @return LuaGuiElement
+local function add_section(detail)
+    return detail.add { type = "frame", direction = "vertical", style = "bezierio_layer_section" }
+end
+
+--- The settings window's rows in bordered sections: the item (and the offset),
+--- then the type's fields in their order, a new section wherever they go from
+--- values to checkboxes or back.
 --- @param detail LuaGuiElement
 --- @param layer Layer
 local function fill_detail(detail, layer)
     detail.clear()
-    local header = detail.add { type = "flow", name = "layer_detail_header", direction = "horizontal" }
+    local top = add_section(detail)
+    local header = top.add { type = "flow", name = "layer_detail_header", direction = "horizontal" }
     header.style.vertical_align = "center"
+    header.style.horizontal_spacing = 8
     -- (the window's title says which layer)
     local label = header.add { type = "label", caption = { "slider-caption.layer-item" }, tooltip = { "tooltip.layer-type" } }
     label.style.width = 110
@@ -302,23 +319,29 @@ local function fill_detail(detail, layer)
     end
 
     if layer.idx ~= 0 then
-        lib.add_slider_field(detail, layer, registry.offset_field)
+        lib.add_slider_field(top, layer, registry.offset_field)
     end
+    local section, section_checkboxes
     for _, field in ipairs(registry.type_of(layer).fields) do
-        if field.visible_if and not field.visible_if(layer) then
-            -- not relevant for this entity (e.g. facing for turrets that turn all the way)
-        elseif field.widget == "slider" then
-            lib.add_slider_field(detail, layer, field)
-        elseif field.widget == "checkbox" then
-            add_checkbox_field(detail, layer, field)
-        elseif field.widget == "choice" then
-            add_choice_field(detail, layer, field)
-        elseif field.widget == "item" then
-            add_item_field(detail, layer, field)
-        elseif field.widget == "targets" then
-            add_targets_field(detail, layer, field)
-        elseif field.widget == "swatch" then
-            add_swatch_field(detail, layer, field)
+        if not (field.visible_if and not field.visible_if(layer)) then
+            -- (hidden: not relevant for this entity, e.g. facing for turrets that turn all the way)
+            local checkbox = field.widget == "checkbox"
+            if not section or section_checkboxes ~= checkbox then
+                section, section_checkboxes = add_section(detail), checkbox
+            end
+            if field.widget == "slider" then
+                lib.add_slider_field(section, layer, field)
+            elseif checkbox then
+                add_checkbox_field(section, layer, field)
+            elseif field.widget == "choice" then
+                add_choice_field(section, layer, field)
+            elseif field.widget == "item" then
+                add_item_field(section, layer, field)
+            elseif field.widget == "targets" then
+                add_targets_field(section, layer, field)
+            elseif field.widget == "swatch" then
+                add_swatch_field(section, layer, field)
+            end
         end
     end
 end
@@ -513,12 +536,12 @@ function lib.refresh_item_filters(player)
     local detail = layer and window.find(player, "layer_detail")
     if not (layer and detail) then return end
     local force = player.force --[[@as LuaForce]]
-    local header = detail.layer_detail_header
+    local header = window.find_in(detail, "layer_detail_header")
     if header and header.layer_type then
         header.layer_type.elem_filters = unlocks.filter(force, state.layer_items(), layer.placed_by)
     end
     for _, field in ipairs(registry.type_of(layer).fields) do
-        local frame = field.widget == "item" and detail[field.name .. "_frame"]
+        local frame = field.widget == "item" and window.find_in(detail, field.name .. "_frame")
         local picker = frame and frame[field.name]
         if picker then
             picker.elem_filters = unlocks.filter(force, item_names(layer, field), layer[field.name])
@@ -599,7 +622,7 @@ function lib.open_settings(player, idx, new)
     dragger.style.minimal_width = 16
     dragger.drag_target = frame
 
-    local detail = frame.add { type = "frame", name = "layer_detail", direction = "vertical", style = "inside_shallow_frame_with_padding" }
+    local detail = frame.add { type = "frame", name = "layer_detail", direction = "vertical", style = "bezierio_layer_detail" }
     detail.style.minimal_width = 360
     fill_detail(detail, layer)
 

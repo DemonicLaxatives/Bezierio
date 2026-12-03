@@ -11,7 +11,7 @@ prototypes/
   items.lua              bezierio-pointer: cursor-only item for placing control points
   custom_input.lua       pointer click / shift-click / right-click / alt-wheel, Alt+Z, Confirm (E)
   sprites.lua            GUI icons: centred build icons, reverse, narrow / widen, colour swatches
-  style.lua              GUI styles: shaded lists, add-layer bars, point chips
+  style.lua              GUI styles: shaded lists, add-layer bars, point chips, layer window sections
 scripts/
   state.lua              the definition of `storage`, accessors, migrations (start here)
   jobs.lua               per-tick runner: planning, drawing, building, within a budget

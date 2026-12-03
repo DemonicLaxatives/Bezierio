@@ -63,3 +63,20 @@ styles.bezierio_swatch = {
   bar = { filename = "__Bezierio__/graphics/icons/swatch.png", position = { 16, 16 }, size = 1 },
   bar_background = { filename = "__Bezierio__/graphics/icons/swatch.png", position = { 0, 0 }, size = 1 },
 }
+
+-- The layer settings window's body: its sections spaced apart.
+styles.bezierio_layer_detail = {
+  type = "frame_style",
+  parent = "inside_shallow_frame_with_padding",
+  vertical_flow_style = { type = "vertical_flow_style", vertical_spacing = 8 },
+}
+
+-- A section of the layer settings window (the item, values, toggles): a thin
+-- border round rows spaced apart.
+styles.bezierio_layer_section = {
+  type = "frame_style",
+  parent = "bordered_frame",
+  padding = 8,
+  horizontally_stretchable = "on",
+  vertical_flow_style = { type = "vertical_flow_style", vertical_spacing = 8 },
+}
