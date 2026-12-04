@@ -1,5 +1,6 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.0.0
+Version: 0.2.6
+Date: 04.12.2026
   Features:
     - The curve and preset export window has a Plain JSON checkbox, to show the data as readable, indented JSON instead of the encoded string.
     - The curve and preset import windows take plain JSON as well as encoded strings.
