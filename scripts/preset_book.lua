@@ -14,7 +14,8 @@
 --- Importing reads that tag from what the player holds: every blueprint in a book
 --- (books in books too), or a single blueprint, generated ones included; from the
 --- inventory or the blueprint library. The preset bar's import button imports
---- straight away when what's held carries a preset (lib.holds_presets).
+--- straight away when what's held carries a preset (lib.import finds none:
+--- the import window instead).
 local blueprint = require("scripts.build.blueprint")
 local curve_lib = require("scripts.curve.curve")
 local planner = require("scripts.build.planner")
@@ -260,21 +261,6 @@ local function held(player)
     local record = player.cursor_record
     if record and record.valid then return record end
     return nil
-end
-
---- Whether what the player holds carries a preset (a blueprint of one, a book of
---- them, a generated blueprint).
---- @param player LuaPlayer
---- @return boolean
-function lib.holds_presets(player)
-    local item = held(player)
-    if not item then return false end
-    local list = {}
-    blueprints_in(item, list, 0)
-    for _, bp in ipairs(list) do
-        if preset_tag(bp) then return true end
-    end
-    return false
 end
 
 --- @class PresetBookImport

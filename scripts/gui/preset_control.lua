@@ -165,18 +165,19 @@ lib["toggle_export"] = function(e)
     if player then string_window.toggle(player, "preset", "export") end
 end
 
-local import_held
+local report_import
 
 --- Holding a blueprint (or book) that carries presets: import them straight away.
---- Otherwise the import window, to paste a string.
+--- Otherwise (nothing held, or no preset in it) the import window, to paste a string.
 --- @param e EventData.on_gui_click
 lib["toggle_import"] = function(e)
     local player = game.get_player(e.player_index)
     if not player then return end
-    if preset_book.holds_presets(player) then
-        import_held(player)
-    else
+    local result = preset_book.import(player)
+    if result.imported == 0 and (result.error == "preset-book-none" or result.error == "preset-book-no-data") then
         string_window.toggle(player, "preset", "import")
+    else
+        report_import(player, result)
     end
 end
 
@@ -185,6 +186,8 @@ end
 --- @param e EventData.on_gui_click
 lib["export_blueprint"] = function(e)
     local controller = state.get(e.player_index)
+    -- (a book export still being made shares work.book: let it finish)
+    if controller.work.book and not controller.work.book.single then return end
     controller.work.book = preset_book.new_job(controller, true)
 end
 
@@ -239,10 +242,10 @@ lib["export_book"] = function(e)
     controller.work.book = preset_book.new_job(controller)
 end
 
---- The presets the held book (or blueprint) carries, added.
+--- Say how adding the held book's (or blueprint's) presets went.
 --- @param player LuaPlayer
-import_held = function(player)
-    local result = preset_book.import(player)
+--- @param result PresetBookImport
+report_import = function(player, result)
     if result.imported > 0 then
         preset_changed(player)
         player.print({ "bezierio-message.preset-book-imported", result.imported })
@@ -260,7 +263,7 @@ end
 --- @param e EventData.on_gui_click
 lib["import_book"] = function(e)
     local player = game.get_player(e.player_index)
-    if player then import_held(player) end
+    if player then report_import(player, preset_book.import(player)) end
 end
 
 --- The preset bar's list button, and the manager's close button.

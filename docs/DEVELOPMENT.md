@@ -846,9 +846,11 @@ unique across all of them):
   the selected preset alone (`new_job(controller, true)`, `job.single`): the
   same slice, tag and note, as one blueprint in the cursor instead of a book.
   The preset bar's import button imports straight away while the player holds
-  something that carries a preset (`preset_book.holds_presets`: such a blueprint,
-  a book of them, a generated blueprint), as the manager's import button does;
-  holding anything else, it opens the import window.
+  something that carries a preset (such a blueprint, a book of them, a generated
+  blueprint), as the manager's import button does: it runs `preset_book.import`,
+  and when that finds nothing held or no preset in it, opens the import window.
+  Export as blueprint while a book is still being made does nothing (they share
+  `work.book`).
 - **Import / export** (`bezierio_string_window`): the curve's and the preset
   bar's export and import buttons open it, one at a time (another replaces it;
   the same button again closes it). It becomes `player.opened`, so Esc closes it,
