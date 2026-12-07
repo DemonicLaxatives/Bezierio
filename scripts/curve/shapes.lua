@@ -3,17 +3,24 @@
 ---   ellipse    centre, the end of one axis (sets its radius and the rotation), a
 ---              point whose distance from that axis sets the other radius
 ---   arc        centre, start (sets the radius), end (only its direction counts);
----              the arc runs clockwise on screen from start to end
----   rectangle  centre, a corner (axis-aligned), a rounding handle whose distance
----              from the nearest side sets the corner radius (on a side: square)
+---              the arc runs clockwise on screen from start to end (or
+---              counter-clockwise with the option)
+---   rectangle  centre, a corner (sets the width and height, measured along the
+---              tilt), a rounding handle whose distance from the nearest side sets
+---              the corner radius (on a side: square), and optionally a tilt handle
+---              (only its direction counts; none: axis-aligned)
 ---   polygon    centre, a vertex (sets the radius), the next vertex (only its
 ---              angle counts: snapped to 360° / n for n sides), a rounding handle
 ---              as the rectangle's
 ---   spiral     centre, start, a gap handle (its distance from the start sets the
----              gap between turns), end (its angle, on the turn nearest it)
+---              gap between turns; logarithmic: the first turn's, the next ones
+---              growing in proportion), end (its angle, on the turn nearest it);
+---              clockwise, or counter-clockwise with the option
 ---   wave       start, end, a crest (its distance from the line sets the
 ---              amplitude; the wavelength is snapped so that the wave ends on the end)
 --- Shapes are sampled directly (not through control points), so they are exact.
+--- Options (`o`, curve/definitions.lua OPTIONS, defaults filled in) hold what the
+--- handles don't: the arc's and the spiral's direction, the spiral's type.
 --- Plain functions on data (no game API).
 local lib = {}
 
@@ -22,11 +29,21 @@ lib.HANDLES = {
     circle = { "center", "radius" },
     ellipse = { "center", "axis", "width" },
     arc = { "center", "start", "end" },
-    rectangle = { "center", "corner", "rounding" },
+    rectangle = { "center", "corner", "rounding", "tilt" },
     polygon = { "center", "vertex", "next-vertex", "rounding" },
     spiral = { "center", "spiral-start", "gap", "spiral-end" },
     wave = { "wave-start", "wave-end", "crest" },
 }
+
+--- Handles a shape needs to be drawn, where the last ones are optional (else all).
+lib.REQUIRED = { rectangle = 3 }
+
+--- @param kind string
+--- @return integer|nil
+function lib.required(kind)
+    local names = lib.HANDLES[kind]
+    return names and (lib.REQUIRED[kind] or #names)
+end
 
 --- Shapes smaller than this (tiles) aren't drawn.
 lib.MIN_RADIUS = 0.5
@@ -47,9 +64,9 @@ local TAU = 2 * math.pi
 --- @field cy number
 --- @field a number        # radius along the rotated x axis
 --- @field b number        # radius along the rotated y axis
---- @field rot number      # rotation of the axes (radians)
+--- @field rot number      # rotation of the axes (radians); rectangle: its tilt
 --- @field from number     # parameter angle where travel starts (radians)
---- @field span number     # parameter angle travelled (radians, > 0)
+--- @field span number     # parameter angle travelled (radians, > 0; counter-clockwise when dir is -1)
 --- path (rectangle, polygon): lines and clockwise arcs, travelled at unit speed
 --- @field segments table[]  # {x, y, dx, dy, len} or {cx, cy, r, a0, len}
 --- @field length number
@@ -62,10 +79,14 @@ local TAU = 2 * math.pi
 --- @field radius number|nil   # polygon: circumradius
 --- @field sides integer|nil   # polygon
 --- @field turn integer|nil    # polygon: 1 when the next-vertex handle is clockwise, else -1
---- spiral: radius r0 + pitch * angle / 2pi, clockwise from angle `from` (cx, cy as above)
+--- spiral: radius r0 + pitch * angle / 2pi (or logarithmic), from angle `from` (cx, cy as above)
 --- @field r0 number|nil
 --- @field pitch number|nil
 --- @field total number|nil    # angle travelled (radians)
+--- @field dir integer|nil      # arc, spiral: 1 clockwise, -1 counter-clockwise
+--- @field growth number|nil   # logarithmic: radius r0 * exp(growth * angle) (else r0 + pitch * angle / 2pi)
+--- @field r_max number|nil    # radius at the end
+--- @field corner Vector|nil   # rectangle: the corner the corner handle stands for
 --- wave: x along the line from (x0, y0) in direction (ux, uy), y = amplitude * sin(2pi x / wavelength) to its right
 --- @field x0 number|nil
 --- @field y0 number|nil
@@ -237,7 +258,8 @@ function describe.ellipse(h)
 end
 
 --- @param h Vector[]
-function describe.arc(h)
+--- @param o table
+function describe.arc(h, o)
     local c = h[1]
     local dx, dy = h[2].x - c.x, h[2].y - c.y
     local r = math.sqrt(dx * dx + dy * dy)
@@ -245,23 +267,32 @@ function describe.arc(h)
     local start = math.atan2(dy, dx)
     local ex, ey = h[3].x - c.x, h[3].y - c.y
     if ex == 0 and ey == 0 then return nil end
-    local span = (math.atan2(ey, ex) - start) % TAU
+    local dir = o.counterclockwise and -1 or 1
+    local span = (dir * (math.atan2(ey, ex) - start)) % TAU
     if span < 1e-6 then return nil end
-    return { form = "ellipse", cx = c.x, cy = c.y, a = r, b = r, rot = 0, from = start, span = span, closed = false, speed = span * r }
+    return { form = "ellipse", cx = c.x, cy = c.y, a = r, b = r, rot = 0, from = start, span = span, dir = dir, closed = false, speed = span * r }
 end
 
---- From the middle of the top side, clockwise.
+--- From the middle of the top side (before the tilt), clockwise.
 --- @param h Vector[]
 function describe.rectangle(h)
     local c = h[1]
-    local hw, hh = math.abs(h[2].x - c.x), math.abs(h[2].y - c.y)
+    local rot = 0
+    if h[4] and (h[4].x ~= c.x or h[4].y ~= c.y) then rot = math.atan2(h[4].y - c.y, h[4].x - c.x) end
+    local ux, uy = math.cos(rot), math.sin(rot)
+    local rx, ry = h[2].x - c.x, h[2].y - c.y
+    local hw, hh = math.abs(rx * ux + ry * uy), math.abs(ry * ux - rx * uy)
     if hw < lib.MIN_RADIUS or hh < lib.MIN_RADIUS then return nil end
-    local x1, x2, y1, y2 = c.x - hw, c.x + hw, c.y - hh, c.y + hh
-    local vertices = { { x = x2, y = y1 }, { x = x2, y = y2 }, { x = x1, y = y2 }, { x = x1, y = y1 } }
+    -- (a point a along the tilt and b across it; untilted: exactly x + a, y + b)
+    local function at(a, b) return { x = c.x + a * ux - b * uy, y = c.y + a * uy + b * ux } end
+    local vertices = { at(hw, -hh), at(hw, hh), at(-hw, hh), at(-hw, -hh) }
     local r, foot, side = nearest_side(vertices, h[3])
     r = math.min(r, hw, hh)
     local d = rounded_polygon(vertices, r, "side")
     d.width, d.height, d.rounding, d.foot = 2 * hw, 2 * hh, r, foot
+    d.cx, d.cy, d.rot = c.x, c.y, rot
+    -- the corner the corner handle stands for (the one in its quarter)
+    d.corner = at(rx * ux + ry * uy < 0 and -hw or hw, ry * ux - rx * uy < 0 and -hh or hh)
     d.extension = extension(d, side, foot)
     return d
 end
@@ -292,26 +323,43 @@ function describe.polygon(h)
     return d
 end
 
---- Outwards, clockwise from the start.
+--- Outwards from the start, clockwise (or counter-clockwise). Archimedean: the
+--- radius grows by the gap each turn; logarithmic: by the same factor each turn,
+--- the first turn's gap being the gap handle's.
 --- @param h Vector[]
-function describe.spiral(h)
+--- @param o table
+function describe.spiral(h, o)
     local c, s = h[1], h[2]
     local r0 = len({ x = s.x - c.x, y = s.y - c.y })
     local pitch = len({ x = h[3].x - s.x, y = h[3].y - s.y })
     if pitch < lib.MIN_RADIUS then return nil end
+    local log = o["spiral-type"] == "logarithmic"
+    if log and r0 < lib.MIN_RADIUS then return nil end
+    local dir = o.counterclockwise and -1 or 1
     local start = r0 > 0 and math.atan2(s.y - c.y, s.x - c.x) or 0
     local ex, ey = h[4].x - c.x, h[4].y - c.y
     local re = math.sqrt(ex * ex + ey * ey)
-    local delta = re > 0 and (math.atan2(ey, ex) - start) % TAU or 0
+    local delta = re > 0 and (dir * (math.atan2(ey, ex) - start)) % TAU or 0
     -- the turn that passes nearest the end handle (never before the start)
-    local turns = math.max(0, math.min(lib.MAX_TURNS, math.floor((re - r0) / pitch - delta / TAU + 0.5)))
+    local growth = log and math.log((r0 + pitch) / r0) / TAU or nil
+    local nearest
+    if growth then
+        nearest = re > 0 and (math.log(re / r0) / growth - delta) / TAU or 0
+    else
+        nearest = (re - r0) / pitch - delta / TAU
+    end
+    local turns = math.max(0, math.min(lib.MAX_TURNS, math.floor(nearest + 0.5)))
     local total = delta + TAU * turns
     if total < 1e-6 then return nil end
-    local r_max = r0 + pitch * total / TAU
-    return {
-        form = "spiral", cx = c.x, cy = c.y, r0 = r0, pitch = pitch, from = start, total = total, closed = false,
-        speed = total * math.sqrt(r_max * r_max + (pitch / TAU) ^ 2),
-    }
+    local d = { form = "spiral", cx = c.x, cy = c.y, r0 = r0, pitch = pitch, from = start, total = total, closed = false, dir = dir, growth = growth }
+    if growth then
+        d.r_max = r0 * math.exp(growth * total)
+        d.speed = total * d.r_max * math.sqrt(1 + growth * growth)
+    else
+        d.r_max = r0 + pitch * total / TAU
+        d.speed = total * math.sqrt(d.r_max * d.r_max + (pitch / TAU) ^ 2)
+    end
+    return d
 end
 
 --- From the start to the end in whole half waves.
@@ -339,11 +387,12 @@ end
 --- Angles grow clockwise on screen (the map's y axis points down).
 --- @param kind string  # a key of HANDLES
 --- @param h Vector[]
+--- @param o table|nil  # the kind's options (defaults filled in)
 --- @return ShapeDescription|nil
-function lib.describe(kind, h)
-    local names = lib.HANDLES[kind]
-    if not names or #h < #names then return nil end
-    return describe[kind](h)
+function lib.describe(kind, h, o)
+    local required = lib.required(kind)
+    if not required or #h < required then return nil end
+    return describe[kind](h, o or {})
 end
 
 --- Whether moving the first handle moves the whole shape (it is the centre).
@@ -375,15 +424,15 @@ function lib.point(d, t)
         end
     elseif d.form == "spiral" then
         local theta = t * d.total
-        local r = d.r0 + d.pitch * theta / TAU
-        local phi = d.from + theta
+        local r = d.growth and d.r0 * math.exp(d.growth * theta) or d.r0 + d.pitch * theta / TAU
+        local phi = d.from + (d.dir or 1) * theta
         return { x = d.cx + r * math.cos(phi), y = d.cy + r * math.sin(phi) }
     elseif d.form == "wave" then
         local x = t * d.length
         local y = d.amplitude * math.sin(TAU * x / d.wavelength)
         return { x = d.x0 + x * d.ux - y * d.uy, y = d.y0 + x * d.uy + y * d.ux }
     end
-    local phi = d.from + t * d.span
+    local phi = d.from + (d.dir or 1) * t * d.span
     local x, y = d.a * math.cos(phi), d.b * math.sin(phi)
     local cos_r, sin_r = math.cos(d.rot), math.sin(d.rot)
     return { x = d.cx + x * cos_r - y * sin_r, y = d.cy + x * sin_r + y * cos_r }
@@ -397,9 +446,10 @@ end
 --- extending a side to where a handle projects onto it (`extensions`).
 --- @param kind string  # a key of HANDLES
 --- @param h Vector[]
+--- @param o table|nil  # the kind's options
 --- @return {used: {handle: integer, at: Vector}[], axes: {from: Vector, to: Vector}[], loose: table<integer, true>|nil, spokes: table<integer, {from: Vector, to: Vector}>|nil, extensions: {from: Vector, to: Vector}[]|nil}|nil
-function lib.construction(kind, h)
-    local d = lib.describe(kind, h)
+function lib.construction(kind, h, o)
+    local d = lib.describe(kind, h, o)
     if not d then return nil end
     local c = { x = d.cx, y = d.cy }
     if kind == "ellipse" then
@@ -419,8 +469,11 @@ function lib.construction(kind, h)
         -- The end handle's direction, at the start's radius.
         return { used = { { handle = 3, at = lib.point(d, 1) } }, axes = {} }
     elseif kind == "rectangle" then
-        -- The rounding handle, onto the nearest side.
-        return { used = { { handle = 3, at = d.foot } }, axes = {}, loose = { [3] = true }, extensions = { d.extension } }
+        -- The rounding handle, onto the nearest side; tilted, the corner the corner
+        -- handle stands for (the tilt handle's line from the centre shows the tilt).
+        local used = { { handle = 3, at = d.foot } }
+        if h[4] then used[2] = { handle = 2, at = d.corner } end
+        return { used = used, axes = {}, loose = { [3] = true }, extensions = { d.extension } }
     elseif kind == "polygon" then
         -- The next-vertex handle onto the line from the centre through the snapped
         -- vertex (on the side the handle is), that line drawn through both; the

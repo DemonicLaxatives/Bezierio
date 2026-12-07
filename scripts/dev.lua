@@ -136,6 +136,12 @@ remote.add_interface("bezierio-dev", {
         element.selected_index = index
         interactions.handle_event(event("on_gui_selection_state_changed", player_index, element))
     end,
+    --- A tab chosen as the player does it, locks included.
+    select_tab = function(player_index, path, index)
+        local element = as_player(player_index, find(player_index, path))
+        element.selected_tab_index = index
+        interactions.handle_event(event("on_gui_selected_tab_changed", player_index, element))
+    end,
     --- over: nil = world click; a path/element = click on that element;
     --- true = over a GUI without an element reported (as for slider clicks)
     pointer = function(player_index, position, over)

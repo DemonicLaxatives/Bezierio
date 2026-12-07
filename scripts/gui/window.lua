@@ -60,7 +60,7 @@ end
 local INTERACTIVE = {
     ["button"] = true, ["sprite-button"] = true, ["drop-down"] = true, ["list-box"] = true,
     ["slider"] = true, ["textfield"] = true, ["text-box"] = true, ["checkbox"] = true,
-    ["radiobutton"] = true, ["switch"] = true, ["choose-elem-button"] = true,
+    ["radiobutton"] = true, ["switch"] = true, ["choose-elem-button"] = true, ["tab"] = true,
 }
 
 --- @param element LuaGuiElement

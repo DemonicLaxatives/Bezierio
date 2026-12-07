@@ -32,6 +32,7 @@ local lib = {}
 --- @field export_raw boolean|nil       # the import / export window shows plain JSON, not the encoded string
 --- @field picking boolean|nil          # an item picker's popup may be open (interactions.on_confirm_gui)
 --- @field marks_off table<HighlightKind, true>|nil  # warning marks the player clicked off (shown by default)
+--- @field definitions table<string, string>|nil  # curve kind -> the curve section's tab chosen for it (a definition's name; none: the points)
 
 --- @class Preset
 --- @field name string

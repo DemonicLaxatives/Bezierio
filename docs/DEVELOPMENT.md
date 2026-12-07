@@ -30,8 +30,9 @@ scripts/
   vector_math.lua        2D vector helpers
   curve/
     curve.lua            curve data ({points, closed}), editing, resumable sampling
-    catmull_rom.lua      centripetal Catmull-Rom spline through the points
+    catmull_rom.lua      Catmull-Rom spline through the points (centripetal unless its alpha is set)
     shapes.lua           circles, ellipses, arcs, rectangles, polygons, spirals, waves from handles, sampled exactly
+    definitions.lua      a shape's other definitions (the curve section's tabs), solved into its handles; options handles don't hold
   layers/
     registry.lua         layer types: lookup, fields, new layers, item picker filter
     common.lua           pieces shared by layer types
@@ -68,7 +69,7 @@ scripts/
     window.lua           find window elements by name; give the main window back its place as the opened GUI
     layout.lua           main window: title bar (pin, narrow), the sections in one column (group "main")
     control.lua          Build section: Draw / Preview / Build buttons, status and totals lines (group "control")
-    curve_control.lua    Curve section: pointer button, closed loop, reverse, point list (group "curve")
+    curve_control.lua    Curve section: pointer button, closed loop, reverse, point list, definition tabs (group "curve")
     view_settings.lua    settings window: colours, curve width, preview opacity, mark time, blueprint source (group "view")
     preset_control.lua   preset bar above the layer list, and the preset manager's actions (group "preset")
     preset_manager.lua   preset manager window: every preset, to select, reorder, hide, rename, copy, delete; blueprint book buttons
@@ -145,12 +146,13 @@ The shape is documented at the top of [scripts/state.lua](../scripts/state.lua):
 storage.schema_version
 storage.controllers[player_index]
     ui        preset_index, draw_curve, preview_build, selected_point, selected_layer,
-              preset_mode, pointer_mode, narrow, pinned,
+              preset_mode, pointer_mode, narrow, pinned, definitions (kind -> the curve section's tab),
               editing {idx, backup, new, revision} (the layer settings window is open),
               reopen_main (give the main window back its place as the opened GUI next tick)
     view      colours (names from palette.NAMED), curve_width, preview_opacity
     settings  the player's other settings, only where changed (state.SETTING_DEFAULTS)
-    curve     {kind, points = {{x, y}, ...}, closed, handles = {circle, ellipse, arc}, reversed = {[kind] = true}}
+    curve     {kind, points = {{x, y}, ...}, closed, handles = {circle, ellipse, arc}, reversed = {[kind] = true},
+               options = {[kind] = {name = value}} (only values other than the defaults; none: nil)}
     presets   {{name, layers = {[k] = Layer}}}             (layer k: … -1, 0, 1 …)
     revision  bumped on curve/layer changes (changed_tick: when)
     redraw    view needs redrawing (redraw_points: only the point markers)
@@ -213,11 +215,13 @@ Data from a newer version of the mod is discarded (on_configuration_changed).
 ## Curves
 
 A curve is a list of control points and a `closed` flag. It is drawn as a
-centripetal Catmull-Rom spline (`curve/catmull_rom.lua`):
+Catmull-Rom spline (`curve/catmull_rom.lua`):
 
 - it passes through every point;
 - each point only bends the curve between its neighbours;
-- the centripetal form never forms cusps or loops within a segment.
+- by default centripetal (alpha 0.5), which never forms cusps or loops within a
+  segment. Its option `alpha` (under the point list) makes it uniform (0) or
+  chordal (1), or anything between.
 
 Open curves get reflected end neighbours, so they start and end exactly on the
 first and last points. Closed curves wrap around. Consecutive duplicate points are
@@ -275,6 +279,59 @@ the other way, for the spline too: its points keep their order and numbers, and
 it is sampled backwards (a loop keeps its seam at P1). Move
 mode (`ui.pointer_mode = "move"`) makes clicks move `curve_lib.center` to the
 click: a shape's centre, or the middle of the spline's bounding box.
+
+**Definitions** (`curve/definitions.lua`). Shapes can also be set by values, in
+tabs of the curve section after Points:
+
+| kind      | tabs |
+|-----------|------|
+| circle    | Radius: centre, radius |
+| ellipse   | Axes: centre, radius A (along the A handle), radius B, tilt; Eccentricity: centre, semi-major, eccentricity, tilt of the major axis; Foci: the two foci, semi-major (the centre between them) |
+| arc       | Angles: centre, radius, start angle, sweep; Chord: start, end, bulge (positive: to the left of start -> end, clockwise; negative: to the right, counter-clockwise) |
+| rectangle | Size: centre, width, height, tilt, corner radius; Corners: two opposite corners, tilt, corner radius |
+| polygon   | Regular: centre, sides, the size to a vertex, to a side or as a side's length (one size, three sliders), rotation, corner radius |
+| spiral    | Turns: centre, inner radius, gap, turns, start angle; Radii: centre, inner and outer radius, turns, start angle |
+| wave      | Ends: start, end, half waves, amplitude; Heading: start, heading, length, half waves, amplitude |
+
+The handles stay the data: a tab reads its values from them (`read`) and writes
+new handles when one changes (`write`), so every tab shows the same shape and
+nothing needs migrating. A point param is either a handle's own boxes (`handle`:
+the centre, moved as the pointer moves it) or a point the definition derives
+(foci, corners, chord ends, wave ends: set through `write`, which gets the param's
+name). Either is a control point while its tab is open (`definitions.edit_points`,
+`curve_control.edit_points`): drawn with its `bezierio-param-short` label, picked
+by its chip or the pointer, moved by the pointer (`curve_control.move_point`). A
+tab's points aren't the handles, so right-click there removes none; that's done
+in Points. A change keeps what it doesn't touch: the circle's start keeps its
+direction, a tilt or rotation turns the shape without resizing it (from where the
+handle points, so the start doesn't jump half a turn), the ellipse handle holding
+the major axis keeps it, the rectangle's corner handle keeps its quarter. `write`
+can also return options to set (the bulge's sign is the arc's direction). Values typed into a box can go past the slider's ends (the slider
+stretches), within the param's `lo` / `hi`.
+
+A shape started in a definition's tab (its first handle placed there, with the
+pointer or by typing a centre) gets its other handles from `START[kind]`, so one
+click makes a shape (`curve_control.started`). Nothing else fills handles in: a
+shape missing one (deleted) isn't drawn, and its tab is greyed out, saying which
+handle to place, until it is placed again (or, all placed but making no shape:
+`label.no-shape`). The tab chosen for each kind is `ui.definitions[kind]` (none:
+Points). Only the chosen tab's contents are built; a slider being dragged is left
+alone while the rest of the tab follows (`sync_definition`).
+
+**Options** (`definitions.OPTIONS`) hold what handles can't: the spline's
+`alpha`, the arc's `counterclockwise`, the spiral's `spiral-type` (Archimedean, or
+logarithmic: the gap handle gives the first turn's gap, the next ones grow in
+proportion) and `counterclockwise`. They're shown under every tab of their kind, stored in
+`curve.options[kind]` only when not the default (`curve_lib.set_option`, checked
+by `definitions.check_option`), and exported with the kind (an import keeps only
+the ones it knows, with values that fit). `shapes.describe` and the sampler take
+them (`curve_lib.options(curve)`, defaults filled in).
+
+**Optional handles.** `shapes.REQUIRED[kind]` handles draw a shape; the rest of
+`HANDLES[kind]` are optional (the point list offers them: `next-handle-optional`).
+The rectangle's fourth, `tilt`, turns it (only its direction counts; the corner
+is measured along the tilt). Rectangles from before have three handles and stay
+axis-aligned.
 
 ## Layer types
 

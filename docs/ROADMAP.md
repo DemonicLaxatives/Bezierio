@@ -6,20 +6,11 @@ to 3, with the reviews and their findings).
 
 Throughout: play-test in the real client as features land. Headless tests can't
 judge feel: pointer handling, map view, preview readability. Every bug found by hand
-gets a scenario in `tests/`, so it stays fixed.
+gets a scenario in `tests/`, so it stays fixed, and so does every new layer type
+(ghost counts match the plan, no overlaps). Run `tests/unit/run_all.sh` after
+touching the planner; update the snapshot only for intended changes.
 
-## Release 0.2.0
-
-1. Merge `refactor` into `main` (CI runs there).
-2. The repository secret `FACTORIO_API_KEY` needs "ModPortal: Upload Mods" as well
-   as "ModPortal: Edit Mods" (the page sync already uses that).
-3. `uv run fmr bump --version 0.2.0` (the changelog's top section is
-   already 0.2.0: it sets today's date), commit, tag `v0.2.0`, push the tag. The
-   release workflow validates, packages, tests the zip and publishes; see the
-   README, Releasing.
-4. Afterwards, a `portal-*` tag on `main` if the page should change with it.
-
-## Multiplayer test (after the release)
+## Multiplayer test
 
 Everything is per player and in `storage`, but nothing has run two players at once
 yet. A manual session (a host and a second client, or two clients on a local
@@ -41,6 +32,16 @@ headless server), checking:
 Afterwards: turn what the session found into scenarios where a single headless
 player can reproduce it.
 
+## Snappier sliders
+
+The curve section's sliders (curve/definitions.lua) resample the curve on every
+step. Many slider moves are simple transformations of the shape (a move, a turn
+about the centre, a uniform scale), and those could transform the existing
+samples of the primary curve instead of sampling it again. Only the primary
+curve: the plan after it (rasterizing, path planning, placements) is too
+sensitive to transform naively, so it is always recomputed from the new samples.
+Measure with the bench scenario first: how much of a slider step is sampling.
+
 ## Known limits
 
 - Ghosts revived by an instant build (cheat mode, map editor) aren't in the build's
@@ -58,10 +59,3 @@ player can reproduce it.
   cut (use *Offset*).
 - The lint (`tests/lint/check.sh`) catches API misuse like unknown fields, but not
   every wrong argument type.
-
-## Testing along the way
-
-- A scenario per new layer type (ghost counts match the plan, no overlaps).
-- A scenario for every bug found by hand.
-- Run `tests/unit/run_all.sh` after touching the planner; update the snapshot only
-  for intended changes.

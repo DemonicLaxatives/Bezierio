@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.0.0
+Date: 00.00.0000
+  Features:
+    - Shapes can also be set with sliders and number boxes, in tabs above the point list. The tabs show the same shape: moving a slider moves the handles, and moving a handle updates the sliders. Each curve type remembers its tab. Placing the first handle in a slider tab makes the whole shape, ready to adjust.
+    - Circle: centre and radius.
+    - Ellipse: centre, the two radii and the tilt; centre, semi-major axis, eccentricity and tilt; or the two focal points and the semi-major axis.
+    - Circular arc: centre, radius, start angle and sweep; or a start, an end and how far it bulges (a negative bulge runs it counter-clockwise).
+    - Rectangle: centre, width, height, tilt and corner radius; or two opposite corners, tilt and corner radius.
+    - Polygon: centre, number of sides, size (to a vertex, to a side, or side length), rotation and corner radius.
+    - Spiral: centre, inner radius, gap, turns and start angle; or centre, inner and outer radius, turns and start angle.
+    - Wave: start, end, number of half waves and amplitude; or start, heading, length, number of half waves and amplitude.
+    - Points in the slider tabs (foci, corners, chord ends, ...) are control points too: shown on the map, picked with their button or the pointer, and moved with the pointer.
+    - Rectangles can be tilted: an optional fourth handle sets the tilt.
+    - Circular arcs can run counter-clockwise.
+    - Spirals can wind counter-clockwise, and can be logarithmic (each turn's gap growing with its radius).
+    - The curve has an Alpha setting under its point list: 0.5 (centripetal) as before, 0 (uniform), 1 (chordal), or anything between.
+---------------------------------------------------------------------------------------------------
 Version: 0.2.6
 Date: 04.12.2026
   Features:

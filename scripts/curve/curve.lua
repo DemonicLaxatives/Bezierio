@@ -10,6 +10,7 @@
 local vect = require("scripts.vector_math")
 local catmull_rom = require("scripts.curve.catmull_rom")
 local shapes = require("scripts.curve.shapes")
+local definitions = require("scripts.curve.definitions")
 
 local lib = {}
 
@@ -24,6 +25,7 @@ lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc", "rectangle", "polygon",
 --- @field closed boolean    # spline: loop back from the last point to the first (needs 3+ points)
 --- @field handles table<string, Vector[]>  # shape kind -> its handles
 --- @field reversed table<string, boolean>  # kind -> travel the other way (layers swap sides)
+--- @field options table<string, table>|nil  # kind -> what its handles don't hold (definitions.OPTIONS; missing: defaults)
 
 --- @return Curve
 function lib.new()
@@ -48,6 +50,37 @@ function lib.active(curve)
         curve.handles[curve.kind] = list
     end
     return list
+end
+
+--- The active kind's options, defaults filled in (curve/definitions.lua OPTIONS).
+--- @param curve Curve
+--- @return table
+function lib.options(curve)
+    return definitions.options(curve.kind, curve.options and curve.options[curve.kind])
+end
+
+--- Set one of the active kind's options; false when it isn't one, or the value
+--- doesn't fit it.
+--- @param curve Curve
+--- @param name string
+--- @param value any
+--- @return boolean
+function lib.set_option(curve, name, value)
+    local ok, kept = definitions.check_option(curve.kind, name, value)
+    if not ok then return false end
+    curve.options = curve.options or {}
+    local own = curve.options[curve.kind] or {}
+    own[name] = kept
+    curve.options[curve.kind] = next(own) and own or nil
+    if next(curve.options) == nil then curve.options = nil end
+    return true
+end
+
+--- How many points the active kind needs before it is drawn (nil: a spline).
+--- @param curve Curve
+--- @return integer|nil
+function lib.required(curve)
+    return shapes.required(curve.kind)
 end
 
 --- How many points the active kind takes (nil: any number).
@@ -89,6 +122,15 @@ function lib.set_point(curve, idx, point)
         return
     end
     list[idx] = rounded(point)
+end
+
+--- Replace the active kind's points (rounded, as placed ones are).
+--- @param curve Curve
+--- @param points Vector[]
+function lib.set_points(curve, points)
+    local list = lib.active(curve)
+    for i = #list, 1, -1 do list[i] = nil end
+    for i, p in ipairs(points) do list[i] = rounded(p) end
 end
 
 --- Whether moving the first point moves the whole curve (a shape's centre).
@@ -204,7 +246,7 @@ function lib.insertion_index(curve, position)
     if #points < 2 then return #raw + 1 end
 
     local best_seg, best_s, best_d = 1, 0, math.huge
-    for j, seg in ipairs(catmull_rom.segments(points, closed)) do
+    for j, seg in ipairs(catmull_rom.segments(points, closed, lib.options(curve).alpha)) do
         for k = 0, NEAREST_STEPS do
             local s = k / NEAREST_STEPS
             local d = vect.distance(catmull_rom.evaluate(seg, s), position)
@@ -265,7 +307,7 @@ end
 --- @return ShapeDescription|nil
 function lib.shape(curve)
     if lib.is_spline(curve) then return nil end
-    return shapes.describe(curve.kind, lib.active(curve))
+    return shapes.describe(curve.kind, lib.active(curve), lib.options(curve))
 end
 
 --- Whether the curve is drawn as a loop: a spline with the closed flag and enough
@@ -313,7 +355,7 @@ function lib.new_sampler(curve, max_step)
         for i = #points, 1 + first, -1 do backwards[#backwards + 1] = points[i] end
         points = backwards
     end
-    return { state = catmull_rom.new_sampler(points, max_step, closed), done = false }
+    return { state = catmull_rom.new_sampler(points, max_step, closed, lib.options(curve).alpha), done = false }
 end
 
 --- Append up to about `budget` samples (world coordinates) to `out`.
@@ -341,7 +383,7 @@ lib.MAX_IMPORT_POINTS = 1000
 
 --- Plain data for an export string: the active kind only. A spline: its points
 --- and closed flag; a shape: its handles (as handles[kind]). Its direction when
---- reversed. (Still version 1: strings from before held every kind and import
+--- reversed, and its options other than the defaults (as options[kind]). (Still version 1: strings from before held every kind and import
 --- here as their active kind. An older Bézierio imports these as a whole curve,
 --- the other kinds empty; its import replaced every kind anyway.)
 --- @param curve Curve
@@ -359,11 +401,17 @@ function lib.to_data(curve)
         data.handles = { [curve.kind] = copy(curve.handles and curve.handles[curve.kind]) }
     end
     if lib.is_reversed(curve) then data.reversed = { [curve.kind] = true } end
+    local own = curve.options and curve.options[curve.kind]
+    if own and next(own) then
+        data.options = { [curve.kind] = {} }
+        for k, v in pairs(own) do data.options[curve.kind][k] = v end
+    end
     return data
 end
 
 --- Import export data into a curve: only the string's kind is written (its
---- points or handles, its direction, and for a spline closed), and becomes the
+--- points or handles, its direction, its options, and for a spline closed), and
+--- becomes the
 --- active kind; the other kinds keep their points. A missing or unknown kind is
 --- the spline. Nothing is written when it fails: false and an error key.
 --- @param curve Curve
@@ -398,6 +446,14 @@ function lib.apply_data(curve, data)
     end
     if type(curve.reversed) ~= "table" then curve.reversed = {} end
     curve.reversed[kind] = (type(data.reversed) == "table" and data.reversed[kind] == true) or nil
+    -- (options it doesn't know, or with values that don't fit, are left out)
+    local given = type(data.options) == "table" and data.options[kind]
+    if curve.options then curve.options[kind] = nil end
+    if type(given) == "table" then
+        for _, option in ipairs(definitions.OPTIONS[kind] or {}) do
+            lib.set_option(curve, option.name, given[option.name])
+        end
+    end
     return true
 end
 

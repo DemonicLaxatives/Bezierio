@@ -9,6 +9,7 @@ local state = require("scripts.state")
 local palette = require("scripts.palette")
 local curve_lib = require("scripts.curve.curve")
 local shapes = require("scripts.curve.shapes")
+local definitions = require("scripts.curve.definitions")
 
 local lib = {}
 
@@ -155,6 +156,20 @@ local function draw_control_points(player, controller)
     label.color = { r = 1, g = 1, b = 1, a = 1 }
     label.scale = 3
 
+    -- (a definition's tab: its point params are the control points)
+    local def = definitions.chosen(curve.kind, controller.ui.definitions)
+    if def then
+        for i, p in ipairs(definitions.edit_points(def, points, curve_lib.options(curve))) do
+            if p.at then
+                circle.target, label.target = p.at, p.at
+                circle.color = (i == selected) and selected_color or point_color
+                add(rendering.draw_circle, circle)
+                label.text = { "bezierio-param-short." .. p.param.name }
+                add(rendering.draw_text, label)
+            end
+        end
+        points, names = {}, nil
+    end
     for i, point in ipairs(points) do
         circle.target = point
         circle.color = (i == selected) and selected_color or point_color
@@ -174,7 +189,7 @@ local function draw_control_points(player, controller)
         -- How the handles are used: the ellipse's axes, and where a handle that is
         -- only partly used (ellipse width, arc end, polygon's next vertex, ...)
         -- actually lands, with a thin line from the handle to it.
-        local construction = shapes.construction(curve.kind, points)
+        local construction = shapes.construction(curve.kind, points, curve_lib.options(curve))
         local used = {}
         for _, u in ipairs(construction and construction.used or {}) do used[u.handle] = u.at end
         for _, axis in ipairs(construction and construction.axes or {}) do
@@ -213,7 +228,7 @@ local function draw_control_points(player, controller)
             marker.target = at
             add(rendering.draw_circle, marker)
         end
-    else
+    elseif not def then
         for i = 1, count - 1 do
             line.from, line.to = points[i], points[i + 1]
             add(rendering.draw_line, line)

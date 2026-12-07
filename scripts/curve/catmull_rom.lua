@@ -1,11 +1,12 @@
---- Centripetal Catmull-Rom spline: passes through every control point, and each
---- point only bends the curve between its neighbours. The centripetal form
---- (alpha = 0.5) never forms cusps or self-loops within a segment.
+--- Catmull-Rom spline: passes through every control point, and each point only
+--- bends the curve between its neighbours. Alpha sets the knot spacing: 0 uniform,
+--- 0.5 centripetal (the default: never forms cusps or self-loops within a
+--- segment), 1 chordal.
 local vect = require("scripts.vector_math")
 
 local lib = {}
 
-local ALPHA = 0.5
+lib.ALPHA = 0.5
 
 --- Interpolate between a and b for t in [ta, tb].
 local function lerp(a, b, ta, tb, t)
@@ -21,12 +22,13 @@ end
 --- @param p1 Vector
 --- @param p2 Vector
 --- @param p3 Vector
+--- @param alpha number
 --- @return CatmullRomSegment
-local function segment(p0, p1, p2, p3)
+local function segment(p0, p1, p2, p3, alpha)
     local t0 = 0
-    local t1 = t0 + vect.distance(p0, p1) ^ ALPHA
-    local t2 = t1 + vect.distance(p1, p2) ^ ALPHA
-    local t3 = t2 + vect.distance(p2, p3) ^ ALPHA
+    local t1 = t0 + vect.distance(p0, p1) ^ alpha
+    local t2 = t1 + vect.distance(p1, p2) ^ alpha
+    local t3 = t2 + vect.distance(p2, p3) ^ alpha
     return { p = { p0, p1, p2, p3 }, t = { t0, t1, t2, t3 } }
 end
 
@@ -49,8 +51,10 @@ end
 --- curve starts at the first point and ends at the last; closed curves wrap.
 --- @param points Vector[]  # at least 2, no consecutive duplicates
 --- @param closed boolean
+--- @param alpha number|nil  # (default lib.ALPHA)
 --- @return CatmullRomSegment[]
-function lib.segments(points, closed)
+function lib.segments(points, closed, alpha)
+    alpha = alpha or lib.ALPHA
     local n = #points
     local segs = {}
     if closed then
@@ -59,14 +63,14 @@ function lib.segments(points, closed)
             local p1 = points[i]
             local p2 = points[i % n + 1]
             local p3 = points[(i + 1) % n + 1]
-            segs[i] = segment(p0, p1, p2, p3)
+            segs[i] = segment(p0, p1, p2, p3, alpha)
         end
     else
         for i = 1, n - 1 do
             local p1, p2 = points[i], points[i + 1]
             local p0 = points[i - 1] or vect.sub(vect.scale(2, p1), p2)
             local p3 = points[i + 2] or vect.sub(vect.scale(2, p2), p1)
-            segs[i] = segment(p0, p1, p2, p3)
+            segs[i] = segment(p0, p1, p2, p3, alpha)
         end
     end
     return segs
@@ -116,14 +120,15 @@ end
 --- @param points Vector[]
 --- @param max_step number
 --- @param closed boolean
+--- @param alpha number|nil
 --- @return CatmullRomSampler
-function lib.new_sampler(points, max_step, closed)
+function lib.new_sampler(points, max_step, closed, alpha)
     local origin = { x = points[1].x, y = points[1].y }
     local relative = {}
     for i, p in ipairs(points) do relative[i] = vect.sub(p, origin) end
     return {
         origin = origin,
-        segments = lib.segments(relative, closed),
+        segments = lib.segments(relative, closed, alpha),
         max_step = max_step,
         seg = 1,
         piece = -1,

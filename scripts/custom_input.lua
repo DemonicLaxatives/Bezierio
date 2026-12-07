@@ -48,13 +48,16 @@ function lib.on_pointer(e)
         curve_control.points_changed(player)
         return
     end
-    local near = curve_lib.point_near(curve, position, lib.PICK_RADIUS)
+    local near = curve_control.point_near(player.index, position, lib.PICK_RADIUS)
     if near then
         if near ~= ui.selected_point then curve_control.select_point(player, near) end
-    elseif ui.selected_point and curve_lib.active(curve)[ui.selected_point] then
-        curve_lib.set_point(curve, ui.selected_point, position)
-        curve_control.points_changed(player)
-    elseif curve_lib.append(curve, position) then
+    elseif ui.selected_point and (curve_control.edit_points(player.index)[ui.selected_point] or {}).at then
+        curve_control.move_point(player, ui.selected_point, position)
+    else
+        local idx = curve_lib.append(curve, position)
+        if not idx then return end
+        -- (a shape started in a definition's tab gets its other handles from there)
+        if idx == 1 then curve_control.started(player.index) end
         curve_control.points_changed(player)
     end
 end
@@ -90,6 +93,8 @@ function lib.on_pointer_remove(e)
         curve_control.select_point(player, nil)
         return
     end
+    -- (a definition's tab removes no handles: its points aren't the handles)
+    if curve_control.chosen_definition(player.index) then return end
     local near = curve_lib.point_near(state.curve(player.index), e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
     if near then curve_control.remove_point(player, near) end
 end
@@ -100,7 +105,7 @@ local function cycle(e, step)
     local player = pointer_player(e)
     if not player then return end
     local selected = state.ui(player.index).selected_point
-    local count = #curve_lib.active(state.curve(player.index))
+    local count = #curve_control.edit_points(player.index)
     if not selected or count == 0 then return end
     curve_control.select_point(player, (selected - 1 + step) % count + 1)
 end

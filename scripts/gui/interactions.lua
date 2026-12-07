@@ -25,6 +25,7 @@ lib.routed_types = {
     [defines.events.on_gui_value_changed] = {["slider"] = true},
     [defines.events.on_gui_checked_state_changed] = {["checkbox"] = true},
     [defines.events.on_gui_selection_state_changed] = {["drop-down"] = true},
+    [defines.events.on_gui_selected_tab_changed] = {["tabbed-pane"] = true},
 }
 
 --- @param e {name: defines.events, element: LuaGuiElement, player_index: integer, button: defines.mouse_button_type|nil}
@@ -85,6 +86,7 @@ script.on_event(defines.events.on_gui_confirmed, lib.handle_event)
 script.on_event(defines.events.on_gui_value_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_checked_state_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_selection_state_changed, lib.handle_event)
+script.on_event(defines.events.on_gui_selected_tab_changed, lib.handle_event)
 
 script.on_event(defines.events.on_gui_closed,
     --- @param e EventData.on_gui_closed
