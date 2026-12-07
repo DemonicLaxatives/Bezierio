@@ -1,9 +1,9 @@
 --- The curve panel (group = "curve"): pointer button, curve kind (spline or one of
---- the shapes), closed-loop toggle, reverse, move, clear, and the list of the
---- active kind's points.
+--- the shapes), closed-loop toggle, reverse, move, clear, and the spline's point
+--- list or the shape's definition tabs.
 local curve_lib = require("scripts.curve.curve")
-local shapes = require("scripts.curve.shapes")
 local definitions = require("scripts.curve.definitions")
+local tabs = require("scripts.curve.tabs")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local string_window = require("scripts.gui.string_window")
@@ -20,18 +20,6 @@ function lib.holds_pointer(player)
     return cursor ~= nil and cursor.valid_for_read and cursor.name == lib.POINTER
 end
 
---- A point's short name in the list and on the map: P1, P2, ... for a spline;
---- C, R, ... for a shape's handles.
---- @param curve Curve
---- @param i integer
---- @return string|LocalisedString caption, LocalisedString tooltip
-function lib.point_name(curve, i)
-    local names = shapes.HANDLES[curve.kind]
-    if not names then return "P" .. i, { "tooltip.select-point" } end
-    local name = names[i] or "?"
-    return { "bezierio-handle-short." .. name }, { "", { "bezierio-handle." .. name }, "\n", { "tooltip.select-point" } }
-end
-
 --- Points shown as chips before the list scrolls (narrow window): 4 rows of 4.
 lib.CHIP_COLUMNS = 4
 lib.CHIP_ROWS = 4
@@ -44,28 +32,21 @@ local function fill_point_list(pane, player_index)
     local list = curve_lib.active(curve)
     local ui = state.ui(player_index)
     local selected = ui.selected_point
-    local names = shapes.HANDLES[curve.kind]
-    if names and #list < #names then
-        -- What to click next (an optional handle: may be)
-        local key = #list < curve_lib.required(curve) and "label.next-handle" or "label.next-handle-optional"
-        local next_label = pane.add { type = "label", name = "no_points", caption = { key, { "bezierio-handle." .. names[#list + 1] } } }
-        next_label.style.single_line = false
-    elseif #list == 0 then
+    if #list == 0 then
         local none = pane.add { type = "label", name = "no_points", caption = { "label.no-points" } }
         none.style.single_line = false
+        return
     end
-    if #list == 0 then return end
     if ui.narrow then
         -- Chips: select a point for the pointer; the coordinates are in the wide window.
         local chips = pane.add { type = "table", name = "cp_table", column_count = lib.CHIP_COLUMNS, style = "bezierio_striped_chips" }
         chips.style.horizontally_stretchable = true
         for i in ipairs(list) do
-            local caption, tooltip = lib.point_name(curve, i)
             chips.add {
                 type = "button",
                 name = "cp_label_" .. i,
-                caption = caption,
-                tooltip = tooltip,
+                caption = "P" .. i,
+                tooltip = { "tooltip.select-point" },
                 tags = { group = "curve", action = "select", idx = i },
                 toggled = i == selected,
                 style = "bezierio_point_chip",
@@ -77,12 +58,11 @@ local function fill_point_list(pane, player_index)
     cp_table.style.vertical_align = "center"
     cp_table.style.horizontally_stretchable = true
     for i, point in ipairs(list) do
-        local caption, tooltip = lib.point_name(curve, i)
         local select = cp_table.add {
             type = "button",
             name = "cp_label_" .. i,
-            caption = caption,
-            tooltip = tooltip,
+            caption = "P" .. i,
+            tooltip = { "tooltip.select-point" },
             tags = { group = "curve", action = "select", idx = i },
             toggled = i == selected,
             style = "tool_button",
@@ -114,90 +94,15 @@ local function fill_point_list(pane, player_index)
         }
         delete.style.size = 24
     end
-    -- What the handles make (some handles are only partly used; the drawing
-    -- shows how).
-    local shape = curve_lib.shape(curve)
-    if shape then
-        local function f(x) return string.format("%.1f", x) end
-        local caption
-        if curve.kind == "ellipse" then
-            caption = { "label.shape-info-ellipse", f(shape.a), f(shape.b) }
-        elseif curve.kind == "arc" then
-            caption = { "label.shape-info-arc", f(shape.a), string.format("%.0f", math.deg(shape.span)) }
-        elseif curve.kind == "rectangle" then
-            caption = { "label.shape-info-rectangle", f(shape.width), f(shape.height), f(shape.rounding) }
-        elseif curve.kind == "polygon" then
-            caption = { "label.shape-info-polygon", tostring(shape.sides), f(shape.radius), f(shape.rounding) }
-        elseif curve.kind == "spiral" then
-            caption = { "label.shape-info-spiral", f(shape.total / (2 * math.pi)), f(shape.pitch) }
-        elseif curve.kind == "wave" then
-            caption = { "label.shape-info-wave", f(shape.wavelength), f(math.abs(shape.amplitude)) }
-        else
-            caption = { "label.shape-info-circle", f(shape.a) }
-        end
-        local info = pane.add { type = "label", name = "shape_info", caption = caption }
-        info.style.single_line = false
-    end
 end
 
---- The tab chosen for a kind: "points" or one of its definitions.
---- @param ui InterfaceState
---- @param kind string
+--- The active kind's tab: one of its definitions (curve/tabs.lua), "points" for
+--- the spline.
+--- @param curve Curve
 --- @return string
-local function chosen_tab(ui, kind)
-    local name = ui.definitions and ui.definitions[kind]
-    return definitions.get(kind, name) and name or "points"
-end
-
---- The active kind's definition (nil: the points tab).
---- @param player_index integer
---- @return table|nil
-local function chosen_definition(player_index)
-    return definitions.chosen(state.curve(player_index).kind, state.ui(player_index).definitions)
-end
-lib.chosen_definition = chosen_definition
-
---- The points the pointer edits: the handles in the Points tab, a definition's
---- point params in its tab (definitions.edit_points; `at` nil: not there now).
---- @param player_index integer
---- @return {param: table|nil, at: Vector|nil}[]
-function lib.edit_points(player_index)
-    local curve = state.curve(player_index)
-    local list = curve_lib.active(curve)
-    local def = chosen_definition(player_index)
-    if def then return definitions.edit_points(def, list, curve_lib.options(curve)) end
-    local out = {}
-    for i, p in ipairs(list) do out[i] = { at = p } end
-    return out
-end
-
---- The edit point nearest `position`, if within `radius`.
---- @param player_index integer
---- @param position Vector
---- @param radius number
---- @return integer|nil
-function lib.point_near(player_index, position, radius)
-    local best, best_d = nil, radius
-    for i, p in ipairs(lib.edit_points(player_index)) do
-        local d = p.at and math.sqrt((p.at.x - position.x) ^ 2 + (p.at.y - position.y) ^ 2)
-        if d and d <= best_d then best, best_d = i, d end
-    end
-    return best
-end
-
---- Apply options a definition changed with its handles (the arc's bulge: its
---- direction), and show them.
---- @param player LuaPlayer
---- @param options table|nil
-local function apply_options(player, options)
-    if not options then return end
-    local curve = state.curve(player.index)
-    for name, value in pairs(options) do curve_lib.set_option(curve, name, value) end
-    local values = curve_lib.options(curve)
-    for _, option in ipairs(definitions.OPTIONS[curve.kind] or {}) do
-        local element = window.find(player, "option_" .. option.name)
-        if element and option.widget == "checkbox" then element.state = values[option.name] end
-    end
+local function chosen_tab(curve)
+    local def = tabs.active(curve)
+    return def and def.name or "points"
 end
 
 --- A number for a box: at most `decimals` decimals, no trailing zeros.
@@ -238,18 +143,19 @@ local function add_row(grid, caption, tooltip)
     return row
 end
 
---- A slider and its number box: <prefix>_slider, <prefix>_value.
-local function add_slider(row, prefix, param, value, tags, enabled, narrow)
+--- A slider and its number box: <prefix>_slider, <prefix>_value. A value not set
+--- yet: the box empty (it can be typed in), the slider off.
+local function add_slider(row, prefix, param, value, tags, narrow)
     local slider = row.add {
         type = "slider",
         name = prefix .. "_slider",
         tags = tags,
-        minimum_value = math.min(param.min, value),
-        maximum_value = math.max(param.max, value),
-        value = value,
+        minimum_value = math.min(param.min, value or param.min),
+        maximum_value = math.max(param.max, value or param.min),
+        value = value or param.min,
         value_step = param.step,
         discrete_values = true,
-        enabled = enabled,
+        enabled = value ~= nil,
     }
     slider.style.minimal_width = 40
     slider.style.horizontally_stretchable = true
@@ -257,11 +163,10 @@ local function add_slider(row, prefix, param, value, tags, enabled, narrow)
         type = "textfield",
         name = prefix .. "_value",
         tags = tags,
-        text = number_text(value, decimals(param)),
+        text = value and number_text(value, decimals(param)) or "",
         numeric = true,
         allow_decimal = true,
         allow_negative = param.lo < 0,
-        enabled = enabled,
     }
     box.style.width = narrow and 44 or 70
 end
@@ -298,7 +203,7 @@ local function add_options(parent, player_index)
             grid.add { type = "empty-widget" }
             grid.add { type = "checkbox", name = "option_" .. option.name, state = value, caption = caption, tooltip = tooltip, tags = tags }
         elseif option.widget == "slider" then
-            add_slider(add_row(grid, caption, tooltip), "option_" .. option.name, option, value, tags, true, state.ui(player_index).narrow)
+            add_slider(add_row(grid, caption, tooltip), "option_" .. option.name, option, value, tags, state.ui(player_index).narrow)
         else
             local row = add_row(grid, caption, tooltip)
             local items, index = {}, 1
@@ -311,99 +216,117 @@ local function add_options(parent, player_index)
     end
 end
 
---- Names of a point param's boxes: a handle's param_<x|y>_<handle>, a derived
---- point's param_<name>_<x|y>.
-local function point_box(param, axis)
-    if param.handle then return "param_" .. axis .. "_" .. param.handle end
-    return "param_" .. param.name .. "_" .. axis
+--- What a definition's tab asks for: its next step, or why its values make no
+--- shape (nil: there is a shape).
+--- @param def table
+--- @param curve Curve
+--- @return LocalisedString|nil
+local function hint(def, curve)
+    local next_step = tabs.next_step(curve)
+    if next_step then return { "bezierio-step." .. def.name .. "-" .. def.steps[next_step].name } end
+    local _, reason = tabs.status(curve)
+    return reason and { "bezierio-no-shape." .. reason } or nil
 end
 
---- A definition's controls: a row per value, from the active kind's handles;
---- greyed out (showing the shape the tab would start from) while the handles
---- make no shape. Names: param_<name>_slider, param_<name>_value; points: point_box.
+--- Whether a step can be picked for the pointer: the point it's measured from is set.
+--- @param step table
+--- @param v table
+--- @return boolean
+local function ready(step, v)
+    return not step.ref or v[step.ref] ~= nil
+end
+
+--- A definition's tab: what it asks for, then a row per value, each step's first
+--- row starting with its button (step_select_<i>: picks it for the pointer).
+--- Values not set yet are empty. Names: param_<name>_x / _y (points),
+--- param_<name>_slider / _value, definition_hint.
 --- @param parent LuaGuiElement
 --- @param player_index integer
 --- @param def table
 local function fill_definition(parent, player_index, def)
     local curve = state.curve(player_index)
-    local list = curve_lib.active(curve)
-    local o = curve_lib.options(curve)
-    local valid = definitions.valid(def, list, o)
-    local narrow = state.ui(player_index).narrow
-    if not valid then
-        -- (a handle missing: which; all there: they make no shape)
-        local names, required = shapes.HANDLES[curve.kind], curve_lib.required(curve) --[[@as integer]]
-        local caption = #list < required and { "label.next-handle", { "bezierio-handle." .. names[#list + 1] } } or { "label.no-shape" }
-        local hint = parent.add { type = "label", name = "no_points", caption = caption }
-        hint.style.single_line = false
-    end
-    local values = definitions.values(def, list, o)
+    local v = tabs.values(curve)
+    local ui = state.ui(player_index)
+    local caption = hint(def, curve)
+    local label = parent.add { type = "label", name = "definition_hint", caption = caption or "", visible = caption ~= nil }
+    label.style.single_line = false
+    local picked = ui.selected_point or tabs.next_step(curve)
+    local first = {}
+    for i, step in ipairs(def.steps) do first[step.sets[1]] = i end
     local grid = add_grid(parent, "param_table")
-    local point_count = 0
     for _, param in ipairs(def.params) do
         local row = add_row(grid, { "bezierio-param." .. param.name }, { "bezierio-param-description." .. param.name })
-        if param.widget == "point" then
-            -- (a control point of the tab: its chip selects it for the pointer)
-            point_count = point_count + 1
-            local chip = row.add {
+        local i = first[param.name]
+        if i then
+            local step = def.steps[i]
+            local button = row.add {
                 type = "button",
-                name = "param_select_" .. point_count,
-                caption = { "bezierio-param-short." .. param.name },
-                tooltip = { "", { "bezierio-param-description." .. param.name }, "\n", { "tooltip.select-point" } },
-                tags = { group = "curve", action = "select", idx = point_count },
-                toggled = state.ui(player_index).selected_point == point_count,
+                name = "step_select_" .. i,
+                caption = { "bezierio-param-short." .. step.name },
+                tooltip = { "", { "bezierio-step." .. def.name .. "-" .. step.name }, "\n", { "tooltip.select-point" } },
+                tags = { group = "curve", action = "select", idx = i },
+                toggled = picked == i,
+                enabled = ready(step, v),
                 style = "tool_button",
             }
-            chip.style.width = 32
-            chip.style.height = 24
-            chip.style.padding = 0
-            -- (a handle's own boxes are open while it is placed; a derived point's
-            -- while there is a shape)
-            local at = param.handle and list[param.handle] or (not param.handle and valid and values[param.name])
+            button.style.width = 32
+            button.style.height = 24
+            button.style.padding = 0
+        end
+        local tags = { group = "curve", action = "set_param", param = param.name }
+        if param.widget == "point" then
+            local at = v[param.name]
             for _, axis in ipairs({ "x", "y" }) do
                 local box = row.add {
                     type = "textfield",
-                    name = point_box(param, axis),
-                    tags = param.handle and { group = "curve", action = "update_cp", idx = param.handle, axis = axis }
-                        or { group = "curve", action = "set_param", param = param.name, axis = axis },
+                    name = "param_" .. param.name .. "_" .. axis,
+                    tags = { group = "curve", action = "set_param", param = param.name, axis = axis },
                     text = at and number_text(at[axis], 2) or "",
                     numeric = true,
                     allow_decimal = true,
                     allow_negative = true,
-                    -- (a centre can be typed in to start the shape)
-                    enabled = param.handle == 1 or at ~= nil,
                 }
                 box.style.minimal_width = 40
                 box.style.maximal_width = 1000
                 box.style.horizontally_stretchable = true
             end
         else
-            local tags = { group = "curve", action = "set_param", param = param.name }
-            add_slider(row, "param_" .. param.name, param, values[param.name], tags, valid, narrow)
+            add_slider(row, "param_" .. param.name, param, v[param.name], tags, ui.narrow)
         end
     end
 end
 
---- Show the definition's values as the handles are now (a value changed),
---- leaving `source` (the slider being dragged) alone.
+--- Show the tab's values while a slider is dragged (rebuilding would take the
+--- slider away): the other values, the hint and the buttons, in place.
 --- @param player LuaPlayer
---- @param source LuaGuiElement|nil
+--- @param source LuaGuiElement  # the slider being dragged
 local function sync_definition(player, source)
-    local def = chosen_definition(player.index)
-    if not def then return end
     local curve = state.curve(player.index)
-    local list = curve_lib.active(curve)
-    local values = definitions.values(def, list, curve_lib.options(curve))
+    local def = tabs.active(curve)
+    if not def then return end
+    local v = tabs.values(curve)
     for _, param in ipairs(def.params) do
+        local value = v[param.name]
         if param.widget == "point" then
-            local at = param.handle and list[param.handle] or values[param.name]
             for _, axis in ipairs({ "x", "y" }) do
-                local box = window.find(player, point_box(param, axis))
-                if box and at then box.text = number_text(at[axis], 2) end
+                local box = window.find(player, "param_" .. param.name .. "_" .. axis)
+                if box then box.text = value and number_text(value[axis], 2) or "" end
             end
-        else
-            show_slider(player, "param_" .. param.name, param, values[param.name], source)
+        elseif value ~= nil then
+            show_slider(player, "param_" .. param.name, param, value, source)
         end
+    end
+    local caption = hint(def, curve)
+    local label = window.find(player, "definition_hint")
+    if label then
+        label.caption = caption or ""
+        label.visible = caption ~= nil
+    end
+    -- (an option the values set: the arc's direction from its bulge)
+    local options = curve_lib.options(curve)
+    for _, option in ipairs(definitions.OPTIONS[curve.kind] or {}) do
+        local box = option.widget == "checkbox" and window.find(player, "option_" .. option.name)
+        if box then box.state = options[option.name] end
     end
 end
 
@@ -412,7 +335,7 @@ end
 --- @param player_index integer
 local function fill_tab(area, player_index)
     local curve = state.curve(player_index)
-    local chosen = chosen_tab(state.ui(player_index), curve.kind)
+    local chosen = chosen_tab(curve)
     local tabs = area.definition_tabs
     local parent = area
     if tabs then
@@ -657,17 +580,6 @@ function lib.sync_pointer_button(player)
     if button then button.toggled = lib.holds_pointer(player) end
 end
 
---- A shape started in a definition's tab (its first handle just placed) gets its
---- other handles from the tab's starting shape (definitions.START). Only then: a
---- shape missing a handle otherwise (one was deleted) stays without a shape.
---- @param player_index integer
-function lib.started(player_index)
-    local def = chosen_definition(player_index)
-    local curve = state.curve(player_index)
-    if not def or #curve_lib.active(curve) ~= 1 then return end
-    curve_lib.set_points(curve, definitions.START[curve.kind](curve_lib.active(curve)[1], curve_lib.options(curve)))
-end
-
 --- The curve changed: plan again and show the new point list.
 --- @param player LuaPlayer
 function lib.points_changed(player)
@@ -675,53 +587,69 @@ function lib.points_changed(player)
     lib.refresh_points(player)
 end
 
---- A tab of the curve section: the points or another definition. Remembered for
---- each kind.
+--- A tab of the curve section: one of the shape's definitions, kept for each
+--- kind with the curve. With the player's carry_shape setting, a tab switched to
+--- while there is a shape is filled from it.
 --- @param e EventData.on_gui_selected_tab_changed
 lib["definition"] = function(e)
     local player = game.get_player(e.player_index)
     local curve = state.curve(e.player_index)
     local name = definitions.tabs(curve.kind)[e.element.selected_tab_index]
-    if not (player and name) or e.element.tags.kind ~= curve.kind then return end
-    local ui = state.ui(e.player_index)
-    ui.definitions = ui.definitions or {}
-    ui.definitions[curve.kind] = name ~= "points" and name or nil
-    if next(ui.definitions) == nil then ui.definitions = nil end
+    if not (player and name) or e.element.tags.kind ~= curve.kind or name == chosen_tab(curve) then return end
+    tabs.switch(curve, name, state.setting(e.player_index, "carry_shape") == true)
     -- (another tab, other control points)
-    ui.selected_point = nil
+    state.ui(e.player_index).selected_point = nil
     state.request_point_redraw(e.player_index)
-    lib.refresh_points(player)
+    lib.points_changed(player)
 end
 
---- A definition's slider or number box: solve for the handles.
+--- The step a param is set by (nil: a setting).
+--- @param def table
+--- @param name string
+--- @return integer|nil
+local function step_of(def, name)
+    for i, step in ipairs(def.steps) do
+        for _, n in ipairs(step.sets) do
+            if n == name then return i end
+        end
+    end
+    return nil
+end
+
+--- A definition's slider or number box. An emptied box unsets its step; a point
+--- box typed before the point is set takes the other coordinate from where the
+--- player stands.
 --- @param e EventData.on_gui_value_changed|EventData.on_gui_confirmed
 lib["set_param"] = function(e)
     local player = game.get_player(e.player_index)
-    local def = chosen_definition(e.player_index)
+    local curve = state.curve(e.player_index)
+    local def = tabs.active(curve)
     if not (player and def) then return end
     local element = e.element
-    local curve = state.curve(e.player_index)
     local name = element.tags.param --[[@as string]]
-    local list, o = curve_lib.active(curve), curve_lib.options(curve)
-    --- @type number|Vector|nil
-    local value = element.type == "slider" and element.slider_value or tonumber(element.text)
-    local axis = element.tags.axis
-    if value and axis and definitions.valid(def, list, o) then
-        -- (a derived point: the other coordinate as it is)
-        local at = definitions.values(def, list, o)[name]
+    local axis = element.tags.axis --[[@as string|nil]]
+    local slider = element.type == "slider" and element or nil
+    if slider then
+        tabs.set(curve, name, slider.slider_value)
+    elseif element.text == "" then
+        local i = step_of(def, name)
+        if i then tabs.unset(curve, i) end
+    elseif axis then
+        local at = tabs.values(curve)[name] or player.position
         local p = { x = at.x, y = at.y }
         p[axis] = tonumber(element.text)
-        value = p
+        tabs.set(curve, name, p)
+    else
+        tabs.set(curve, name, tonumber(element.text))
     end
-    local handles, options = nil, nil
-    if value then handles, options = definitions.solve(def, list, o, name, value) end
-    if handles then
-        curve_lib.set_points(curve, handles)
-        apply_options(player, options)
-        state.changed(e.player_index)
+    state.request_point_redraw(e.player_index)
+    state.changed(e.player_index)
+    if slider then
+        sync_definition(player, slider)
+    else
+        -- (a box shows what was taken; values set or unset change the rows)
+        lib.refresh_points(player)
     end
-    -- (a box is set to what was taken; a dragged slider is left alone)
-    sync_definition(player, element.type == "slider" and element or nil)
 end
 
 --- @param e EventData.on_gui_click
@@ -845,46 +773,36 @@ function lib.take_pointer(player)
     end
 end
 
---- Select a point (nil deselects): the pointer then moves it. Only the point
---- markers are redrawn.
+--- Select a point (nil deselects): the pointer then moves it. In a definition's
+--- tab, a step: the pointer then sets it (one measured from a point not set yet
+--- can't be picked). Only the point markers are redrawn.
 --- @param player LuaPlayer
 --- @param idx integer|nil
 function lib.select_point(player, idx)
     local ui = state.ui(player.index)
-    local points = lib.edit_points(player.index)
-    if idx and not (points[idx] and points[idx].at) then idx = nil end
+    local curve = state.curve(player.index)
+    local def = tabs.active(curve)
+    local count
+    if def then
+        local step = idx and def.steps[idx]
+        if idx and not (step and ready(step, tabs.values(curve))) then idx = nil end
+        count = #def.steps
+    else
+        if idx and not curve_lib.active(curve)[idx] then idx = nil end
+        count = #curve_lib.active(curve)
+    end
     ui.selected_point = idx
     state.request_point_redraw(player.index)
-    -- (the point list's buttons, or a tab's chips)
-    local prefix = chosen_definition(player.index) and "param_select_" or "cp_label_"
-    for i in ipairs(points) do
+    -- (the point list's buttons, or the steps': with none picked, the next step's)
+    local prefix = def and "step_select_" or "cp_label_"
+    local shown = idx or (def and tabs.next_step(curve))
+    for i = 1, count do
         local button = window.find(player, prefix .. i)
-        if button then button.toggled = i == idx end
+        if button then button.toggled = i == shown end
     end
     local pane = window.find(player, "cp_table")
     local button = idx and window.find(player, "cp_label_" .. idx)
     if pane and button then pane.parent.scroll_to_element(button) end
-end
-
---- Move a control point (lib.edit_points) to `position`: a handle (a shape's
---- centre moves it all), or a tab's derived point, the handles solved for it.
---- @param player LuaPlayer
---- @param idx integer
---- @param position Vector
-function lib.move_point(player, idx, position)
-    local curve = state.curve(player.index)
-    local point = lib.edit_points(player.index)[idx]
-    if not (point and point.at) then return end
-    local def = chosen_definition(player.index)
-    if not def or point.param.handle then
-        curve_lib.set_point(curve, def and point.param.handle or idx, position)
-    else
-        local handles, options = definitions.solve(def, curve_lib.active(curve), curve_lib.options(curve), point.param.name, position)
-        if not handles then return end
-        curve_lib.set_points(curve, handles)
-        apply_options(player, options)
-    end
-    lib.points_changed(player)
 end
 
 --- A point button in the list: select it (and take the pointer if the hand is
@@ -935,16 +853,6 @@ lib["update_cp"] = function(e)
     local curve = state.curve(e.player_index)
     local list = curve_lib.active(curve)
     local old = list[idx]
-    if not old and idx == 1 and #list == 0 and tonumber(element.text) then
-        -- (a definition's centre boxes before there is a centre: placed, the other
-        -- coordinate where the player stands)
-        local point = { x = player.position.x, y = player.position.y }
-        point[axis] = tonumber(element.text)
-        curve_lib.append(curve, point)
-        lib.started(player.index)
-        lib.points_changed(player)
-        return
-    end
     if not old then return end
     local value = tonumber(element.text)
     if not value then

@@ -176,15 +176,18 @@ end)
 
 step("shapes with the pointer", function(player)
   local function active() return controller().curve.handles[controller().curve.kind] end
+  local function value(name) return tonumber(el(player, "param_" .. name .. "_value").text) end
+  local function selected() return controller().ui.selected_point end
   local spline = controller().curve.points
   dev("select", P, "curve_kind", 2) -- circle
   check(controller().curve.kind == "circle" and not el(player, "closed_loop").visible, "circle selected, no closed toggle")
-  check(el(player, "no_points").caption[1] == "label.next-handle", "says what to click next")
+  check(not el(player, "definition_tabs") and el(player, "definition_hint").caption[1] == "bezierio-step.radius-center",
+    "one definition, no tabs; says what to click first")
   dev("click", P, "pointer_button")
   dev("pointer", P, { x = 0.5, y = 0.5 })      -- centre
   dev("pointer", P, { x = 0.5, y = -9.5 })     -- radius 10
-  dev("pointer", P, { x = 30, y = 30 })        -- a third handle: refused
-  check(#active() == 2 and not el(player, "no_points"), "two handles, list complete")
+  dev("pointer", P, { x = 30, y = 30 })        -- all set, nothing there: ignored
+  check(#active() == 2 and value("radius") == 10, "two handles, radius 10")
   local plan = dev("plan", P)
   check(plan.closed and #plan.entities > 40, "circle planned: " .. #plan.entities)
   for _, e in pairs(plan.entities) do
@@ -192,11 +195,15 @@ step("shapes with the pointer", function(player)
     check(d > 8.5 and d < 11.5, "wall on the circle")
   end
 
-  -- the centre moves the whole circle
-  dev("pointer", P, { x = 0.5, y = 0.5 })      -- select C
-  dev("pointer", P, { x = 20.5, y = 0.5 })     -- move it
-  check(active()[1].x == 20.5 and active()[2].x == 20.5 and active()[2].y == -9.5, "circle moved with its centre")
-  dev("pointer_remove", P, { x = 0, y = 0 })   -- deselect
+  -- the centre picked: each click sets it, and it stays picked
+  dev("pointer", P, { x = 0.5, y = 0.5 })      -- pick C
+  check(selected() == 1 and el(player, "step_select_1").toggled, "centre picked")
+  dev("pointer", P, { x = 10.5, y = 0.5 })
+  dev("pointer", P, { x = 20.5, y = 0.5 })
+  check(active()[1].x == 20.5 and active()[2].x == 20.5 and active()[2].y == -9.5 and selected() == 1,
+    "circle moved with its centre, twice; still picked")
+  dev("pointer_remove", P, { x = 0, y = 0 })   -- unpick
+  check(selected() == nil, "right-click unpicks")
   dev("click", P, "reverse_points")
   check(controller().curve.reversed.circle == true and el(player, "reverse_points").toggled, "reverse flips the circle's direction")
 
@@ -208,50 +215,39 @@ step("shapes with the pointer", function(player)
   dev("pointer_remove", P, { x = 0, y = 0 })
   check(controller().ui.pointer_mode == nil and not el(player, "move_curve").toggled, "right-click ends move mode")
 
-  check(el(player, "shape_info").caption[1] == "label.shape-info-circle" and el(player, "shape_info").caption[2] == "10.0", "radius shown")
-
-  -- an ellipse: its width handle only counts by its distance from the first axis
+  -- an ellipse by its axes: B by its distance from the A axis
   dev("select", P, "curve_kind", 3)
-  dev("pointer", P, { x = 0, y = 0 })
-  dev("pointer", P, { x = 20, y = 0 })
-  dev("pointer", P, { x = 12, y = 6 })
-  check(el(player, "shape_info").caption[2] == "20.0" and el(player, "shape_info").caption[3] == "6.0", "radii shown: 20 x 6")
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 20, y = 0 }, { x = 12, y = 6 } }) do dev("pointer", P, at) end
+  check(value("semi-axis-a") == 20 and value("semi-axis-b") == 6, "axes: 20 x 6")
 
-  -- an arc: centre, start, end; then back to the curve, its points untouched
+  -- an arc: centre, radius, sweep
   dev("select", P, "curve_kind", 4)
-  dev("pointer", P, { x = 0, y = 0 })
-  dev("pointer", P, { x = 0, y = -15 })
-  dev("pointer", P, { x = 30, y = 0 })
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 0, y = -15 }, { x = 30, y = 0 } }) do dev("pointer", P, at) end
   check(#active() == 3 and not dev("plan", P).closed and #dev("plan", P).entities > 10, "arc planned")
-  local info = el(player, "shape_info").caption
-  check(info[2] == "15.0" and info[3] == "90", "arc shown as radius 15, 90 degrees (the end handle's distance doesn't count)")
+  check(value("radius") == 15 and value("sweep") == 90, "radius 15, 90 degrees (the sweep click's distance doesn't count)")
 
-  -- a rounded rectangle, a hexagon, a spiral and a wave
+  -- a rectangle, a hexagon, a spiral and a wave
   dev("select", P, "curve_kind", 5)
-  check(el(player, "no_points").caption[2][1] == "bezierio-handle.center", "rectangle: centre first")
-  for _, at in ipairs({ { x = 0.5, y = 0.5 }, { x = 20.5, y = 10.5 }, { x = 16.5, y = 6.5 } }) do dev("pointer", P, at) end
-  info = el(player, "shape_info").caption
-  check(info[1] == "label.shape-info-rectangle" and info[2] == "40.0" and info[3] == "20.0" and info[4] == "4.0", "rectangle 40 x 20, corner radius 4")
+  check(el(player, "definition_hint").caption[1] == "bezierio-step.size-center", "rectangle: centre first")
+  for _, at in ipairs({ { x = 0.5, y = 0.5 }, { x = 20.5, y = 10.5 } }) do dev("pointer", P, at) end
+  dev("set_value", P, "param_corner-radius_slider", 4)
+  check(value("width") == 40 and value("height") == 20 and value("corner-radius") == 4, "rectangle 40 x 20, corner radius 4")
   plan = dev("plan", P)
   check(plan.closed and #plan.entities > 80, "rectangle planned: " .. #plan.entities)
   dev("select", P, "curve_kind", 6)
-  for _, at in ipairs({ { x = 0, y = 0 }, { x = 15, y = 0 }, { x = 7, y = 13 }, { x = 13, y = 0 } }) do dev("pointer", P, at) end
-  info = el(player, "shape_info").caption
-  -- (the rounding handle 15 cos 30° - 13 cos 30° from the sides at the first vertex)
-  check(info[1] == "label.shape-info-polygon" and info[2] == "6" and info[3] == "15.0" and info[4] == "1.7", "hexagon of radius 15, corners rounded 1.7")
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 15, y = 0 } }) do dev("pointer", P, at) end
+  check(value("sides") == 6 and value("circumradius") == 15 and #dev("plan", P).entities > 0, "hexagon of radius 15")
   dev("select", P, "curve_kind", 7)
   for _, at in ipairs({ { x = 0, y = 0 }, { x = 3, y = 0 }, { x = 11, y = 0 }, { x = -27, y = 0 } }) do dev("pointer", P, at) end
-  info = el(player, "shape_info").caption
-  check(info[1] == "label.shape-info-spiral" and info[2] == "3.5" and info[3] == "8.0", "spiral: 3.5 turns, 8 apart")
+  check(value("gap") == 8 and math.abs(value("turns") - 3.5) < 0.01, "spiral: 3.5 turns, 8 apart")
   check(#dev("plan", P).entities > 100, "spiral planned")
   dev("select", P, "curve_kind", 8)
-  check(el(player, "no_points").caption[2][1] == "bezierio-handle.wave-start", "wave: start first")
+  check(el(player, "definition_hint").caption[1] == "bezierio-step.ends-wave-start", "wave: start first")
   for _, at in ipairs({ { x = 0, y = 0 }, { x = 60, y = 0 }, { x = 7.5, y = 5 } }) do dev("pointer", P, at) end
-  info = el(player, "shape_info").caption
-  check(info[1] == "label.shape-info-wave" and info[2] == "30.0" and info[3] == "5.0", "wave: wavelength 30, amplitude 5")
-  dev("pointer", P, { x = 0, y = 0 })          -- select the start
-  dev("pointer", P, { x = 0, y = 10 })         -- move it: the start alone
-  check(active()[1].y == 10 and active()[2].y == 0, "a wave's start moves alone")
+  check(value("half-waves") == 4 and math.abs(value("amplitude")) == 5, "wave: the crest sets 4 half-waves, amplitude 5")
+  dev("pointer", P, { x = 0, y = 0 })          -- pick the start
+  dev("pointer", P, { x = 0, y = 10 })         -- set it: the start alone
+  check(active()[1].y == 10 and active()[2].y == 0 and selected() == 1, "a wave's start moves alone, still picked")
   dev("pointer_remove", P, { x = 0, y = 0 })
   dev("select", P, "curve_kind", 1)
   check(controller().curve.kind == "catmull_rom" and el(player, "closed_loop").visible
@@ -269,107 +265,119 @@ end, "idle")
 step("shapes from their definitions", function(player)
   local curve = function() return controller().curve end
   local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
-  -- (a copy: read again after each change)
+  -- (copies: read again after each change)
   local function handles(kind) return curve().handles[kind] end
+  local function values(kind, tab) return curve().definitions[kind].values[tab] end
+  local function hint()
+    local label = el(player, "definition_hint")
+    return label and label.visible and label.caption[1] or nil
+  end
+  local function planned() return #dev("plan", P).entities > 0 end
   check(not el(player, "definition_tabs"), "the curve has no tabs")
+
+  -- circle: its one definition, as left before
   dev("select", P, "curve_kind", 2) -- circle: centre (-10.5, 5.5), radius 10, from before
-  check(el(player, "definition_tabs").selected_tab_index == 1 and el(player, "cp_label_1"), "circle starts on its points")
-  dev("select_tab", P, "definition_tabs", 2)
-  check(controller().ui.definitions.circle == "radius" and el(player, "param_radius_value").text == "10"
-    and el(player, "param_x_1").text == "-10.5", "radius tab: centre and radius read from the handles")
+  check(el(player, "param_radius_value").text == "10" and el(player, "param_center_x").text == "-10.5" and not hint(), "radius and centre shown")
   dev("set_value", P, "param_radius_slider", 15)
   local h = handles("circle")
-  check(math.abs(dist(h[1], h[2]) - 15) < 0.01 and h[2].x == -10.5 and el(player, "param_radius_value").text == "15", "slider: radius 15, the handle north still")
-  dev("set_text", P, "param_radius_value", "7.25")
-  h = handles("circle")
-  check(math.abs(dist(h[1], h[2]) - 7.25) < 0.01 and math.abs(el(player, "param_radius_slider").slider_value - 7.25) <= 0.25, "box: radius 7.25 exactly, the slider follows (on its steps)")
+  check(math.abs(dist(h[1], h[2]) - 15) < 0.01 and h[2].x == -10.5 and el(player, "param_radius_value").text == "15", "slider: radius 15, the start north still")
   dev("set_text", P, "param_radius_value", "250")
   h = handles("circle")
   check(math.abs(dist(h[1], h[2]) - 250) < 0.01 and el(player, "param_radius_slider").slider_value == 250, "past the slider's end: it stretches")
-  dev("set_text", P, "param_x_1", "0.5")
+  dev("set_text", P, "param_center_x", "0.5")
   h = handles("circle")
   check(h[1].x == 0.5 and h[2].x == 0.5, "the centre box moves the circle")
 
-  -- ellipse: the handles from before (centre, A at (20, 0), B 6 across)
-  dev("select", P, "curve_kind", 3)
-  check(el(player, "definition_tabs").selected_tab_index == 1, "the ellipse keeps its own tab: points")
-  dev("select_tab", P, "definition_tabs", 2)
-  check(el(player, "param_semi-axis-a_value").text == "20" and el(player, "param_semi-axis-b_value").text == "6", "axes 20 and 6")
-  dev("set_value", P, "param_tilt_slider", 90)
-  h = handles("ellipse")
-  check(math.abs(h[2].x) < 0.01 and math.abs(h[2].y - 20) < 0.01, "tilt 90: the A handle turned south (clockwise)")
-  dev("select_tab", P, "definition_tabs", 3)
-  check(el(player, "param_semi-major_value").text == "20" and el(player, "param_eccentricity_value").text == "0.95"
-    and el(player, "param_tilt_value").text == "90", "the same ellipse as a / e / tilt")
-  dev("set_value", P, "param_eccentricity_slider", 0)
-  h = handles("ellipse")
-  local d = dev("plan", P)
-  check(math.abs(dist(h[1], h[3]) - 20) < 0.01 and d.closed, "e 0: a circle of 20")
-  -- foci tab: no centre; a focus is a control point, its chip picks it for the pointer
-  dev("select_tab", P, "definition_tabs", 4)
-  check(not el(player, "param_x_1") and el(player, "param_select_2").caption[1] == "bezierio-param-short.focus-2", "foci: F1 and F2, no centre")
-  dev("click", P, "param_select_2")
-  check(controller().ui.selected_point == 2 and el(player, "param_select_2").toggled, "F2 picked")
-  local c = handles("ellipse")[1]
-  dev("pointer", P, { x = c.x + 10, y = c.y })
-  h = handles("ellipse")
-  check(math.abs(tonumber(el(player, "param_focus-2_x").text) - (c.x + 10)) < 0.02 and math.abs(h[1].x - (c.x + 5)) < 0.02
-    and el(player, "param_semi-major_value").text == "20", "F2 moved by the pointer: the centre between the foci, a kept")
-  dev("select_tab", P, "definition_tabs", 1)
-  check(controller().ui.selected_point == nil, "another tab: nothing picked")
-  dev("click", P, "pointer_button")
-
-  -- back to the circle: its tab remembered; cleared, one click makes a default one
-  dev("select", P, "curve_kind", 2)
-  check(el(player, "definition_tabs").selected_tab_index == 2 and el(player, "param_radius_slider"), "circle back on its radius tab")
+  -- cleared: built step by step, nothing made up
   dev("click", P, "control_points_clear")
-  check(el(player, "no_points") and not el(player, "param_radius_slider").enabled, "cleared: says to place the centre, sliders off")
+  check(hint() == "bezierio-step.radius-center" and #handles("circle") == 0 and el(player, "param_center_x").text == ""
+    and not el(player, "param_radius_slider").enabled and el(player, "step_select_1").toggled, "cleared: asks for the centre, no circle")
   dev("click", P, "pointer_button")
   dev("pointer", P, { x = 3, y = 4 })
-  h = handles("circle")
-  check(#h == 2 and math.abs(dist(h[1], h[2]) - 10) < 0.01 and el(player, "param_radius_slider").enabled, "one click: a circle of the default radius")
-  -- a handle deleted (in the points tab: a tab's points aren't the handles): no
-  -- shape in the tab (nothing made up for it) until it's placed again
-  dev("select_tab", P, "definition_tabs", 1)
-  dev("pointer_remove", P, { x = h[2].x, y = h[2].y })
-  dev("select_tab", P, "definition_tabs", 2)
-  check(#handles("circle") == 1 and not el(player, "param_radius_slider").enabled
-    and el(player, "no_points").caption[2][1] == "bezierio-handle.radius" and #dev("plan", P).entities == 0, "R deleted: no circle, says to place R")
+  check(hint() == "bezierio-step.radius-radius" and #handles("circle") == 0, "the centre: asks for the radius, no circle yet")
   dev("pointer", P, { x = 3, y = 10 })
-  check(#handles("circle") == 2 and el(player, "param_radius_value").text == "6", "R placed again: radius 6")
-  dev("select_tab", P, "definition_tabs", 1)
-  check((controller().ui.definitions or {}).circle == nil and el(player, "cp_label_2"), "points tab again: the handle list")
-
-  -- a rectangle: three clicks draw it, a fourth may tilt it; its Size tab follows
-  dev("select", P, "curve_kind", 5)
+  check(#handles("circle") == 2 and el(player, "param_radius_value").text == "6" and not hint() and planned(), "the radius clicked: a circle of 6")
+  -- an x typed into a centre not set: its y where the player stands
   dev("click", P, "control_points_clear")
-  for _, at in ipairs({ { x = 0, y = 0 }, { x = 10, y = 4 }, { x = 10, y = 0 } }) do dev("pointer", P, at) end
-  check(el(player, "no_points").caption[1] == "label.next-handle-optional" and #dev("plan", P).entities > 0, "drawn; the tilt handle offered")
-  dev("pointer", P, { x = 10, y = 10 })
+  dev("set_text", P, "param_center_x", "7")
+  local c = values("circle", "radius").center
+  check(c.x == 7 and math.abs(c.y - player.position.y) < 0.01, "x typed: y from the player")
+
+  -- ellipse, Foci: three clicks; too far apart is kept, and says why
+  dev("select", P, "curve_kind", 3)
+  dev("select_tab", P, "definition_tabs", 3)
+  dev("click", P, "control_points_clear")
+  check(hint() == "bezierio-step.foci-focus-1" and not el(player, "param_center_x") and #handles("ellipse") == 0, "foci: no centre, asks for a focus")
+  dev("pointer", P, { x = -16, y = 0 })
+  dev("pointer", P, { x = 16, y = 0 })
+  dev("pointer", P, { x = 0, y = 12 })
+  check(#handles("ellipse") == 3 and el(player, "param_semi-major_value").text == "20" and planned(), "three clicks: an ellipse, semi-major 20")
+  dev("set_text", P, "param_focus-2_x", "50")
+  check(#handles("ellipse") == 0 and not planned() and hint() == "bezierio-no-shape.foci-apart"
+    and el(player, "param_focus-2_x").text == "50" and el(player, "param_semi-major_value").text == "20", "foci too far: no shape, the values kept, why")
+  dev("set_text", P, "param_focus-2_x", "16")
+  check(#handles("ellipse") == 3 and planned() and not hint(), "back: drawn again")
+  -- a focus picked by its button, moved with the pointer
+  dev("click", P, "step_select_2")
+  check(controller().ui.selected_point == 2 and el(player, "step_select_2").toggled, "F2 picked")
+  dev("pointer", P, { x = 12, y = 0 })
+  dev("pointer", P, { x = 10, y = 0 })
+  check(values("ellipse", "foci")["focus-2"].x == 10 and controller().ui.selected_point == 2 and #handles("ellipse") == 3, "F2 moved there twice, still picked")
+  -- translated to Axes; the centre right-clicked there: unset, asked for again
+  dev("select_tab", P, "definition_tabs", 1)
+  check(el(player, "param_semi-axis-a_value").text == "20" and el(player, "param_center_x").text == "-3", "axes: translated")
+  dev("pointer_remove", P, { x = -3, y = 0 })
+  check(hint() == "bezierio-step.axes-center" and #handles("ellipse") == 0 and el(player, "param_semi-axis-a_value").text == "20", "the centre right-clicked: asked for again, the rest kept")
+  -- from a tab with no shape nothing is carried: the foci keep theirs
+  dev("select_tab", P, "definition_tabs", 3)
+  check(values("ellipse", "foci")["focus-2"].x == 10 and #handles("ellipse") == 3, "foci keep their own values")
+  -- move mode moves the tab's points
+  dev("click", P, "move_curve")
+  local before = values("ellipse", "foci")["focus-1"].x
+  local centre = handles("ellipse")[1]
+  dev("pointer", P, { x = centre.x + 5, y = centre.y })
+  check(math.abs(values("ellipse", "foci")["focus-1"].x - (before + 5)) < 0.01, "move mode: the foci moved")
+  dev("pointer_remove", P, { x = 0, y = 0 }) -- (leaves move mode)
+  -- carry off: each tab keeps its own
+  dev("click", P, "settings_button")
+  dev("set_checked", P, "setting_carry_shape", false)
+  dev("click", P, "settings_button")
   dev("select_tab", P, "definition_tabs", 2)
-  check(el(player, "param_tilt_value").text == "45", "tilted 45 by the fourth handle")
-  dev("set_value", P, "param_tilt_slider", 0)
-  h = handles("rectangle")
-  check(math.abs(h[4].y) < 0.01 and h[4].x > 0, "tilt 0: the tilt handle due east")
+  check(hint() == "bezierio-step.eccentricity-center" and #handles("ellipse") == 0, "carry off: eccentricity keeps its own (nothing)")
+  dev("select_tab", P, "definition_tabs", 3)
+  check(#handles("ellipse") == 3, "back to the foci: theirs")
+  dev("click", P, "settings_button")
+  dev("set_checked", P, "setting_carry_shape", true)
+  dev("click", P, "settings_button")
+
+  -- a rectangle: tilted on its Size tab, then on Corners: turned, the same size
+  dev("select", P, "curve_kind", 5)
+  dev("select_tab", P, "definition_tabs", 1)
+  dev("click", P, "control_points_clear")
+  for _, at in ipairs({ { x = 0, y = 0 }, { x = 10, y = 4 } }) do dev("pointer", P, at) end
+  dev("set_value", P, "param_tilt_slider", 45)
+  check(planned() and el(player, "param_tilt_value").text == "45", "drawn, tilted 45")
   local function size() return tonumber(el(player, "param_width_value").text), tonumber(el(player, "param_height_value").text) end
   local width, height = size()
-  dev("select_tab", P, "definition_tabs", 3)
-  dev("set_value", P, "param_tilt_slider", 30)
   dev("select_tab", P, "definition_tabs", 2)
+  dev("set_value", P, "param_tilt_slider", 30)
+  dev("select_tab", P, "definition_tabs", 1)
   local w2, h2 = size()
-  -- (within the handles' rounding)
-  check(el(player, "param_tilt_value").text == "30" and math.abs(w2 - width) < 0.05 and math.abs(h2 - height) < 0.05,
-    "corners tab, tilt 30: turned, the same size")
+  check(el(player, "param_tilt_value").text == "30" and math.abs(w2 - width) < 0.05 and math.abs(h2 - height) < 0.05, "corners tab, tilt 30: turned, the same size")
 
-  -- an arc's bulge: its sign is the direction option
+  -- an arc through three clicks; the bulge's sign is the direction
   dev("select", P, "curve_kind", 4)
+  dev("select_tab", P, "definition_tabs", 2)
   dev("click", P, "control_points_clear")
-  dev("select_tab", P, "definition_tabs", 3)
-  dev("pointer", P, { x = 0, y = 0 })
-  check(#handles("arc") == 3 and not el(player, "option_counterclockwise").state, "chord tab: a clockwise arc from one click")
+  dev("pointer", P, { x = 0, y = -10 })
+  dev("pointer", P, { x = 10, y = 0 })
+  dev("pointer", P, { x = 7.07, y = -7.07 })
+  check(#handles("arc") == 3 and not el(player, "option_counterclockwise").state, "chord tab: a clockwise arc through three clicks")
   dev("set_value", P, "param_bulge_slider", -3)
-  check(controller().curve.options.arc.counterclockwise == true and el(player, "option_counterclockwise").state
+  check(curve().options.arc.counterclockwise == true and el(player, "option_counterclockwise").state
     and el(player, "param_bulge_value").text == "-3", "negative bulge: counter-clockwise, ticked")
+  dev("set_checked", P, "option_counterclockwise", false)
+  check(el(player, "param_bulge_value").text == "3", "unticked: the bulge flips")
 
   -- a spiral, counter-clockwise: the option under its tabs, kept for it
   dev("select", P, "curve_kind", 7)

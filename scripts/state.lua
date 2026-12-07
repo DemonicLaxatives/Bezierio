@@ -32,7 +32,6 @@ local lib = {}
 --- @field export_raw boolean|nil       # the import / export window shows plain JSON, not the encoded string
 --- @field picking boolean|nil          # an item picker's popup may be open (interactions.on_confirm_gui)
 --- @field marks_off table<HighlightKind, true>|nil  # warning marks the player clicked off (shown by default)
---- @field definitions table<string, string>|nil  # curve kind -> the curve section's tab chosen for it (a definition's name; none: the points)
 
 --- @class Preset
 --- @field name string
@@ -126,8 +125,9 @@ end
 --- @field cover_tiles string[]|nil    # cover items for force builds, in order (build/cover.lua)
 --- @field draw_on_map boolean         # the curve and the warning marks are drawn on the map too (draw.render_modes)
 --- @field ghosts_only boolean         # debug mode only: ghosts even in the map editor and cheat mode (executor.builds_instantly)
+--- @field carry_shape boolean         # switching definition tabs fills the new tab from the shape (curve/tabs.lua switch)
 --- (cover_tiles: none set means each tile's own default cover, build/cover.lua)
-lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, ghosts_only = false }
+lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, ghosts_only = false, carry_shape = true }
 
 --- A player's setting (its default if never set).
 --- @param player_index integer
@@ -226,6 +226,8 @@ function lib.on_configuration_changed()
         controller.work = lib.new_work()
         controller.redraw = true
         controller.redraw_points = nil
+        -- (an index into what the code of the time listed: a shape's handles before 0.2.7)
+        if controller.ui then controller.ui.selected_point = nil end
         controller.revision = (controller.revision or 0) + 1
         controller.view = controller.view or {}
         for key, value in pairs(palette.VIEW_DEFAULTS) do

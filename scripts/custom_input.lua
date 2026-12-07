@@ -8,9 +8,15 @@
 --- otherwise remove the point under the cursor. Alt + mouse wheel: select the
 --- next / previous point.
 ---
+--- In a definition's tab (curve/tabs.lua) it sets the tab's steps instead: left
+--- click on a marker picks its step, else sets the step picked (it stays picked),
+--- else the next one not set; right click unpicks, else unsets the step under the
+--- cursor.
+---
 --- In move mode (the move button), left click moves the curve's centre there and
 --- right click leaves move mode.
 local curve_lib = require("scripts.curve.curve")
+local tabs = require("scripts.curve.tabs")
 local curve_control = require("scripts.gui.curve_control")
 local state = require("scripts.state")
 
@@ -48,16 +54,29 @@ function lib.on_pointer(e)
         curve_control.points_changed(player)
         return
     end
-    local near = curve_control.point_near(player.index, position, lib.PICK_RADIUS)
+    if tabs.active(curve) then
+        -- A definition's tab, as the spline's points: a marker under the cursor
+        -- picks its step; else the step picked is set (and stays picked), else
+        -- the next one to set.
+        local near = tabs.near(curve, position, lib.PICK_RADIUS)
+        if near and near ~= ui.selected_point then
+            curve_control.select_point(player, near)
+            return
+        end
+        local step = ui.selected_point or tabs.next_step(curve)
+        if not (step and tabs.click(curve, step, position)) then return end
+        state.request_point_redraw(player.index)
+        curve_control.points_changed(player)
+        return
+    end
+    local near = curve_lib.point_near(curve, position, lib.PICK_RADIUS)
     if near then
         if near ~= ui.selected_point then curve_control.select_point(player, near) end
-    elseif ui.selected_point and (curve_control.edit_points(player.index)[ui.selected_point] or {}).at then
-        curve_control.move_point(player, ui.selected_point, position)
+    elseif ui.selected_point and curve_lib.active(curve)[ui.selected_point] then
+        curve_lib.set_point(curve, ui.selected_point, position)
+        curve_control.points_changed(player)
     else
-        local idx = curve_lib.append(curve, position)
-        if not idx then return end
-        -- (a shape started in a definition's tab gets its other handles from there)
-        if idx == 1 then curve_control.started(player.index) end
+        if not curve_lib.append(curve, position) then return end
         curve_control.points_changed(player)
     end
 end
@@ -93,9 +112,18 @@ function lib.on_pointer_remove(e)
         curve_control.select_point(player, nil)
         return
     end
-    -- (a definition's tab removes no handles: its points aren't the handles)
-    if curve_control.chosen_definition(player.index) then return end
-    local near = curve_lib.point_near(state.curve(player.index), e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
+    local curve = state.curve(player.index)
+    if tabs.active(curve) then
+        -- (a definition's tab: the step under the cursor is unset, asked for again)
+        local near = tabs.near(curve, e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
+        if near then
+            tabs.unset(curve, near)
+            state.request_point_redraw(player.index)
+            curve_control.points_changed(player)
+        end
+        return
+    end
+    local near = curve_lib.point_near(curve, e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
     if near then curve_control.remove_point(player, near) end
 end
 
@@ -105,7 +133,9 @@ local function cycle(e, step)
     local player = pointer_player(e)
     if not player then return end
     local selected = state.ui(player.index).selected_point
-    local count = #curve_control.edit_points(player.index)
+    local curve = state.curve(player.index)
+    local def = tabs.active(curve)
+    local count = def and #def.steps or #curve_lib.active(curve)
     if not selected or count == 0 then return end
     curve_control.select_point(player, (selected - 1 + step) % count + 1)
 end

@@ -32,7 +32,8 @@ scripts/
     curve.lua            curve data ({points, closed}), editing, resumable sampling
     catmull_rom.lua      Catmull-Rom spline through the points (centripetal unless its alpha is set)
     shapes.lua           circles, ellipses, arcs, rectangles, polygons, spirals, waves from handles, sampled exactly
-    definitions.lua      a shape's other definitions (the curve section's tabs), solved into its handles; options handles don't hold
+    definitions.lua      a shape's other definitions (the curve section's tabs): steps, to and from handles; options handles don't hold
+    tabs.lua             curve.definitions: the active tab and each tab's own values; set, click, switch; the handles derived from the tab
   layers/
     registry.lua         layer types: lookup, fields, new layers, item picker filter
     common.lua           pieces shared by layer types
@@ -146,13 +147,14 @@ The shape is documented at the top of [scripts/state.lua](../scripts/state.lua):
 storage.schema_version
 storage.controllers[player_index]
     ui        preset_index, draw_curve, preview_build, selected_point, selected_layer,
-              preset_mode, pointer_mode, narrow, pinned, definitions (kind -> the curve section's tab),
+              preset_mode, pointer_mode, narrow, pinned,
               editing {idx, backup, new, revision} (the layer settings window is open),
               reopen_main (give the main window back its place as the opened GUI next tick)
     view      colours (names from palette.NAMED), curve_width, preview_opacity
     settings  the player's other settings, only where changed (state.SETTING_DEFAULTS)
     curve     {kind, points = {{x, y}, ...}, closed, handles = {circle, ellipse, arc}, reversed = {[kind] = true},
-               options = {[kind] = {name = value}} (only values other than the defaults; none: nil)}
+               options = {[kind] = {name = value}} (only values other than the defaults; none: nil),
+               definitions = {[kind] = {tab, values = {[tab] = {name = value}}}} (curve/tabs.lua; none: the first tab, from the handles)}
     presets   {{name, layers = {[k] = Layer}}}             (layer k: … -1, 0, 1 …)
     revision  bumped on curve/layer changes (changed_tick: when)
     redraw    view needs redrawing (redraw_points: only the point markers)
@@ -253,7 +255,10 @@ first used, so a new kind needs no migration). The editing functions in `curve.l
 kind's list (`curve_lib.active`). Shapes cap their handle count. Moving a shape's
 centre (a first handle named `center`, `shapes.moves_whole`) moves the whole
 shape; a wave has no centre, so its start moves alone and a move shifts the middle
-of its handles. Shapes are sampled exactly from their parameters, so no
+of its handles. The handles are derived from the shape's definition (see
+Definitions); the pointer and the window edit the definition, not the handles,
+and a handle edited directly (`curve_lib.set_point`, ...) has the definition
+refilled from the handles (`tabs.forget`). Shapes are sampled exactly from their parameters, so no
 control-point approximation is involved. `shapes.describe` gives one of four
 forms: an ellipse (circle, ellipse, arc), a path of lines and arcs at unit speed
 (rectangle, polygon: a convex polygon with its sides pulled in by the corner
@@ -263,60 +268,65 @@ a path has `breaks` (its corners), which get a sample each. Loops end on exactly
 their first sample, as the planner expects. Handles that are only partly used
 have their effect snapped or projected (the polygon's next vertex to 360°/n, the
 wave's crest to whole half waves between start and end, the spiral's end to the
-turn passing nearest), and `shapes.construction` gives what the drawing shows
-about it: the ellipse's axes, and where each partly used handle actually lands
-(the ellipse's width on the perpendicular axis, the arc's end at the start's
-radius, the spiral's next turn and end, the wave's first crest). Projections are
-perpendicular: the polygon's next-vertex handle onto the line from the centre
-through the snapped vertex (drawn through both: `spokes`), and a rounding handle
-(rectangle, polygon) onto the nearest side, or its extension when the handle is
-outside past a corner, with a line as long as the corner radius and none from the
-centre (`loose`). The nearest side is the one whose segment is nearest, so a
-handle outside projects onto the side it is beside. When the foot lies off the
-side's straight part (in a rounded corner, or past the side's end), the side's
-line is drawn on from the straight part's nearer end to the foot (`extensions`). `curve.reversed[kind]` makes that kind run
+turn passing nearest). A rounding handle (rectangle, polygon) counts by its
+distance from the nearest side's line; the nearest side is the one whose segment
+is nearest, so a handle outside counts from the side it is beside. `curve.reversed[kind]` makes that kind run
 the other way, for the spline too: its points keep their order and numbers, and
 it is sampled backwards (a loop keeps its seam at P1). Move
 mode (`ui.pointer_mode = "move"`) makes clicks move `curve_lib.center` to the
 click: a shape's centre, or the middle of the spline's bounding box.
 
-**Definitions** (`curve/definitions.lua`). Shapes can also be set by values, in
-tabs of the curve section after Points:
+**Definitions** (`curve/definitions.lua`, `curve/tabs.lua`). Shapes are defined
+in tabs of the curve section (no tabs for a kind with one definition), each a
+tool of its own, built step by step (in order; the numbers in brackets start set):
 
-| kind      | tabs |
-|-----------|------|
-| circle    | Radius: centre, radius |
-| ellipse   | Axes: centre, radius A (along the A handle), radius B, tilt; Eccentricity: centre, semi-major, eccentricity, tilt of the major axis; Foci: the two foci, semi-major (the centre between them) |
-| arc       | Angles: centre, radius, start angle, sweep; Chord: start, end, bulge (positive: to the left of start -> end, clockwise; negative: to the right, counter-clockwise) |
-| rectangle | Size: centre, width, height, tilt, corner radius; Corners: two opposite corners, tilt, corner radius |
-| polygon   | Regular: centre, sides, the size to a vertex, to a side or as a side's length (one size, three sliders), rotation, corner radius |
-| spiral    | Turns: centre, inner radius, gap, turns, start angle; Radii: centre, inner and outer radius, turns, start angle |
-| wave      | Ends: start, end, half waves, amplitude; Heading: start, heading, length, half waves, amplitude |
+| kind / tab | steps | settings |
+|---|---|---|
+| circle / Radius | centre; radius (a point on it: it starts there) | |
+| ellipse / Axes | centre; A (its end: also the tilt); B (the distance across A) | tilt |
+| ellipse / Eccentricity | centre; semi-major (its end: also the tilt); eccentricity (a point it passes through) | tilt |
+| ellipse / Foci | focus 1; focus 2; semi-major (a point it passes through) | |
+| arc / Angles | centre; radius (the start: also the start angle); sweep (the end's direction) | |
+| arc / Chord | start; end; bulge (a point it passes through; positive: left of start -> end, clockwise; negative: counter-clockwise) | |
+| rectangle / Size | centre; corner (width and height along the tilt) | tilt (0), corner radius (0) |
+| rectangle / Corners | corner 1; corner 2 | tilt (0), corner radius (0) |
+| polygon / Regular | centre; vertex (circumradius, rotation) | sides (6), corner radius (0); inradius and side length are the circumradius typed another way |
+| spiral / Turns | centre; start (inner radius, start angle); gap; end (the turns) | |
+| spiral / Radii | centre; start; outer radius | turns (3) |
+| wave / Ends | start; end; amplitude (the first crest: its side is the sign) | half waves (4) |
+| wave / Heading | start; heading and length (the end); amplitude | half waves (4) |
 
-The handles stay the data: a tab reads its values from them (`read`) and writes
-new handles when one changes (`write`), so every tab shows the same shape and
-nothing needs migrating. A point param is either a handle's own boxes (`handle`:
-the centre, moved as the pointer moves it) or a point the definition derives
-(foci, corners, chord ends, wave ends: set through `write`, which gets the param's
-name). Either is a control point while its tab is open (`definitions.edit_points`,
-`curve_control.edit_points`): drawn with its `bezierio-param-short` label, picked
-by its chip or the pointer, moved by the pointer (`curve_control.move_point`). A
-tab's points aren't the handles, so right-click there removes none; that's done
-in Points. A change keeps what it doesn't touch: the circle's start keeps its
-direction, a tilt or rotation turns the shape without resizing it (from where the
-handle points, so the start doesn't jump half a turn), the ellipse handle holding
-the major axis keeps it, the rectangle's corner handle keeps its quarter. `write`
-can also return options to set (the bulge's sign is the arc's direction). Values typed into a box can go past the slider's ends (the slider
-stretches), within the param's `lo` / `hi`.
+Each tab keeps its own values in `curve.definitions[kind].values[tab]`, any of
+them unset, and keeps them even when they make no shape. While a tab is the
+active one, the kind's handles are derived from it (`tabs.refresh`:
+`to_handles`, or none while a step is unset or the values make no shape, so
+nothing is drawn or planned). A definition
+has `params` (rows: points and sliders; `start`: a setting's starting value),
+`steps` (`sets`: the params a step sets; `ref`: the point it's measured from;
+`click(v, p, o)`: the values a click sets, nil: ignored; `marker`: the handle
+it lands on), `hidden` values the steps imply (orientation: the circle's start,
+the ellipse's width side, ...; fallbacks when unset), `to_handles(v, o)`
+(handles, or nil and a `bezierio-no-shape` reason; the Chord tab also returns the
+direction option), `from_handles(h, o)`, and optionally `changed` (the polygon's
+three sizes, the Corners tab's tilt turning the corners about their middle) and
+`on_option` (ticking the arc's direction flips the Chord tab's bulge). A value
+changed changes only itself (rotations turn the shape without resizing it).
+Values typed into a box can go past the slider's ends (the slider stretches),
+within the param's `lo` / `hi`; nothing is clamped to make a shape fit.
 
-A shape started in a definition's tab (its first handle placed there, with the
-pointer or by typing a centre) gets its other handles from `START[kind]`, so one
-click makes a shape (`curve_control.started`). Nothing else fills handles in: a
-shape missing one (deleted) isn't drawn, and its tab is greyed out, saying which
-handle to place, until it is placed again (or, all placed but making no shape:
-`label.no-shape`). The tab chosen for each kind is `ui.definitions[kind]` (none:
-Points). Only the chosen tab's contents are built; a slider being dragged is left
-alone while the rest of the tab follows (`sync_definition`).
+The tab asks for its first unset step (`bezierio-step.<tab>-<step>`), or says why
+there is no shape. The pointer (`custom_input`) works as on the spline's
+points: a click on a marker picks its step (also its button, `step_select_<i>`),
+else sets the step picked (it stays picked, as a selected point does), else the
+next one unset; right-click unpicks, else unsets the step under the cursor. The markers (`tabs.markers`)
+are drawn with their `bezierio-param-short.<step>` labels and a dashed line from
+the point they're measured from. Switching tabs (`tabs.switch`) with the
+player's `carry_shape` setting on fills the new tab from the shape, if there is
+one; otherwise the new tab keeps its own values. Moving the curve moves the tab's points (`tabs.translate`);
+clear empties the tab; export strings carry the kind's tab and values (an
+import without them: the first tab, filled from the handles). Only the chosen tab's contents are built; a
+slider being dragged is left alone while the rest of the tab follows
+(`sync_definition`).
 
 **Options** (`definitions.OPTIONS`) hold what handles can't: the spline's
 `alpha`, the arc's `counterclockwise`, the spiral's `spiral-type` (Archimedean, or
@@ -328,8 +338,8 @@ the ones it knows, with values that fit). `shapes.describe` and the sampler take
 them (`curve_lib.options(curve)`, defaults filled in).
 
 **Optional handles.** `shapes.REQUIRED[kind]` handles draw a shape; the rest of
-`HANDLES[kind]` are optional (the point list offers them: `next-handle-optional`).
-The rectangle's fourth, `tilt`, turns it (only its direction counts; the corner
+`HANDLES[kind]` are optional. The rectangle's fourth, `tilt` (set from the tabs'
+tilt), turns it (only its direction counts; the corner
 is measured along the tilt). Rectangles from before have three handles and stay
 axis-aligned.
 

@@ -11,6 +11,7 @@ local vect = require("scripts.vector_math")
 local catmull_rom = require("scripts.curve.catmull_rom")
 local shapes = require("scripts.curve.shapes")
 local definitions = require("scripts.curve.definitions")
+local tabs = require("scripts.curve.tabs")
 
 local lib = {}
 
@@ -26,6 +27,7 @@ lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc", "rectangle", "polygon",
 --- @field handles table<string, Vector[]>  # shape kind -> its handles
 --- @field reversed table<string, boolean>  # kind -> travel the other way (layers swap sides)
 --- @field options table<string, table>|nil  # kind -> what its handles don't hold (definitions.OPTIONS; missing: defaults)
+--- @field definitions table<string, table>|nil  # kind -> its definition tab and each tab's values (curve/tabs.lua; none: Points)
 
 --- @return Curve
 function lib.new()
@@ -66,14 +68,7 @@ end
 --- @param value any
 --- @return boolean
 function lib.set_option(curve, name, value)
-    local ok, kept = definitions.check_option(curve.kind, name, value)
-    if not ok then return false end
-    curve.options = curve.options or {}
-    local own = curve.options[curve.kind] or {}
-    own[name] = kept
-    curve.options[curve.kind] = next(own) and own or nil
-    if next(curve.options) == nil then curve.options = nil end
-    return true
+    return tabs.set_option(curve, name, value)
 end
 
 --- How many points the active kind needs before it is drawn (nil: a spline).
@@ -105,6 +100,7 @@ function lib.append(curve, point)
     local list, capacity = lib.active(curve), lib.capacity(curve)
     if capacity and #list >= capacity then return nil end
     table.insert(list, rounded(point))
+    tabs.forget(curve)
     return #list
 end
 
@@ -122,6 +118,7 @@ function lib.set_point(curve, idx, point)
         return
     end
     list[idx] = rounded(point)
+    tabs.forget(curve)
 end
 
 --- Replace the active kind's points (rounded, as placed ones are).
@@ -131,6 +128,7 @@ function lib.set_points(curve, points)
     local list = lib.active(curve)
     for i = #list, 1, -1 do list[i] = nil end
     for i, p in ipairs(points) do list[i] = rounded(p) end
+    tabs.forget(curve)
 end
 
 --- Whether moving the first point moves the whole curve (a shape's centre).
@@ -145,6 +143,8 @@ end
 --- @param dx number
 --- @param dy number
 function lib.translate(curve, dx, dy)
+    -- (a definition's tab moves its own points; the handles follow)
+    if tabs.translate(curve, dx, dy) then return end
     local list = lib.active(curve)
     for i, p in ipairs(list) do list[i] = rounded({ x = p.x + dx, y = p.y + dy }) end
 end
@@ -179,6 +179,7 @@ end
 function lib.remove(curve, idx)
     local list = lib.active(curve)
     if list[idx] then table.remove(list, idx) end
+    tabs.forget(curve)
 end
 
 --- Insert a spline point so that it gets index `idx` (#points + 1 appends).
@@ -212,6 +213,7 @@ end
 --- Remove all points of the active kind.
 --- @param curve Curve
 function lib.clear(curve)
+    if tabs.active(curve) then return tabs.clear(curve) end
     local list = lib.active(curve)
     for i = #list, 1, -1 do list[i] = nil end
 end
@@ -401,6 +403,8 @@ function lib.to_data(curve)
         data.handles = { [curve.kind] = copy(curve.handles and curve.handles[curve.kind]) }
     end
     if lib.is_reversed(curve) then data.reversed = { [curve.kind] = true } end
+    local tab = tabs.to_data(curve)
+    if tab then data.definitions = { [curve.kind] = tab } end
     local own = curve.options and curve.options[curve.kind]
     if own and next(own) then
         data.options = { [curve.kind] = {} }
@@ -410,9 +414,8 @@ function lib.to_data(curve)
 end
 
 --- Import export data into a curve: only the string's kind is written (its
---- points or handles, its direction, its options, and for a spline closed), and
---- becomes the
---- active kind; the other kinds keep their points. A missing or unknown kind is
+--- points or handles, its direction, its options, its definition tab and values,
+--- and for a spline closed), and becomes the active kind; the other kinds keep their points. A missing or unknown kind is
 --- the spline. Nothing is written when it fails: false and an error key.
 --- @param curve Curve
 --- @param data any
@@ -449,11 +452,14 @@ function lib.apply_data(curve, data)
     -- (options it doesn't know, or with values that don't fit, are left out)
     local given = type(data.options) == "table" and data.options[kind]
     if curve.options then curve.options[kind] = nil end
+    -- (its tab after the options: they don't go through a tab of before)
+    if curve.definitions then curve.definitions[kind] = nil end
     if type(given) == "table" then
         for _, option in ipairs(definitions.OPTIONS[kind] or {}) do
             lib.set_option(curve, option.name, given[option.name])
         end
     end
+    tabs.apply_data(curve, type(data.definitions) == "table" and data.definitions[kind] or nil)
     return true
 end
 

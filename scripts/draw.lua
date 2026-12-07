@@ -8,8 +8,7 @@ local vect = require("scripts.vector_math")
 local state = require("scripts.state")
 local palette = require("scripts.palette")
 local curve_lib = require("scripts.curve.curve")
-local shapes = require("scripts.curve.shapes")
-local definitions = require("scripts.curve.definitions")
+local tabs = require("scripts.curve.tabs")
 
 local lib = {}
 
@@ -129,9 +128,9 @@ local function base_params(player)
 end
 
 --- Point markers: a spline's control points and the dashed lines joining them in
---- order, or a shape's handles with dashed lines from its first handle (the centre,
---- or a wave's start). The point selected for the pointer is highlighted; in move
---- mode, so is the centre the move puts where you click.
+--- order, or a shape's steps, each with a dashed line from the point it's
+--- measured from. The point selected for the pointer is highlighted; in move mode,
+--- so is the centre the move puts where you click.
 --- @param player LuaPlayer
 --- @param controller Controller
 local function draw_control_points(player, controller)
@@ -140,8 +139,6 @@ local function draw_control_points(player, controller)
     local point_color = palette.named(view.point_color)
     local selected_color = palette.named(view.selected_color)
     local sprites = state.sprites(player.index).control_points
-    local points = curve_lib.active(curve)
-    local names = shapes.HANDLES[curve.kind]
     local modes, map_scale = lib.render_modes(player.index), lib.map_scale(view)
     --- @param draw_fn fun(params: table): LuaRenderObject
     --- @param params table
@@ -156,79 +153,35 @@ local function draw_control_points(player, controller)
     label.color = { r = 1, g = 1, b = 1, a = 1 }
     label.scale = 3
 
-    -- (a definition's tab: its point params are the control points)
-    local def = definitions.chosen(curve.kind, controller.ui.definitions)
-    if def then
-        for i, p in ipairs(definitions.edit_points(def, points, curve_lib.options(curve))) do
-            if p.at then
-                circle.target, label.target = p.at, p.at
-                circle.color = (i == selected) and selected_color or point_color
-                add(rendering.draw_circle, circle)
-                label.text = { "bezierio-param-short." .. p.param.name }
-                add(rendering.draw_text, label)
-            end
-        end
-        points, names = {}, nil
-    end
-    for i, point in ipairs(points) do
-        circle.target = point
-        circle.color = (i == selected) and selected_color or point_color
-        add(rendering.draw_circle, circle)
-        label.target = point
-        label.text = names and { "bezierio-handle-short." .. (names[i] or "center") } or ("P" .. i)
-        add(rendering.draw_text, label)
-    end
-
     local line = base_params(player)
     line.color = palette.named(view.order_color)
     line.width = 2
     line.dash_length = 0.5
     line.gap_length = 0.25
-    local count = #points
-    if names then
-        -- How the handles are used: the ellipse's axes, and where a handle that is
-        -- only partly used (ellipse width, arc end, polygon's next vertex, ...)
-        -- actually lands, with a thin line from the handle to it.
-        local construction = shapes.construction(curve.kind, points, curve_lib.options(curve))
-        local used = {}
-        for _, u in ipairs(construction and construction.used or {}) do used[u.handle] = u.at end
-        for _, axis in ipairs(construction and construction.axes or {}) do
-            line.from, line.to = axis.from, axis.to
-            add(rendering.draw_line, line)
-        end
-        -- a side extended to where a rounding handle projects past its straight part
-        for _, ext in pairs(construction and construction.extensions or {}) do
-            line.from, line.to = ext.from, ext.to
-            add(rendering.draw_line, line)
-        end
-        local loose = construction and construction.loose or {}
-        local spokes = construction and construction.spokes or {}
-        for i = 2, count do
-            -- (the axis covers the ellipse's; a rounding handle only shows its projection)
-            if spokes[i] then
-                line.from, line.to = spokes[i].from, spokes[i].to
-                add(rendering.draw_line, line)
-            elseif not (construction and construction.axes[1] and i == 2) and not loose[i] then
-                line.from, line.to = points[1], used[i] or points[i]
+
+    local def = tabs.active(curve)
+    if def then
+        for i, m in pairs(tabs.markers(curve)) do
+            if m.from then
+                line.from, line.to = m.from, m.at
                 add(rendering.draw_line, line)
             end
+            circle.target, label.target = m.at, m.at
+            circle.color = (i == selected) and selected_color or point_color
+            add(rendering.draw_circle, circle)
+            label.text = { "bezierio-param-short." .. def.steps[i].name }
+            add(rendering.draw_text, label)
         end
-        local thin = base_params(player)
-        thin.color = { r = 1, g = 1, b = 1, a = 0.6 }
-        thin.width = 1
-        thin.dash_length = 0.2
-        thin.gap_length = 0.2
-        local marker = base_params(player)
-        marker.radius = 0.35
-        marker.filled = true
-        marker.color = palette.named(view.point_color, 0.8)
-        for i, at in pairs(used) do
-            thin.from, thin.to = points[i], at
-            add(rendering.draw_line, thin)
-            marker.target = at
-            add(rendering.draw_circle, marker)
+    else
+        local points = curve_lib.active(curve)
+        local count = #points
+        for i, point in ipairs(points) do
+            circle.target, label.target = point, point
+            circle.color = (i == selected) and selected_color or point_color
+            add(rendering.draw_circle, circle)
+            label.text = "P" .. i
+            add(rendering.draw_text, label)
         end
-    elseif not def then
         for i = 1, count - 1 do
             line.from, line.to = points[i], points[i + 1]
             add(rendering.draw_line, line)

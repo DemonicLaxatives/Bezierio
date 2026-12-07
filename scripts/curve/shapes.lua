@@ -24,7 +24,7 @@
 --- Plain functions on data (no game API).
 local lib = {}
 
---- Handles each shape needs, and their labels (locale: bezierio-handle.<label>).
+--- Handles each shape needs, by name.
 lib.HANDLES = {
     circle = { "center", "radius" },
     ellipse = { "center", "axis", "width" },
@@ -73,9 +73,6 @@ local TAU = 2 * math.pi
 --- @field width number|nil    # rectangle: full width and height
 --- @field height number|nil
 --- @field rounding number|nil # corner radius (rectangle, polygon)
---- @field foot Vector|nil     # the rounding handle projected onto the nearest side
---- @field straight {x1: number, y1: number, x2: number, y2: number}[]|nil  # each side's straight part
---- @field extension {from: Vector, to: Vector}|nil  # the side's line from its straight part to the foot, when off it
 --- @field radius number|nil   # polygon: circumradius
 --- @field sides integer|nil   # polygon
 --- @field turn integer|nil    # polygon: 1 when the next-vertex handle is clockwise, else -1
@@ -130,15 +127,14 @@ local function line(x, y, x2, y2)
     return { x = x, y = y, dx = l > 0 and dx / l or 0, dy = l > 0 and dy / l or 0, len = l }
 end
 
---- The rounding handle `p`: its distance from the nearest side (inside or out), and
---- the foot of the perpendicular from it onto that side's line (beyond the side's
---- ends when the handle is outside past a corner). The nearest side is the one
---- whose segment is nearest; on ties (past a corner), the nearer line.
+--- The rounding handle `p`: its distance from the nearest side's line (inside or
+--- out). The nearest side is the one whose segment is nearest; on ties (past a
+--- corner), the nearer line.
 --- @param vertices Vector[]  # a convex polygon, clockwise on screen
 --- @param p Vector
---- @return number distance, Vector foot, integer side  # side k: from vertex k to k + 1
+--- @return number
 local function nearest_side(vertices, p)
-    local best_segment, best, foot, side = math.huge, math.huge, p, 1
+    local best_segment, best = math.huge, math.huge
     for k = 1, #vertices do
         local a, b = vertices[k], vertices[k % #vertices + 1]
         local dx, dy = b.x - a.x, b.y - a.y
@@ -151,29 +147,11 @@ local function nearest_side(vertices, p)
             local along = math.max(0, math.min(l, rx * ux + ry * uy))
             local segment = math.sqrt((rx - along * ux) ^ 2 + (ry - along * uy) ^ 2)
             if segment < best_segment - 1e-9 or (segment < best_segment + 1e-9 and math.abs(out) < best) then
-                best_segment, best, foot, side = segment, math.abs(out), { x = p.x - out * nx, y = p.y - out * ny }, k
+                best_segment, best = segment, math.abs(out)
             end
         end
     end
-    return best, foot, side
-end
-
---- When the foot of the rounding handle lies off the straight part of its side
---- (past a rounded corner, or beyond the side's end), the stretch of the side's
---- line from that straight part's nearer end to the foot, for the drawing.
---- @param d ShapeDescription  # a rounded polygon (d.straight)
---- @param side integer
---- @param foot Vector
---- @return {from: Vector, to: Vector}|nil
-local function extension(d, side, foot)
-    local s = d.straight[side]
-    local dx, dy = s.x2 - s.x1, s.y2 - s.y1
-    local l = math.sqrt(dx * dx + dy * dy)
-    if l < 1e-9 then return { from = { x = s.x1, y = s.y1 }, to = foot } end
-    local along = ((foot.x - s.x1) * dx + (foot.y - s.y1) * dy) / l
-    if along < -1e-6 then return { from = { x = s.x1, y = s.y1 }, to = foot } end
-    if along > l + 1e-6 then return { from = { x = s.x2, y = s.y2 }, to = foot } end
-    return nil
+    return best
 end
 
 --- A convex polygon (clockwise on screen) with its corners rounded to radius r: its
@@ -205,13 +183,12 @@ local function rounded_polygon(vertices, r, at)
         pieces[#pieces + 1] = { cx = cx, cy = cy, r = r, a0 = a0, turn = turn, len = r * turn }
     end
     -- side k: from corner k's arc to corner k + 1's
-    local segments, straight = {}, {}
+    local segments = {}
     for k = 1, n do
         local c1, c2, nk = pieces[k], pieces[k % n + 1], normals[k]
         local x1, y1, x2, y2 = c1.cx + r * nk.x, c1.cy + r * nk.y, c2.cx + r * nk.x, c2.cy + r * nk.y
         segments[2 * k - 1] = pieces[k]
         segments[2 * k] = line(x1, y1, x2, y2)
-        straight[k] = { x1 = x1, y1 = y1, x2 = x2, y2 = y2 }
     end
     -- split the piece the seam is in, and start from its second half
     local split = at == "side" and #segments or 1
@@ -229,9 +206,7 @@ local function rounded_polygon(vertices, r, at)
     local ordered = { second }
     for i = 1, #segments - 1 do ordered[#ordered + 1] = segments[(split + i - 1) % #segments + 1] end
     ordered[#ordered + 1] = first
-    local d = path(ordered, true)
-    d.straight = straight
-    return d
+    return path(ordered, true)
 end
 
 local describe = {}
@@ -286,14 +261,10 @@ function describe.rectangle(h)
     -- (a point a along the tilt and b across it; untilted: exactly x + a, y + b)
     local function at(a, b) return { x = c.x + a * ux - b * uy, y = c.y + a * uy + b * ux } end
     local vertices = { at(hw, -hh), at(hw, hh), at(-hw, hh), at(-hw, -hh) }
-    local r, foot, side = nearest_side(vertices, h[3])
-    r = math.min(r, hw, hh)
+    local r = math.min(nearest_side(vertices, h[3]), hw, hh)
     local d = rounded_polygon(vertices, r, "side")
-    d.width, d.height, d.rounding, d.foot = 2 * hw, 2 * hh, r, foot
+    d.width, d.height, d.rounding = 2 * hw, 2 * hh, r
     d.cx, d.cy, d.rot = c.x, c.y, rot
-    -- the corner the corner handle stands for (the one in its quarter)
-    d.corner = at(rx * ux + ry * uy < 0 and -hw or hw, ry * ux - rx * uy < 0 and -hh or hh)
-    d.extension = extension(d, side, foot)
     return d
 end
 
@@ -314,12 +285,10 @@ function describe.polygon(h)
     for k = 1, sides - 1 do
         vertices[k + 1] = { x = c.x + r * math.cos(start + TAU * k / sides), y = c.y + r * math.sin(start + TAU * k / sides) }
     end
-    local rounding, foot, side = nearest_side(vertices, h[4])
-    rounding = math.min(rounding, r * math.cos(math.pi / sides))
+    local rounding = math.min(nearest_side(vertices, h[4]), r * math.cos(math.pi / sides))
     local d = rounded_polygon(vertices, rounding, "corner")
-    d.extension = extension(d, side, foot)
     d.cx, d.cy, d.from, d.radius, d.sides, d.turn = c.x, c.y, start, r, sides, diff > 0 and 1 or -1
-    d.rounding, d.foot = rounding, foot
+    d.rounding = rounding
     return d
 end
 
@@ -436,69 +405,6 @@ function lib.point(d, t)
     local x, y = d.a * math.cos(phi), d.b * math.sin(phi)
     local cos_r, sin_r = math.cos(d.rot), math.sin(d.rot)
     return { x = d.cx + x * cos_r - y * sin_r, y = d.cy + x * sin_r + y * cos_r }
-end
-
---- How the handles are used, for drawing the construction: for each handle that
---- is only partly used, the point actually used (`handle` -> `at`; a projection
---- is perpendicular), for an ellipse its two axes as segments through the centre,
---- the handles drawn without a line from the first (`loose`: rounding), the line
---- drawn for a handle instead of the one from the first (`spokes`), and lines
---- extending a side to where a handle projects onto it (`extensions`).
---- @param kind string  # a key of HANDLES
---- @param h Vector[]
---- @param o table|nil  # the kind's options
---- @return {used: {handle: integer, at: Vector}[], axes: {from: Vector, to: Vector}[], loose: table<integer, true>|nil, spokes: table<integer, {from: Vector, to: Vector}>|nil, extensions: {from: Vector, to: Vector}[]|nil}|nil
-function lib.construction(kind, h, o)
-    local d = lib.describe(kind, h, o)
-    if not d then return nil end
-    local c = { x = d.cx, y = d.cy }
-    if kind == "ellipse" then
-        local ux, uy = math.cos(d.rot), math.sin(d.rot)
-        local nx, ny = -uy, ux
-        -- The width handle, projected onto the perpendicular axis.
-        local side = (h[3].x - c.x) * nx + (h[3].y - c.y) * ny >= 0 and 1 or -1
-        local at = { x = c.x + side * d.b * nx, y = c.y + side * d.b * ny }
-        return {
-            used = { { handle = 3, at = at } },
-            axes = {
-                { from = { x = c.x - d.a * ux, y = c.y - d.a * uy }, to = { x = c.x + d.a * ux, y = c.y + d.a * uy } },
-                { from = { x = c.x - d.b * nx, y = c.y - d.b * ny }, to = { x = c.x + d.b * nx, y = c.y + d.b * ny } },
-            },
-        }
-    elseif kind == "arc" then
-        -- The end handle's direction, at the start's radius.
-        return { used = { { handle = 3, at = lib.point(d, 1) } }, axes = {} }
-    elseif kind == "rectangle" then
-        -- The rounding handle, onto the nearest side; tilted, the corner the corner
-        -- handle stands for (the tilt handle's line from the centre shows the tilt).
-        local used = { { handle = 3, at = d.foot } }
-        if h[4] then used[2] = { handle = 2, at = d.corner } end
-        return { used = used, axes = {}, loose = { [3] = true }, extensions = { d.extension } }
-    elseif kind == "polygon" then
-        -- The next-vertex handle onto the line from the centre through the snapped
-        -- vertex (on the side the handle is), that line drawn through both; the
-        -- rounding handle onto the nearest side.
-        local phi = d.from + d.turn * TAU / d.sides
-        local ux, uy = math.cos(phi), math.sin(phi)
-        local f = (h[3].x - c.x) * ux + (h[3].y - c.y) * uy
-        local function on_line(t) return { x = c.x + t * ux, y = c.y + t * uy } end
-        return {
-            used = { { handle = 3, at = on_line(f) }, { handle = 4, at = d.foot } },
-            axes = {},
-            loose = { [4] = true },
-            extensions = { d.extension },
-            spokes = { [3] = { from = on_line(math.min(0, f)), to = on_line(math.max(d.radius, f)) } },
-        }
-    elseif kind == "spiral" then
-        -- One turn out from the start, and where the spiral ends.
-        local r = d.r0 + d.pitch
-        local next_turn = { x = c.x + r * math.cos(d.from), y = c.y + r * math.sin(d.from) }
-        return { used = { { handle = 3, at = next_turn }, { handle = 4, at = lib.point(d, 1) } }, axes = {} }
-    elseif kind == "wave" then
-        -- The first crest, a quarter wave along.
-        return { used = { { handle = 3, at = lib.point(d, d.wavelength / 4 / d.length) } }, axes = {} }
-    end
-    return { used = {}, axes = {} }
 end
 
 --- @class ShapeSampler

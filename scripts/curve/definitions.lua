@@ -1,22 +1,22 @@
---- Other ways to define a curve than placing its handles: tabs of the curve section
---- with sliders and boxes. The handles stay the shape's data: each tab reads its
---- values from them and solves for them when a value changes, so the tabs always
---- agree, and a shape can be started from either. What handles can't say is an
---- option (OPTIONS), stored per kind in curve.options and shown in every tab.
+--- Other ways to define a shape than placing its handles: the curve section's
+--- tabs, each a tool of its own (curve/tabs.lua keeps each tab's values and
+--- derives the handles from the active one). What handles can't say is an option
+--- (OPTIONS), stored per kind in curve.options and shown under every tab.
 ---
---- A definition has `params`, in order:
----   widget "point":  x and y boxes; `handle`: a handle's own (moved as the
----                    pointer moves it), else a point the definition derives
----   widget "slider": a number, with a slider over [min, max] (step `step`) and a
----                    box taking anything in [lo, hi]
---- `read(h, o)` gives the values from handles that make a shape; `write(h, v, old,
---- o, name)` the handles for values `v` (nil: no shape fits), `old` being what read
---- gave before `name` changed, and options to change with them (the arc's bulge
---- sets its direction). `o`: the kind's options (defaults filled in).
---- A tab's point params are its control points: the pointer selects and moves them
---- (edit_points), as it does the handles in the Points tab.
---- A shape started in a definition's tab (its first handle placed there) gets its
---- other handles from START.
+--- A definition (see the Definition class below) has:
+---   params        the rows, in order: widget "point" (x and y boxes) or "slider"
+---                 (a slider over [min, max], step `step`, and a box taking
+---                 anything in [lo, hi]); `start`: a setting, set from the start
+---   steps         in order: `sets` (the params a step sets), `ref` (the point it
+---                 is measured from), `click(v, p, o)` (the values a click sets;
+---                 nil: ignored; none: a point step sets the point), `marker`
+---                 (the handle it lands on, or a function of the values)
+---   hidden        values the steps imply but don't show, with their fallbacks
+---   to_handles(v, o)   the handles, or nil and a bezierio-no-shape reason (and
+---                      options the shape sets: the Chord tab's direction)
+---   from_handles(h, o) every value, from handles that make a shape
+---   changed, on_option  optional: fix up the values after one changed / an option
+--- `o`: the kind's options (defaults filled in).
 --- Angles in degrees, clockwise on screen (the map's y axis points down).
 --- Plain functions on data (no game API).
 local shapes = require("scripts.curve.shapes")
@@ -26,14 +26,6 @@ local lib = {}
 local TAU = 2 * math.pi
 
 -- Helpers -----------------------------------------------------------------------
-
---- @param deg number
---- @return number  # the same direction of an axis (180° symmetric), in (-90, 90]
-local function axis_angle(deg)
-    local d = deg % 180
-    if d > 90 then d = d - 180 end
-    return d
-end
 
 --- @param deg number
 --- @return number  # the same direction, in (-180, 180]
@@ -46,6 +38,14 @@ end
 local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
 local function polar(c, r, phi) return { x = c.x + r * math.cos(phi), y = c.y + r * math.sin(phi) } end
 local function mid(a, b) return { x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 } end
+--- @return number  # the direction from a to b, degrees in (-180, 180]
+local function direction(a, b) return angle(math.deg(math.atan2(b.y - a.y, b.x - a.x))) end
+--- @return number, number  # p along and across the direction `rot` from c
+local function frame(c, rot, p)
+    local dx, dy = p.x - c.x, p.y - c.y
+    local ux, uy = math.cos(rot), math.sin(rot)
+    return dx * ux + dy * uy, dy * ux - dx * uy
+end
 
 -- Params ------------------------------------------------------------------------
 
@@ -55,8 +55,9 @@ local function length(name, min, max, lo)
     return { name = name, widget = "slider", min = min, max = max, step = 0.5, lo = lo, hi = 10000 }
 end
 local function angle_param(name) return { name = name, widget = "slider", min = -180, max = 180, step = 1, lo = -360, hi = 360 } end
-local TILT = { name = "tilt", widget = "slider", min = -90, max = 90, step = 1, lo = -360, hi = 360 }
-local CORNER_RADIUS = { name = "corner-radius", widget = "slider", min = 0, max = 50, step = 0.5, lo = 0, hi = 10000 }
+local TILT = { name = "tilt", widget = "slider", min = -180, max = 180, step = 1, lo = -360, hi = 360, start = 0 }
+local ECCENTRICITY = { name = "eccentricity", widget = "slider", min = 0, max = 0.99, step = 0.01, lo = 0, hi = 0.99 }
+local CORNER_RADIUS = { name = "corner-radius", widget = "slider", min = 0, max = 50, step = 0.5, lo = 0, hi = 10000, start = 0 }
 
 -- Ellipse -----------------------------------------------------------------------
 
@@ -115,7 +116,7 @@ local function read_rectangle(h)
     local qa, qb = rx * ux + ry * uy < 0 and -1 or 1, ry * ux - rx * uy < 0 and -1 or 1
     local hw, hh = d.width / 2, d.height / 2
     return {
-        width = d.width, height = d.height, ["corner-radius"] = d.rounding, tilt = axis_angle(math.deg(d.rot)), rot = d.rot,
+        center = c, width = d.width, height = d.height, ["corner-radius"] = d.rounding, tilt = angle(math.deg(d.rot)), rot = d.rot,
         qa = qa, qb = qb, ["corner-1"] = rect_at(c, d.rot, -qa * hw, -qb * hh), ["corner-2"] = rect_at(c, d.rot, qa * hw, qb * hh),
     }
 end
@@ -142,6 +143,20 @@ local function polygon_handles(c, radius, from, sides, turn, r)
     }
 end
 
+--- The polygon's three sizes from the one `name` changed (or its sides).
+local function sizes(v, name)
+    local n = v.sides and math.floor(v.sides + 0.5)
+    if not n then return end
+    local r = v.circumradius
+    if name == "inradius" and v.inradius then
+        r = v.inradius / math.cos(math.pi / n)
+    elseif name == "side-length" and v["side-length"] then
+        r = v["side-length"] / (2 * math.sin(math.pi / n))
+    end
+    if not r then return end
+    v.circumradius, v.inradius, v["side-length"] = r, r * math.cos(math.pi / n), 2 * r * math.sin(math.pi / n)
+end
+
 -- Spiral ------------------------------------------------------------------------
 
 --- Centre, start, gap handle (outwards from the start), end (on the spiral).
@@ -160,12 +175,19 @@ end
 local function read_spiral(h, o)
     local d = shapes.describe("spiral", h, o) --[[@as ShapeDescription]]
     return {
-        ["inner-radius"] = d.r0, gap = d.pitch, turns = d.total / TAU, ["outer-radius"] = d.r_max,
+        center = h[1], ["inner-radius"] = d.r0, gap = d.pitch, turns = d.total / TAU, ["outer-radius"] = d.r_max,
         ["start-angle"] = angle(math.deg(d.from)),
     }
 end
 local INNER = length("inner-radius", 0, 50, 0)
 local TURNS = { name = "turns", widget = "slider", min = 0.25, max = 20, step = 0.25, lo = 0.05, hi = shapes.MAX_TURNS }
+local RADII_TURNS = { name = "turns", widget = "slider", min = 0.25, max = 20, step = 0.25, lo = 0.05, hi = shapes.MAX_TURNS, start = 3 }
+local START_ANGLE = { name = "start-angle", widget = "slider", min = -180, max = 180, step = 1, lo = -360, hi = 360, start = 0 }
+--- The spiral's start: the click's distance is the inner radius, its direction the start angle.
+local SPIRAL_START = {
+    name = "spiral-start", sets = { "inner-radius" }, ref = "center", marker = 2,
+    click = function(v, p) return { ["inner-radius"] = dist(v.center, p), ["start-angle"] = direction(v.center, p) } end,
+}
 
 -- Wave --------------------------------------------------------------------------
 
@@ -188,89 +210,156 @@ local function read_wave(h)
         ["half-waves"] = math.floor(2 * d.length / d.wavelength + 0.5), amplitude = d.amplitude,
     }
 end
-local HALF_WAVES = { name = "half-waves", widget = "slider", min = 1, max = 40, step = 1, lo = 1, hi = 1000 }
+local HALF_WAVES = { name = "half-waves", widget = "slider", min = 1, max = 40, step = 1, lo = 1, hi = 1000, start = 4 }
+--- What a click on the first crest gives: the amplitude (its distance from the
+--- line, positive to its right) and, from how far along it is (a quarter wave),
+--- the half waves that fit the length.
+local function crest_at(p, heading, length, click)
+    local along, across = frame(p, heading, click)
+    local out = { amplitude = across }
+    if along > 0 then out["half-waves"] = math.max(1, math.floor(length / (2 * along) + 0.5)) end
+    return out
+end
 local AMPLITUDE = { name = "amplitude", widget = "slider", min = -20, max = 20, step = 0.5, lo = -10000, hi = 10000 }
-
--- Starting shapes ----------------------------------------------------------------
-
---- The shape a definition's tab starts from, around the first handle placed.
---- @type table<string, fun(p: Vector, o: table): Vector[]>
-lib.START = {
-    circle = function(c) return { { x = c.x, y = c.y }, { x = c.x, y = c.y - 10 } } end,
-    ellipse = function(c) return ellipse_handles(c, 0, 10, 6, 1) end,
-    arc = function(c, o) return arc_handles(c, 10, -math.pi / 2, (o.counterclockwise and -1 or 1) * math.pi / 2) end,
-    rectangle = function(c) return rect_handles(c, 0, 10, 6, 0, 1, 1) --[[@as Vector[] ]] end,
-    polygon = function(c) return polygon_handles(c, 10, -math.pi / 2, 6, 1, 0) end,
-    spiral = function(c, o) return spiral_handles(c, 2, 4, 3, 0, o) end,
-    wave = function(p) return wave_handles(p, 0, 40, 4, 4) end,
-}
 
 -- Definitions -------------------------------------------------------------------
 
---- @type table<string, {name: string, kind: string, params: table[], read: function, write: function}[]>
+--- @class Definition
+--- @field name string
+--- @field kind string|nil  # (filled in below from the table it is in)
+--- @field params table[]
+--- @field steps table[]
+--- @field hidden table<string, any>|nil
+--- @field to_handles fun(v: table, o: table): Vector[]|nil, any
+--- @field from_handles fun(h: Vector[], o: table): table
+--- @field changed fun(v: table, name: string, old: any, o: table)|nil
+--- @field on_option fun(v: table, name: string, value: any)|nil
+
+--- @type table<string, Definition[]>
 lib.DEFINITIONS = {
     circle = {
         {
             name = "radius",
             params = { CENTER, length("radius", 1, 100, 0.5) },
-            read = function(h) return { radius = dist(h[1], h[2]) } end,
-            write = function(h, v)
-                -- (the start keeps its direction)
-                local c = h[1]
-                return { { x = c.x, y = c.y }, polar(c, v.radius, math.atan2(h[2].y - c.y, h[2].x - c.x)) }
+            hidden = { start = -90 },
+            steps = {
+                { name = "center", sets = { "center" } },
+                {
+                    -- (the click is also where the circle starts)
+                    name = "radius", sets = { "radius" }, ref = "center", marker = 2,
+                    click = function(v, p) return { radius = dist(v.center, p), start = direction(v.center, p) } end,
+                },
+            },
+            to_handles = function(v)
+                return { v.center, polar(v.center, v.radius, math.rad(v.start)) }
+            end,
+            from_handles = function(h)
+                return { center = h[1], radius = dist(h[1], h[2]), start = direction(h[1], h[2]) }
             end,
         },
     },
     ellipse = {
         {
-            -- a along the axis handle, b across it, the tilt of the axis handle
+            -- a along the axis handle, b across it, the axis handle's direction
             name = "axes",
             params = { CENTER, length("semi-axis-a", 1, 100, 0.5), length("semi-axis-b", 1, 100, 0.5), TILT },
-            read = function(h)
-                local _, rot, a, b, side = read_ellipse(h)
-                return { ["semi-axis-a"] = a, ["semi-axis-b"] = b, tilt = axis_angle(math.deg(rot)), rot = rot, side = side }
+            hidden = { side = 1 },
+            steps = {
+                { name = "center", sets = { "center" } },
+                {
+                    name = "semi-axis-a", sets = { "semi-axis-a" }, ref = "center", marker = 2,
+                    click = function(v, p) return { ["semi-axis-a"] = dist(v.center, p), tilt = direction(v.center, p) } end,
+                },
+                {
+                    -- (the click's distance from the A axis, on its side)
+                    name = "semi-axis-b", sets = { "semi-axis-b" }, ref = "center", marker = 3,
+                    click = function(v, p)
+                        local _, across = frame(v.center, math.rad(v.tilt), p)
+                        return { ["semi-axis-b"] = math.abs(across), side = across < 0 and -1 or 1 }
+                    end,
+                },
+            },
+            to_handles = function(v)
+                return ellipse_handles(v.center, math.rad(v.tilt), v["semi-axis-a"], v["semi-axis-b"], v.side)
             end,
-            write = function(h, v, old)
-                -- (turned from where the axis handle is: the start doesn't jump half a turn)
-                local rot = old.rot + math.rad(v.tilt - old.tilt)
-                return ellipse_handles(h[1], rot, v["semi-axis-a"], v["semi-axis-b"], old.side)
+            from_handles = function(h)
+                local c, rot, a, b, side = read_ellipse(h)
+                return { center = c, ["semi-axis-a"] = a, ["semi-axis-b"] = b, tilt = angle(math.deg(rot)), side = side }
             end,
         },
         {
-            -- the semi-major axis, the eccentricity, the tilt of the major axis
+            -- the semi-major axis, the eccentricity, the major axis' direction
             name = "eccentricity",
-            params = { CENTER, length("semi-major", 1, 100, 0.5), { name = "eccentricity", widget = "slider", min = 0, max = 0.99, step = 0.01, lo = 0, hi = 0.99 }, TILT },
-            read = function(h)
+            params = { CENTER, length("semi-major", 1, 100, 0.5), ECCENTRICITY, TILT },
+            hidden = { side = 1, swapped = false },
+            steps = {
+                { name = "center", sets = { "center" } },
+                {
+                    name = "semi-major", sets = { "semi-major" }, ref = "center",
+                    marker = function(v) return v.swapped and 3 or 2 end,
+                    click = function(v, p) return { ["semi-major"] = dist(v.center, p), tilt = direction(v.center, p), swapped = false } end,
+                },
+                {
+                    -- (the ellipse through the click: none outside the major axis' reach)
+                    name = "eccentricity", sets = { "eccentricity" }, ref = "center",
+                    marker = function(v) return v.swapped and 2 or 3 end,
+                    click = function(v, p)
+                        local a = v["semi-major"]
+                        if not a then return nil end
+                        local along, across = frame(v.center, math.rad(v.tilt), p)
+                        if math.abs(along) >= a then return nil end
+                        local b = math.abs(across) / math.sqrt(1 - (along / a) ^ 2)
+                        if b > a then return nil end
+                        local e = math.sqrt(1 - (b / a) ^ 2)
+                        if e > ECCENTRICITY.hi then return nil end
+                        return { eccentricity = e, side = across < 0 and -1 or 1, swapped = false }
+                    end,
+                },
+            },
+            to_handles = function(v)
+                local major = v["semi-major"]
+                return major_handles(v.center, math.rad(v.tilt), major, major * math.sqrt(1 - v.eccentricity ^ 2), v.side, v.swapped)
+            end,
+            from_handles = function(h)
                 local m = read_major(h)
                 return {
-                    ["semi-major"] = m.major, eccentricity = math.sqrt(1 - (m.minor / m.major) ^ 2),
-                    tilt = axis_angle(math.deg(m.rot)), rot = m.rot, side = m.side, swapped = m.swapped,
+                    center = m.c, ["semi-major"] = m.major, eccentricity = math.sqrt(math.max(0, 1 - (m.minor / m.major) ^ 2)),
+                    tilt = angle(math.deg(m.rot)), side = m.side, swapped = m.swapped,
                 }
-            end,
-            write = function(h, v, old)
-                local major = v["semi-major"]
-                return major_handles(h[1], old.rot + math.rad(v.tilt - old.tilt), major, major * math.sqrt(1 - v.eccentricity ^ 2), old.side, old.swapped)
             end,
         },
         {
             -- the two focal points and the semi-major axis (the centre between the foci)
             name = "foci",
             params = { point("focus-1"), point("focus-2"), length("semi-major", 1, 100, 0.5) },
-            read = function(h)
+            hidden = { side = 1, swapped = false },
+            steps = {
+                { name = "focus-1", sets = { "focus-1" } },
+                { name = "focus-2", sets = { "focus-2" } },
+                {
+                    -- (the ellipse through the click: half its distances to the foci)
+                    name = "semi-major", sets = { "semi-major" }, ref = "focus-1",
+                    marker = function(v) return v.swapped and 3 or 2 end,
+                    click = function(v, p)
+                        if not v["focus-2"] then return nil end
+                        return { ["semi-major"] = (dist(p, v["focus-1"]) + dist(p, v["focus-2"])) / 2 }
+                    end,
+                },
+            },
+            to_handles = function(v)
+                local f1, f2, major = v["focus-1"], v["focus-2"], v["semi-major"]
+                local f = dist(f1, f2) / 2
+                if major <= f then return nil, "foci-apart" end
+                local rot = f > 1e-6 and math.atan2(f2.y - f1.y, f2.x - f1.x) or 0
+                return major_handles(mid(f1, f2), rot, major, math.sqrt(major * major - f * f), v.side, v.swapped)
+            end,
+            from_handles = function(h)
                 local m = read_major(h)
                 local f = math.sqrt(math.max(0, m.major ^ 2 - m.minor ^ 2))
                 return {
                     ["focus-1"] = polar(m.c, -f, m.rot), ["focus-2"] = polar(m.c, f, m.rot), ["semi-major"] = m.major,
-                    rot = m.rot, side = m.side, swapped = m.swapped,
+                    side = m.side, swapped = m.swapped,
                 }
-            end,
-            write = function(_, v, old)
-                local f1, f2 = v["focus-1"], v["focus-2"]
-                local f = dist(f1, f2) / 2
-                local rot = f > 1e-6 and math.atan2(f2.y - f1.y, f2.x - f1.x) or old.rot
-                -- (the foci stay inside: the minor radius at least the least radius)
-                local major = math.max(v["semi-major"], math.sqrt(f * f + shapes.MIN_RADIUS ^ 2))
-                return major_handles(mid(f1, f2), rot, major, math.sqrt(major * major - f * f), old.side, old.swapped)
             end,
         },
     },
@@ -278,15 +367,32 @@ lib.DEFINITIONS = {
         {
             name = "angles",
             params = {
-                CENTER, length("radius", 1, 100, 0.5), angle_param("start-angle"),
+                CENTER, length("radius", 1, 100, 0.5), { name = "start-angle", widget = "slider", min = -180, max = 180, step = 1, lo = -360, hi = 360, start = -90 },
                 { name = "sweep", widget = "slider", min = 1, max = 359, step = 1, lo = 0.1, hi = 359.9 },
             },
-            read = function(h, o)
-                local d = shapes.describe("arc", h, o) --[[@as ShapeDescription]]
-                return { radius = d.a, ["start-angle"] = angle(math.deg(d.from)), sweep = math.deg(d.span) }
+            steps = {
+                { name = "center", sets = { "center" } },
+                {
+                    -- (the click is the start)
+                    name = "radius", sets = { "radius" }, ref = "center", marker = 2,
+                    click = function(v, p) return { radius = dist(v.center, p), ["start-angle"] = direction(v.center, p) } end,
+                },
+                {
+                    -- (the click's direction is the end, the arc's way round)
+                    name = "sweep", sets = { "sweep" }, ref = "center", marker = 3,
+                    click = function(v, p, o)
+                        local sweep = ((o.counterclockwise and -1 or 1) * (direction(v.center, p) - v["start-angle"])) % 360
+                        if sweep < 0.1 then return nil end
+                        return { sweep = sweep }
+                    end,
+                },
+            },
+            to_handles = function(v, o)
+                return arc_handles(v.center, v.radius, math.rad(v["start-angle"]), (o.counterclockwise and -1 or 1) * math.rad(v.sweep))
             end,
-            write = function(h, v, _, o)
-                return arc_handles(h[1], v.radius, math.rad(v["start-angle"]), (o.counterclockwise and -1 or 1) * math.rad(v.sweep))
+            from_handles = function(h, o)
+                local d = shapes.describe("arc", h, o) --[[@as ShapeDescription]]
+                return { center = h[1], radius = d.a, ["start-angle"] = angle(math.deg(d.from)), sweep = math.deg(d.span) }
             end,
         },
         {
@@ -294,27 +400,50 @@ lib.DEFINITIONS = {
             -- (clockwise), or to its right (negative: counter-clockwise)
             name = "chord",
             params = { point("chord-start"), point("chord-end"), { name = "bulge", widget = "slider", min = -50, max = 50, step = 0.5, lo = -10000, hi = 10000 } },
-            read = function(h, o)
+            steps = {
+                { name = "chord-start", sets = { "chord-start" } },
+                { name = "chord-end", sets = { "chord-end" } },
+                {
+                    -- (the arc through start, click and end; none on the chord's line)
+                    name = "bulge", sets = { "bulge" }, ref = "chord-start",
+                    click = function(v, p)
+                        local s, e = v["chord-start"], v["chord-end"]
+                        if not e then return nil end
+                        local l = dist(s, e)
+                        if l < 0.1 then return nil end
+                        local m = mid(s, e)
+                        local along, across = frame(m, math.atan2(e.y - s.y, e.x - s.x), p)
+                        -- (the left of the chord on screen is minus `across`)
+                        local h = -across
+                        if math.abs(h) < 1e-6 then return nil end
+                        local k = (along * along + h * h - l * l / 4) / (2 * h)
+                        local r = math.sqrt(l * l / 4 + k * k)
+                        return { bulge = h > 0 and k + r or k - r }
+                    end,
+                },
+            },
+            to_handles = function(v)
+                local s, e, bulge = v["chord-start"], v["chord-end"], v.bulge
+                local l = dist(s, e)
+                if l < 0.1 then return nil, "chord-short" end
+                if math.abs(bulge) < 1e-6 then return nil, "none" end
+                local half, side = l / 2, bulge < 0 and -1 or 1
+                local r = (half * half + bulge * bulge) / (2 * math.abs(bulge))
+                -- (the centre on the chord's bisector, r from the arc's middle; left
+                -- of the chord on screen: (uy, -ux))
+                local m, k = mid(s, e), (bulge - side * r) / l
+                return { { x = m.x + k * (e.y - s.y), y = m.y - k * (e.x - s.x) }, s, e }, { counterclockwise = bulge < 0 }
+            end,
+            from_handles = function(h, o)
                 local d = shapes.describe("arc", h, o) --[[@as ShapeDescription]]
                 local s, e, top = shapes.point(d, 0), shapes.point(d, 1), shapes.point(d, 0.5)
                 local m, l = mid(s, e), dist(s, e)
                 local bulge = l > 1e-6 and ((top.x - m.x) * (e.y - s.y) - (top.y - m.y) * (e.x - s.x)) / l or dist(top, m)
                 return { ["chord-start"] = s, ["chord-end"] = e, bulge = bulge }
             end,
-            write = function(_, v, old)
-                local s, e = v["chord-start"], v["chord-end"]
-                local l = dist(s, e)
-                if l < 0.1 then return nil end
-                local half, bulge = l / 2, v.bulge
-                -- (no bulge is no arc: the least one, on the side it was)
-                if math.abs(bulge) < 0.05 then bulge = old.bulge < 0 and -0.05 or 0.05 end
-                local side = bulge < 0 and -1 or 1
-                local r = (half * half + bulge * bulge) / (2 * math.abs(bulge))
-                -- (the centre on the chord's bisector, r from the arc's middle; left
-                -- of the chord on screen: (uy, -ux))
-                local m, k = mid(s, e), (bulge - side * r) / l
-                return { { x = m.x + k * (e.y - s.y), y = m.y - k * (e.x - s.x) }, { x = s.x, y = s.y }, { x = e.x, y = e.y } },
-                    { counterclockwise = bulge < 0 }
+            -- (the direction is the bulge's sign: ticking it flips the bulge)
+            on_option = function(v, name, value)
+                if name == "counterclockwise" and v.bulge and (v.bulge < 0) ~= value then v.bulge = -v.bulge end
             end,
         },
     },
@@ -322,27 +451,56 @@ lib.DEFINITIONS = {
         {
             name = "size",
             params = { CENTER, length("width", 1, 200, 1), length("height", 1, 200, 1), TILT, CORNER_RADIUS },
-            read = read_rectangle,
-            write = function(h, v, old)
-                return rect_handles(h[1], old.rot + math.rad(v.tilt - old.tilt), v.width / 2, v.height / 2, v["corner-radius"], old.qa, old.qb)
+            hidden = { qa = 1, qb = 1 },
+            steps = {
+                { name = "center", sets = { "center" } },
+                {
+                    -- (the click is the corner, along and across the tilt)
+                    name = "corner", sets = { "width", "height" }, ref = "center", marker = 2,
+                    click = function(v, p)
+                        local along, across = frame(v.center, math.rad(v.tilt), p)
+                        return {
+                            width = 2 * math.abs(along), height = 2 * math.abs(across),
+                            qa = along < 0 and -1 or 1, qb = across < 0 and -1 or 1,
+                        }
+                    end,
+                },
+            },
+            to_handles = function(v)
+                return rect_handles(v.center, math.rad(v.tilt), v.width / 2, v.height / 2, v["corner-radius"], v.qa, v.qb)
+            end,
+            from_handles = function(h)
+                local r = read_rectangle(h)
+                return { center = r.center, width = r.width, height = r.height, tilt = r.tilt, ["corner-radius"] = r["corner-radius"], qa = r.qa, qb = r.qb }
             end,
         },
         {
             -- two opposite corners, the rectangle spanned by them along the tilt
             name = "corners",
             params = { point("corner-1"), point("corner-2"), TILT, CORNER_RADIUS },
-            read = read_rectangle,
-            write = function(_, v, old, _, name)
+            steps = {
+                { name = "corner-1", sets = { "corner-1" } },
+                { name = "corner-2", sets = { "corner-2" } },
+            },
+            to_handles = function(v)
+                local a, b, rot = v["corner-1"], v["corner-2"], math.rad(v.tilt)
+                local along, across = frame(a, rot, b)
+                return rect_handles(mid(a, b), rot, math.abs(along) / 2, math.abs(across) / 2, v["corner-radius"], along < 0 and -1 or 1, across < 0 and -1 or 1)
+            end,
+            from_handles = function(h)
+                local r = read_rectangle(h)
+                return { ["corner-1"] = r["corner-1"], ["corner-2"] = r["corner-2"], tilt = r.tilt, ["corner-radius"] = r["corner-radius"] }
+            end,
+            -- (the tilt turns the corners about their middle: the same size)
+            changed = function(v, name, old)
                 local a, b = v["corner-1"], v["corner-2"]
-                local rot = old.rot + math.rad(v.tilt - old.tilt)
-                if name ~= "corner-1" and name ~= "corner-2" then
-                    -- (the tilt turns it about its centre, the same size)
-                    return rect_handles(mid(a, b), rot, old.width / 2, old.height / 2, v["corner-radius"], old.qa, old.qb)
+                if name ~= "tilt" or not (a and b and old) then return end
+                local m, turn = mid(a, b), math.rad(v.tilt - old)
+                local function turned(q)
+                    local dx, dy = q.x - m.x, q.y - m.y
+                    return { x = m.x + dx * math.cos(turn) - dy * math.sin(turn), y = m.y + dx * math.sin(turn) + dy * math.cos(turn) }
                 end
-                local ux, uy = math.cos(rot), math.sin(rot)
-                local hx, hy = (b.x - a.x) / 2, (b.y - a.y) / 2
-                local along, across = hx * ux + hy * uy, hy * ux - hx * uy
-                return rect_handles(mid(a, b), rot, math.abs(along), math.abs(across), v["corner-radius"], along < 0 and -1 or 1, across < 0 and -1 or 1)
+                v["corner-1"], v["corner-2"] = turned(a), turned(b)
             end,
         },
     },
@@ -351,77 +509,141 @@ lib.DEFINITIONS = {
             -- the size three ways: to a vertex, to a side, a side's length
             name = "regular",
             params = {
-                CENTER, { name = "sides", widget = "slider", min = 3, max = shapes.MAX_SIDES, step = 1, lo = 3, hi = shapes.MAX_SIDES },
+                CENTER, { name = "sides", widget = "slider", min = 3, max = shapes.MAX_SIDES, step = 1, lo = 3, hi = shapes.MAX_SIDES, start = 6 },
                 length("circumradius", 1, 100, 0.5), length("inradius", 1, 100, 0.5), length("side-length", 1, 100, 0.5),
-                angle_param("rotation"), CORNER_RADIUS,
+                { name = "rotation", widget = "slider", min = -180, max = 180, step = 1, lo = -360, hi = 360, start = -90 }, CORNER_RADIUS,
             },
-            read = function(h)
+            hidden = { turn = 1 },
+            steps = {
+                { name = "center", sets = { "center" } },
+                {
+                    -- (the click is the first vertex: the size and the rotation)
+                    name = "vertex", sets = { "circumradius" }, ref = "center", marker = 2,
+                    click = function(v, p) return { circumradius = dist(v.center, p), rotation = direction(v.center, p) } end,
+                },
+            },
+            to_handles = function(v)
+                return polygon_handles(v.center, v.circumradius, math.rad(v.rotation), math.floor(v.sides + 0.5), v.turn, v["corner-radius"])
+            end,
+            from_handles = function(h)
                 local d = shapes.describe("polygon", h) --[[@as ShapeDescription]]
-                return {
-                    sides = d.sides, circumradius = d.radius, inradius = d.radius * math.cos(math.pi / d.sides),
-                    ["side-length"] = 2 * d.radius * math.sin(math.pi / d.sides), rotation = angle(math.deg(d.from)),
-                    ["corner-radius"] = d.rounding, turn = d.turn,
-                }
+                local v = { center = h[1], sides = d.sides, circumradius = d.radius, rotation = angle(math.deg(d.from)), ["corner-radius"] = d.rounding, turn = d.turn }
+                sizes(v, "circumradius")
+                return v
             end,
-            write = function(h, v, old, _, name)
-                local n = math.floor(v.sides + 0.5)
-                local radius = v.circumradius
-                if name == "inradius" then
-                    radius = v.inradius / math.cos(math.pi / n)
-                elseif name == "side-length" then
-                    radius = v["side-length"] / (2 * math.sin(math.pi / n))
-                end
-                return polygon_handles(h[1], math.max(radius, shapes.MIN_RADIUS), math.rad(v.rotation), n, old.turn, v["corner-radius"])
-            end,
+            -- (one size, three ways: the others follow the one changed)
+            changed = function(v, name) sizes(v, name) end,
         },
     },
     spiral = {
         {
             name = "turns",
-            params = { CENTER, INNER, length("gap", 0.5, 20, 0.5), TURNS, angle_param("start-angle") },
-            read = read_spiral,
-            write = function(h, v, _, o)
-                return spiral_handles(h[1], v["inner-radius"], v.gap, v.turns, math.rad(v["start-angle"]), o)
+            params = { CENTER, INNER, length("gap", 0.5, 20, 0.5), TURNS, START_ANGLE },
+            steps = {
+                { name = "center", sets = { "center" } },
+                SPIRAL_START,
+                {
+                    -- (the click's distance outwards from the start)
+                    name = "gap", sets = { "gap" }, ref = "center", marker = 3,
+                    click = function(v, p)
+                        if not v["inner-radius"] then return nil end
+                        local gap = dist(v.center, p) - v["inner-radius"]
+                        if gap <= 0 then return nil end
+                        return { gap = gap }
+                    end,
+                },
+                {
+                    -- (where it ends: the turn picked by the click's radius, as the end handle)
+                    name = "end", sets = { "turns" }, ref = "center", marker = 4,
+                    click = function(v, p, o)
+                        if not (v["inner-radius"] and v.gap) then return nil end
+                        local h = spiral_handles(v.center, v["inner-radius"], v.gap, 1, math.rad(v["start-angle"]), o)
+                        h[4] = p
+                        local d = shapes.describe("spiral", h, o)
+                        return d and { turns = d.total / TAU } or nil
+                    end,
+                },
+            },
+            to_handles = function(v, o)
+                return spiral_handles(v.center, v["inner-radius"], v.gap, v.turns, math.rad(v["start-angle"]), o)
             end,
+            from_handles = read_spiral,
         },
         {
             -- from an inner to an outer radius in so many turns (the gap follows)
             name = "radii",
-            params = { CENTER, INNER, length("outer-radius", 1, 200, 0.5), TURNS, angle_param("start-angle") },
-            read = read_spiral,
-            write = function(h, v, _, o)
-                local r0, turns = v["inner-radius"], v.turns
+            params = { CENTER, INNER, length("outer-radius", 1, 200, 0.5), RADII_TURNS, START_ANGLE },
+            steps = {
+                { name = "center", sets = { "center" } },
+                SPIRAL_START,
+                {
+                    name = "outer-radius", sets = { "outer-radius" }, ref = "center", marker = 4,
+                    click = function(v, p) return { ["outer-radius"] = dist(v.center, p) } end,
+                },
+            },
+            to_handles = function(v, o)
+                local r0, r1, turns = v["inner-radius"], v["outer-radius"], v.turns
+                if r1 <= r0 then return nil, "outer-inside" end
                 local pitch
                 if o["spiral-type"] == "logarithmic" then
-                    r0 = math.max(r0, shapes.MIN_RADIUS)
-                    pitch = r0 * ((math.max(v["outer-radius"], r0) / r0) ^ (1 / turns) - 1)
+                    if r0 < shapes.MIN_RADIUS then return nil, "none" end
+                    pitch = r0 * ((r1 / r0) ^ (1 / turns) - 1)
                 else
-                    pitch = (v["outer-radius"] - r0) / turns
+                    pitch = (r1 - r0) / turns
                 end
-                return spiral_handles(h[1], r0, math.max(pitch, shapes.MIN_RADIUS), turns, math.rad(v["start-angle"]), o)
+                return spiral_handles(v.center, r0, pitch, turns, math.rad(v["start-angle"]), o)
             end,
+            from_handles = read_spiral,
         },
     },
     wave = {
         {
             name = "ends",
             params = { point("wave-start"), point("wave-end"), HALF_WAVES, AMPLITUDE },
-            read = read_wave,
-            write = function(_, v)
+            steps = {
+                { name = "wave-start", sets = { "wave-start" } },
+                { name = "wave-end", sets = { "wave-end" } },
+                {
+                    name = "amplitude", sets = { "amplitude" }, ref = "wave-start", marker = 3,
+                    click = function(v, p)
+                        local s, q = v["wave-start"], v["wave-end"]
+                        if not q then return nil end
+                        return crest_at(s, math.atan2(q.y - s.y, q.x - s.x), dist(s, q), p)
+                    end,
+                },
+            },
+            to_handles = function(v)
                 local p, q = v["wave-start"], v["wave-end"]
                 local l = dist(p, q)
-                if l < 1 then return nil end
+                if l < 1 then return nil, "wave-short" end
                 return wave_handles(p, math.atan2(q.y - p.y, q.x - p.x), l, v["half-waves"], v.amplitude)
             end,
+            from_handles = read_wave,
         },
         {
             -- from the start, a heading and a length (moving the start moves it all)
             name = "heading",
             params = { point("wave-start"), angle_param("heading"), length("length", 1, 200, 1), HALF_WAVES, AMPLITUDE },
-            read = read_wave,
-            write = function(_, v)
+            steps = {
+                { name = "wave-start", sets = { "wave-start" } },
+                {
+                    -- (the click is the end: the heading and the length)
+                    name = "heading", sets = { "heading", "length" }, ref = "wave-start", marker = 2,
+                    click = function(v, p) return { heading = direction(v["wave-start"], p), length = dist(v["wave-start"], p) } end,
+                },
+                {
+                    name = "amplitude", sets = { "amplitude" }, ref = "wave-start", marker = 3,
+                    click = function(v, p)
+                        if not v.heading then return nil end
+                        return crest_at(v["wave-start"], math.rad(v.heading), v.length, p)
+                    end,
+                },
+            },
+            to_handles = function(v)
+                if v.length < 1 then return nil, "wave-short" end
                 return wave_handles(v["wave-start"], math.rad(v.heading), v.length, v["half-waves"], v.amplitude)
             end,
+            from_handles = read_wave,
         },
     },
 }
@@ -483,13 +705,13 @@ function lib.check_option(kind, name, value)
     return false
 end
 
--- Tabs and solving ---------------------------------------------------------------
+-- Tabs ------------------------------------------------------------------------
 
---- The tabs of a kind: "points" (the handles) first, then its definitions.
+--- The tabs of a kind: its definitions (none: the spline).
 --- @param kind string
 --- @return string[]
 function lib.tabs(kind)
-    local out = { "points" }
+    local out = {}
     for _, d in ipairs(lib.DEFINITIONS[kind] or {}) do out[#out + 1] = d.name end
     return out
 end
@@ -502,87 +724,6 @@ function lib.get(kind, name)
         if d.name == name then return d end
     end
     return nil
-end
-
---- @param def table
---- @param name string
---- @return table|nil
-function lib.param(def, name)
-    for _, p in ipairs(def.params) do
-        if p.name == name then return p end
-    end
-    return nil
-end
-
---- Whether the handles make a shape (so the tab's values can be changed).
---- @param def table
---- @param h Vector[]
---- @param o table
---- @return boolean
-function lib.valid(def, h, o)
-    return shapes.describe(def.kind, h, o) ~= nil
-end
-
---- The values the handles give; while they make no shape, those of the shape the
---- tab would start from (shown greyed out).
---- @param def table
---- @param h Vector[]
---- @param o table  # the kind's options
---- @return table
-function lib.values(def, h, o)
-    if lib.valid(def, h, o) then return def.read(h, o) end
-    return def.read(lib.START[def.kind](h[1] or { x = 0, y = 0 }, o), o)
-end
-
---- The handles with one value changed (nil when the handles make no shape, or
---- none fits), and options to change with them. A number is clamped to the
---- param's [lo, hi]; a point is {x, y}.
---- @param def table
---- @param h Vector[]
---- @param o table
---- @param name string
---- @param value number|Vector
---- @return Vector[]|nil handles, table|nil options
-function lib.solve(def, h, o, name, value)
-    local param = lib.param(def, name)
-    if not (param and lib.valid(def, h, o)) then return nil end
-    if param.widget == "point" then
-        if type(value) ~= "table" or not (math.abs(value.x) < 1e7 and math.abs(value.y) < 1e7) then return nil end
-        value = { x = value.x, y = value.y }
-    else
-        if type(value) ~= "number" or value ~= value then return nil end
-        value = math.max(param.lo, math.min(param.hi, value))
-    end
-    local old = def.read(h, o)
-    local v = {}
-    for k, x in pairs(old) do v[k] = x end
-    v[name] = value
-    return def.write(h, v, old, o, name)
-end
-
---- The definition chosen for a kind (ui.definitions; nil: the Points tab).
---- @param kind string
---- @param chosen table<string, string>|nil
---- @return table|nil
-function lib.chosen(kind, chosen)
-    return lib.get(kind, chosen and chosen[kind])
-end
-
---- A tab's control points: its point params in order, where they are (`at` nil:
---- a handle not placed, or a derived point while there is no shape).
---- @param def table
---- @param h Vector[]
---- @param o table
---- @return {param: table, at: Vector|nil}[]
-function lib.edit_points(def, h, o)
-    local values = lib.valid(def, h, o) and def.read(h, o)
-    local out = {}
-    for _, param in ipairs(def.params) do
-        if param.widget == "point" then
-            out[#out + 1] = { param = param, at = param.handle and h[param.handle] or (values and values[param.name]) or nil }
-        end
-    end
-    return out
 end
 
 return lib

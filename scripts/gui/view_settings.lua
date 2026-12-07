@@ -2,7 +2,7 @@
 --- title bar: how this player's curve, points and preview are drawn (and whether
 --- on the map too), and the
 --- player's other settings (how long unpowered / unfed marks stay, whether
---- blueprints carry their curve and preset).
+--- blueprints carry their curve and preset, whether switching definition tabs carries the shape).
 local palette = require("scripts.palette")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
@@ -104,6 +104,14 @@ local function fill(pane, player_index)
         state = state.setting(player_index, "blueprint_source") == true,
         tooltip = { "tooltip.setting-blueprint-source" },
         tags = { group = "view", action = "set_blueprint_source" },
+    }
+    builds.add { type = "label", caption = { "label.setting-carry-shape" }, tooltip = { "tooltip.setting-carry-shape" } }
+    builds.add {
+        type = "checkbox",
+        name = "setting_carry_shape",
+        state = state.setting(player_index, "carry_shape") == true,
+        tooltip = { "tooltip.setting-carry-shape" },
+        tags = { group = "view", action = "set_carry_shape" },
     }
 
     -- Development only: ghosts in the map editor and cheat mode too, to test ghost builds.
@@ -268,6 +276,12 @@ end
 --- @param e EventData.on_gui_checked_state_changed
 lib["set_blueprint_source"] = function(e)
     state.set_setting(e.player_index, "blueprint_source", e.element.state)
+end
+
+--- Switching the curve section's definition tabs carries the shape over (curve/tabs.lua).
+--- @param e EventData.on_gui_checked_state_changed
+lib["set_carry_shape"] = function(e)
+    state.set_setting(e.player_index, "carry_shape", e.element.state)
 end
 
 --- Debug mode: build ghosts even where builds are instant (map editor, cheat mode).
