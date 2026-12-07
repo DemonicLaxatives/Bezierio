@@ -226,8 +226,9 @@ function lib.on_configuration_changed()
         controller.work = lib.new_work()
         controller.redraw = true
         controller.redraw_points = nil
-        -- (an index into what the code of the time listed: a shape's handles before 0.2.7)
-        if controller.ui then controller.ui.selected_point = nil end
+        -- (a shape's selection was a handle before 0.2.7, now a tab's step; the
+        -- spline's is still its point)
+        if controller.ui and not curve_lib.is_spline(controller.curve) then controller.ui.selected_point = nil end
         controller.revision = (controller.revision or 0) + 1
         controller.view = controller.view or {}
         for key, value in pairs(palette.VIEW_DEFAULTS) do

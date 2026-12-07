@@ -312,14 +312,6 @@ function lib.translate(curve, dx, dy)
     return true
 end
 
---- Handles edited directly (an import, a test): the active tab refills from them.
---- @param curve Curve
-function lib.forget(curve)
-    local e, def = entry(curve), lib.active(curve)
-    if e and def then e.values[def.name] = nil end
-    tidy(curve)
-end
-
 --- Empty the active tab (its settings back to their start values).
 --- @param curve Curve
 function lib.clear(curve)

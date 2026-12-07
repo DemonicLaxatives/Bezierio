@@ -71,64 +71,31 @@ function lib.set_option(curve, name, value)
     return tabs.set_option(curve, name, value)
 end
 
---- How many points the active kind needs before it is drawn (nil: a spline).
---- @param curve Curve
---- @return integer|nil
-function lib.required(curve)
-    return shapes.required(curve.kind)
-end
-
---- How many points the active kind takes (nil: any number).
---- @param curve Curve
---- @return integer|nil
-function lib.capacity(curve)
-    local names = shapes.HANDLES[curve.kind]
-    return names and #names or nil
-end
-
 --- @param point Vector
 --- @return Vector
 local function rounded(point)
     return { x = vect.scalar.round(point.x, 2), y = vect.scalar.round(point.y, 2) }
 end
 
+-- The spline's point editing (a shape is edited through its tabs: curve/tabs.lua).
+
 --- Add a point at the end. Coordinates are rounded to 0.01.
 --- @param curve Curve
 --- @param point Vector
---- @return integer|nil index  # nil when a shape has all its handles already
+--- @return integer index
 function lib.append(curve, point)
-    local list, capacity = lib.active(curve), lib.capacity(curve)
-    if capacity and #list >= capacity then return nil end
+    local list = lib.active(curve)
     table.insert(list, rounded(point))
-    tabs.forget(curve)
     return #list
 end
 
---- Move an existing point. A shape's centre handle moves the whole shape.
+--- Move an existing point.
 --- @param curve Curve
 --- @param idx integer
 --- @param point Vector
 function lib.set_point(curve, idx, point)
     local list = lib.active(curve)
-    local old = list[idx]
-    if not old then return end
-    if idx == 1 and lib.moves_whole(curve) then
-        local p = rounded(point)
-        lib.translate(curve, p.x - old.x, p.y - old.y)
-        return
-    end
-    list[idx] = rounded(point)
-    tabs.forget(curve)
-end
-
---- Replace the active kind's points (rounded, as placed ones are).
---- @param curve Curve
---- @param points Vector[]
-function lib.set_points(curve, points)
-    local list = lib.active(curve)
-    for i = #list, 1, -1 do list[i] = nil end
-    for i, p in ipairs(points) do list[i] = rounded(p) end
-    tabs.forget(curve)
+    if list[idx] then list[idx] = rounded(point) end
 end
 
 --- Whether moving the first point moves the whole curve (a shape's centre).
@@ -179,17 +146,14 @@ end
 function lib.remove(curve, idx)
     local list = lib.active(curve)
     if list[idx] then table.remove(list, idx) end
-    tabs.forget(curve)
 end
 
 --- Insert a spline point so that it gets index `idx` (#points + 1 appends).
---- Shapes just get the point appended (if they still need one).
 --- @param curve Curve
 --- @param idx integer
 --- @param point Vector
---- @return integer|nil index
+--- @return integer index
 function lib.insert(curve, idx, point)
-    if not lib.is_spline(curve) then return lib.append(curve, point) end
     idx = math.max(1, math.min(idx, #curve.points + 1))
     table.insert(curve.points, idx, rounded(point))
     return idx

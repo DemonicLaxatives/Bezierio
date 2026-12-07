@@ -250,15 +250,13 @@ points stay as they are.
 `"polygon"`, `"spiral"` or `"wave"`, defined by the handles in
 `curve.handles[kind]` (`shapes.HANDLES`; see `curve/shapes.lua` for what each
 handle means). Each kind keeps its own points (a kind's list is made when it is
-first used, so a new kind needs no migration). The editing functions in `curve.lua`
-(append, set_point, remove, point_near, ...) and the pointer work on the active
-kind's list (`curve_lib.active`). Shapes cap their handle count. Moving a shape's
-centre (a first handle named `center`, `shapes.moves_whole`) moves the whole
-shape; a wave has no centre, so its start moves alone and a move shifts the middle
-of its handles. The handles are derived from the shape's definition (see
-Definitions); the pointer and the window edit the definition, not the handles,
-and a handle edited directly (`curve_lib.set_point`, ...) has the definition
-refilled from the handles (`tabs.forget`). Shapes are sampled exactly from their parameters, so no
+first used, so a new kind needs no migration). The spline's points are edited
+with the functions in `curve.lua` (append, set_point, remove, insert,
+point_near, ...); a shape's handles are derived from its definition (see
+Definitions), which the pointer and the window edit instead. Moving a shape
+moves its definition's points; move mode puts its centre (a first handle named
+`center`, `shapes.moves_whole`) where you click, and a wave, which has no centre,
+by the middle of its handles. Shapes are sampled exactly from their parameters, so no
 control-point approximation is involved. `shapes.describe` gives one of four
 forms: an ellipse (circle, ellipse, arc), a path of lines and arcs at unit speed
 (rectangle, polygon: a convex polygon with its sides pulled in by the corner
@@ -316,9 +314,11 @@ within the param's `lo` / `hi`; nothing is clamped to make a shape fit.
 
 The tab asks for its first unset step (`bezierio-step.<tab>-<step>`), or says why
 there is no shape. The pointer (`custom_input`) works as on the spline's
-points: a click on a marker picks its step (also its button, `step_select_<i>`),
-else sets the step picked (it stays picked, as a selected point does), else the
-next one unset; right-click unpicks, else unsets the step under the cursor. The markers (`tabs.markers`)
+points: a click on a marker picks its step (also its button, `step_select_<i>`)
+unless a step waits to be set and none is picked (its click may land beside a
+marker: a spiral's start at its centre), else sets the step picked (it stays
+picked, as a selected point does), else the next one unset; right-click unpicks,
+else unsets the step under the cursor. The markers (`tabs.markers`)
 are drawn with their `bezierio-param-short.<step>` labels and a dashed line from
 the point they're measured from. Switching tabs (`tabs.switch`) with the
 player's `carry_shape` setting on fills the new tab from the shape, if there is

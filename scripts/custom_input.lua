@@ -9,9 +9,9 @@
 --- next / previous point.
 ---
 --- In a definition's tab (curve/tabs.lua) it sets the tab's steps instead: left
---- click on a marker picks its step, else sets the step picked (it stays picked),
---- else the next one not set; right click unpicks, else unsets the step under the
---- cursor.
+--- click on a marker picks its step (unless a step waits to be set and none is
+--- picked), else sets the step picked (it stays picked), else the next one not
+--- set; right click unpicks, else unsets the step under the cursor.
 ---
 --- In move mode (the move button), left click moves the curve's centre there and
 --- right click leaves move mode.
@@ -55,11 +55,11 @@ function lib.on_pointer(e)
         return
     end
     if tabs.active(curve) then
-        -- A definition's tab, as the spline's points: a marker under the cursor
-        -- picks its step; else the step picked is set (and stays picked), else
-        -- the next one to set.
+        -- A definition's tab: the step picked is set (and stays picked), else the
+        -- next one to set; a marker under the cursor picks its step, unless a
+        -- step waits to be set (it may need a click right beside a marker).
         local near = tabs.near(curve, position, lib.PICK_RADIUS)
-        if near and near ~= ui.selected_point then
+        if near and near ~= ui.selected_point and (ui.selected_point or not tabs.next_step(curve)) then
             curve_control.select_point(player, near)
             return
         end

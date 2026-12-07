@@ -120,6 +120,9 @@ check(storage.schema_version == state.SCHEMA_VERSION, "fresh storage at the curr
 -- Current data keeps its contents through a configuration change
 state.on_configuration_changed()
 check(storage.controllers[4].curve.points[2].x == 2 and storage.controllers[4].ui.selected_point == 2, "current data kept")
+storage.controllers[4].curve.kind = "polygon"
+state.on_configuration_changed()
+check(storage.controllers[4].ui.selected_point == nil, "a shape's selection (a handle number before 0.2.7) dropped")
 
 -- Saves from before the release (0.2 development builds, older schemas): reset.
 storage = { schema_version = 5, controllers = { [1] = { x = 1 } }, sprites = {} }

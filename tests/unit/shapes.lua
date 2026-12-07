@@ -198,13 +198,11 @@ check(ok, "wave steps short enough: " .. longest)
 d = curve_lib.shape(shape("wave", { { x = 0, y = 0 }, { x = 0, y = 30 }, { x = -2, y = 5 } }))
 check(near(d.amplitude, 2) and near(d.wavelength, 20), "a crest to the right of the direction of travel has a positive amplitude")
 check(not curve_lib.is_drawable(shape("wave", { { x = 0, y = 0 }, { x = 40, y = 0 }, { x = -3, y = 3 } })), "crest behind the start: not drawn")
--- the wave's start moves alone (it is no centre); a move shifts the middle
+-- a wave has no centre: a move shifts the middle of its handles
 local mw = shape("wave", { { x = 0, y = 0 }, { x = 40, y = 0 }, { x = 4.6, y = 3 } })
-curve_lib.set_point(mw, 1, { x = 2, y = 0 })
-check(curve_lib.active(mw)[2].x == 40, "moving the wave's start leaves the end")
 curve_lib.move_to(mw, { x = 0, y = 0 })
 local cw = curve_lib.center(mw)
-check(near(cw.x, 0) and near(cw.y, 0) and near(curve_lib.active(mw)[1].x, -19), "a wave moves by the middle of its handles")
+check(near(cw.x, 0) and near(cw.y, 0) and near(curve_lib.active(mw)[1].x, -20), "a wave moves by the middle of its handles")
 local wex = curve_lib.from_data(curve_lib.to_data(wv))
 check(wex and wex.kind == "wave" and #wex.handles.wave == 3, "wave handles kept in a curve string")
 
@@ -213,24 +211,18 @@ check(not curve_lib.is_drawable(shape("circle", { { x = 0, y = 0 } })), "circle 
 check(not curve_lib.is_drawable(shape("circle", { { x = 0, y = 0 }, { x = 0.2, y = 0 } })), "tiny circle not drawn")
 check(not curve_lib.is_drawable(shape("arc", { { x = 0, y = 0 }, { x = 5, y = 0 }, { x = 9, y = 0 } })), "zero-length arc not drawn")
 
--- Editing: handles are capped, the centre moves the whole shape, kinds keep their points
+-- Kinds keep their own points and direction
 local k = curve_lib.new()
 curve_lib.append(k, { x = 1, y = 1 }); curve_lib.append(k, { x = 2, y = 2 }); curve_lib.append(k, { x = 3, y = 1 })
 k.kind = "circle"
 check(#curve_lib.active(k) == 0, "circle starts with no handles")
-check(curve_lib.append(k, { x = 0, y = 0 }) == 1 and curve_lib.append(k, { x = 10, y = 0 }) == 2, "two handles")
-check(curve_lib.append(k, { x = 5, y = 5 }) == nil and #curve_lib.active(k) == 2, "a third is refused")
-curve_lib.set_point(k, 1, { x = 3, y = 4 })
+curve_lib.append(k, { x = 3, y = 4 }); curve_lib.append(k, { x = 3, y = 14 })
 local h = curve_lib.active(k)
-check(h[1].x == 3 and h[1].y == 4 and h[2].x == 13 and h[2].y == 4, "moving the centre moves the shape")
-curve_lib.set_point(k, 2, { x = 3, y = 14 })
-check(h[1].x == 3 and h[2].y == 14, "the radius handle moves alone")
 curve_lib.reverse(k)
 check(curve_lib.is_reversed(k) and h[1].x == 3, "reverse flips the direction, not the handles")
 k.kind = "catmull_rom"
 check(#curve_lib.active(k) == 3 and k.points[3].x == 3, "the spline's points are untouched")
 check(not curve_lib.is_reversed(k), "each kind has its own direction")
-check(curve_lib.insert(shape("arc", { { x = 0, y = 0 } }), 1, { x = 5, y = 5 }) == 2, "insert on a shape appends")
 
 -- Move: the centre goes where you click
 curve_lib.move_to(k, { x = 10, y = 10 })
@@ -239,7 +231,7 @@ local center = curve_lib.center(k)
 check(center.x == 10 and center.y == 10 and k.points[1].x == 9 and k.points[1].y == 9.5, "spline moved by its middle")
 k.kind = "circle"
 curve_lib.move_to(k, { x = -5, y = 0 })
-check(h[1].x == -5 and h[1].y == 0 and h[2].x == -5 and h[2].y == 10, "circle moved by its centre")
+check(h[1].x == -5 and h[1].y == 0 and h[2].x == -5 and h[2].y == 10, "circle moved by its centre, the handles following its tab")
 curve_lib.clear(k)
 check(#curve_lib.active(k) == 0 and #k.points == 3, "clear empties only the active kind")
 

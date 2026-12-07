@@ -863,12 +863,7 @@ lib["update_cp"] = function(e)
     point[axis] = value
     curve_lib.set_point(curve, idx, point)
     element.text = tostring(list[idx][axis])
-    -- A shape's centre moves the other handles too.
-    if idx == 1 and curve_lib.moves_whole(curve) then
-        lib.points_changed(player)
-    else
-        state.changed(e.player_index)
-    end
+    state.changed(e.player_index)
 end
 
 return lib
