@@ -14,6 +14,8 @@ Date: 00.00.0000
     - Circular arcs can run counter-clockwise.
     - Spirals can wind counter-clockwise, and can be logarithmic (each turn's gap growing with its radius).
     - The curve has an Alpha setting under its point list: 0.5 (centripetal) as before, 0 (uniform), 1 (chordal), or anything between.
+  Optimizations:
+    - With only the curve shown, moving, turning or resizing it (a slider, the move tool) moves the drawn curve instead of drawing it again: it follows a dragged slider, and settles in a few ticks instead of over half a second for a large shape.
 ---------------------------------------------------------------------------------------------------
 Version: 0.2.6
 Date: 04.12.2026

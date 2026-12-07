@@ -3,8 +3,10 @@
 --- GUI and input handlers never do this work themselves: they change data and call
 --- state.changed / request_redraw / request_build. Each tick, for each player:
 ---   0. destroy retired render objects
----   1. curve or layers changed (revision) -> once edits have paused for a moment,
----      drop the plan and redraw from scratch; only the view changed -> redraw
+---   1. curve or layers changed (revision) -> with only the curve shown and it
+---      moved, turned or scaled, move its samples and drawing (draw.step_move);
+---      otherwise once edits have paused for a moment, drop the plan and redraw
+---      from scratch; only the view changed -> redraw
 ---   2. draw what the planner has produced so far (capped share of the budget)
 ---   3. advance the planner: up to the curve samples if only the curve is shown,
 ---      the whole plan if the preview is on or a build is waiting for it
@@ -53,6 +55,30 @@ local function plan_needed(controller)
     if ui.preview_build or controller.work.pending_build then return "plan" end
     if ui.draw_curve then return "samples" end
     return nil
+end
+
+--- The curve alone is shown and was only moved, turned or uniformly scaled (a
+--- slider, the move tool): move its samples and the drawn curve with it, rather
+--- than wait for edits to pause, sample it again and draw it again. False when
+--- that doesn't apply; the curve is then planned again as usual.
+--- @param controller Controller
+--- @return boolean
+local function start_move(controller)
+    local job, curve = controller.work.plan, controller.curve
+    if plan_needed(controller) ~= "samples" or not (job and job.source and job.stage == "tangents")
+        or not controller.work.draw.curve_finished or not curve_lib.is_drawable(curve) then
+        return false
+    end
+    local to = curve_lib.similarity(job.source, curve)
+    if not to then return false end
+    -- (`to` is from the curve as sampled, each time, so the handles' rounding doesn't add up)
+    local from = job.moved or { a = 1, b = 0, x = 0, y = 0 }
+    -- (set even when nothing moved, a layer change: the job is dropped when a plan is needed)
+    job.moved = to
+    if not (to.a == from.a and to.b == from.b and to.x == from.x and to.y == from.y) then
+        job.move = { by = curve_lib.between(from, to), point = 1, line = 1 }
+    end
+    return true
 end
 
 --- What runs a build job: the executor (ghosts / instant), or the blueprint writer.
@@ -317,13 +343,24 @@ function lib.update(player, controller)
 
     budget = budget - draw.step_trash(player.index, budget * draw.TRASH_SHARE)
 
-    if work.revision ~= controller.revision
-        and game.tick - (controller.changed_tick or 0) >= lib.SETTLE_TICKS then
-        work.revision = controller.revision
-        work.plan = nil
+    -- Moved samples only draw the curve: a plan is made from fresh ones. (A view
+    -- change redraws from the samples, so not while they're half moved either.)
+    local moving = work.plan and work.plan.move
+    if work.plan and ((work.plan.moved and plan_needed(controller) == "plan") or (moving and controller.redraw)) then
+        work.plan, moving = nil, nil
         controller.redraw = true
-        -- The totals and warnings go with the plan, and so do the marks.
-        highlight.hide_all(player, controller)
+    end
+    -- (a move under way finishes first; the next one, or the replan, waits for it)
+    if work.revision ~= controller.revision and not moving then
+        if start_move(controller) then
+            work.revision = controller.revision
+        elseif game.tick - (controller.changed_tick or 0) >= lib.SETTLE_TICKS then
+            work.revision = controller.revision
+            work.plan = nil
+            controller.redraw = true
+            -- The totals and warnings go with the plan, and so do the marks.
+            highlight.hide_all(player, controller)
+        end
     end
     if controller.redraw then
         controller.redraw, controller.redraw_points = false, nil
@@ -342,6 +379,9 @@ function lib.update(player, controller)
     end
 
     local plan_job = work.plan
+    if plan_job and plan_job.move and budget > 0 then
+        budget = budget - draw.step_move(player, work.draw, plan_job, budget)
+    end
     if plan_job and settled and budget > 0 then
         local used = draw.step(player, controller, plan_job, budget * lib.DRAW_SHARE)
         budget = budget - used
@@ -413,6 +453,7 @@ function lib.is_idle(player_index, controller)
     if not needed then return true end
     if not work.plan then return not curve_lib.is_drawable(controller.curve) end
     local plan_job = work.plan --[[@as PlannerJob]]
+    if plan_job.move then return false end
     if needed == "plan" and not plan_job.plan.done then return false end
     if needed == "samples" and plan_job.stage == "sample" then return false end
 

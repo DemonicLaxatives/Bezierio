@@ -20,7 +20,8 @@ lib.MAX_PREVIEW_OBJECTS = 50000
 lib.CURVE_SEGMENT = 0.5
 
 --- Work units per render object, for budgeting.
-lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2 }
+--- (measured: draw_line ~2.5 µs, setting a line's ends ~0.4 µs, moving a sample ~0.2 µs)
+lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2, move_line = 0.4, move_point = 0.1 }
 
 local GAME_AND_MAP = { "game", "chart" }
 local GAME_ONLY = { "game" }
@@ -235,31 +236,62 @@ local function step_curve(player, view, progress, points, sampling_done, budget)
     line.width = view.curve_width
     local modes = lib.render_modes(player.index)
     local cost = lib.COST.line * #modes
-    local function draw_segment()
+    --- @param i integer
+    --- @param j integer
+    local function draw_segment(i, j)
+        line.from, line.to = points[i], points[j]
+        local first = #sprites + 1
         draw_each_mode(modes, lib.map_scale(view), sprites, rendering.draw_line, line)
+        -- (which samples each line joins, so that a move can put it on them again)
+        for k = first, #sprites do progress.curve_from[k], progress.curve_to[k] = i, j end
         used = used + cost
     end
     while progress.curve_cursor <= #points and used < budget do
-        local p = points[progress.curve_cursor]
+        local i = progress.curve_cursor
         local last = progress.curve_last
         if not last then
-            progress.curve_last = p
-        elseif vect.distance(last, p) >= lib.CURVE_SEGMENT then
-            line.from, line.to = last, p
-            draw_segment()
-            progress.curve_last = p
+            progress.curve_last = i
+        elseif vect.distance(points[last], points[i]) >= lib.CURVE_SEGMENT then
+            draw_segment(last, i)
+            progress.curve_last = i
         end
-        progress.curve_cursor = progress.curve_cursor + 1
+        progress.curve_cursor = i + 1
     end
     if sampling_done and progress.curve_cursor > #points and not progress.curve_finished then
         local last, p = progress.curve_last, points[#points]
-        if last and p and (last.x ~= p.x or last.y ~= p.y) then
-            line.from, line.to = last, p
-            draw_segment()
-        end
+        if last and p and (points[last].x ~= p.x or points[last].y ~= p.y) then draw_segment(last, #points) end
         progress.curve_finished = true
     end
     return used, progress.curve_finished
+end
+
+--- Move a planner job's samples by job.move (a slider's move, turn or scale; see
+--- jobs.lua), then put the drawn curve's lines back on them, up to the budget.
+--- @param player LuaPlayer
+--- @param progress DrawProgress  # the curve's, drawn from these samples
+--- @param job PlannerJob
+--- @param budget number
+--- @return number used
+function lib.step_move(player, progress, job, budget)
+    local move, points, used = job.move --[[@as CurveMove]], job.points, 0
+    local by = move.by
+    while move.point <= #points and used < budget do
+        points[move.point] = curve_lib.apply(by, points[move.point])
+        move.point = move.point + 1
+        used = used + lib.COST.move_point
+    end
+    local lines = state.sprites(player.index).curve
+    while move.point > #points and move.line <= #lines and used < budget do
+        local line = lines[move.line]
+        -- (from the samples, not the lines' own ends: those are rounded to 1/256, and would drift)
+        if line.valid then
+            line.from, line.to = points[progress.curve_from[move.line]], points[progress.curve_to[move.line]]
+        end
+        move.line = move.line + 1
+        used = used + lib.COST.move_line
+    end
+    if move.point > #points and move.line > #lines then job.move = nil end
+    return used
 end
 
 --- @param tile PlannedTile

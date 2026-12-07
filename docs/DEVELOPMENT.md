@@ -103,6 +103,17 @@ changed:
 1. **Reset if needed.** On a new revision, once edits have paused for
    `SETTLE_TICKS`, drop the plan and redraw. On a redraw request, retire the
    render objects and redraw the control points (cheap).
+   With only the curve shown, a new revision that just moves, turns or uniformly
+   scales it (`curve.similarity` against the curve the samples came from: a
+   slider, the move tool; a layer change is no move at all) doesn't wait: the
+   job's samples are moved, and the drawn curve's lines set on them again
+   (`draw.step_move`, budgeted; each line knows the samples it joins). That's
+   about 6× cheaper per line than drawing it, so the curve follows a dragged
+   slider. Edits while a move runs wait for it, and then go as one. Moved
+   samples are only for drawing (a scale spaces them out): once a plan is
+   needed, or the view is redrawn mid-move, the job is dropped and sampled again.
+   A rectangle without a tilt keeps to the map's axes, so for it only a move or
+   scale counts.
 2. **Draw.** Draw what the planner has produced so far, using at most
    `DRAW_SHARE` of the budget. A straight run of neighbouring 1×1 cells in plan
    order shares one rectangle. The preview stops at `draw.MAX_PREVIEW_OBJECTS`

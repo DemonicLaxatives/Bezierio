@@ -118,12 +118,20 @@ lib.bands = bands.bands
 --- @field first Vector|nil       # where the first one was aimed (closed loops: the seam)
 --- @field centre number|nil      # along the centre line so far
 
+--- @class CurveMove
+--- @field by Similarity
+--- @field point integer  # next sample to move
+--- @field line integer   # next line of the drawn curve to move
+
 --- @class PlannerJob
 --- @field stage PlannerStage
 --- @field layers table<integer, Layer>   # copied at creation; later edits don't affect the job
 --- @field closed boolean                 # the curve is a loop
 --- @field sampler CurveSampler|nil
 --- @field points Vector[]                # curve samples (world coordinates)
+--- @field source table|nil                # the curve they were sampled from (curve.snapshot)
+--- @field moved Similarity|nil            # since sampled, moved, turned or scaled by this (jobs.lua)
+--- @field move CurveMove|nil              # moving the samples and the drawn curve by `moved`'s latest step (draw.step_move)
 --- @field frames CurveFrame[]
 --- @field index FrameIndex
 --- @field cursor integer                 # position within the current stage
@@ -180,6 +188,7 @@ function lib.new_job(curve, layers)
         closed = curve_lib.is_closed(curve),
         sampler = sampler,
         points = {},
+        source = curve_lib.snapshot(curve),
         frames = {},
         index = {},
         cursor = 1,

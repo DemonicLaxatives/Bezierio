@@ -40,7 +40,9 @@ local lib = {}
 
 --- @class DrawProgress
 --- @field curve_cursor integer           # next curve sample to draw
---- @field curve_last Vector|nil          # end of the last drawn curve segment
+--- @field curve_last integer|nil         # the sample the last drawn curve segment ends at
+--- @field curve_from integer[]            # each drawn curve line (sprites.curve): the samples it joins
+--- @field curve_to integer[]
 --- @field curve_finished boolean
 --- @field preview_tiles integer          # planned tiles drawn so far
 --- @field preview_entities integer
@@ -82,7 +84,7 @@ local lib = {}
 --- @return DrawProgress
 function lib.new_draw_progress()
     return {
-        curve_cursor = 1, curve_last = nil, curve_finished = false,
+        curve_cursor = 1, curve_last = nil, curve_finished = false, curve_from = {}, curve_to = {},
         preview_tiles = 0, preview_entities = 0, preview_warnings = 0, preview_count = 0,
     }
 end

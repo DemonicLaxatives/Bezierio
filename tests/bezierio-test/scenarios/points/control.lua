@@ -262,6 +262,41 @@ step("shapes with the pointer", function(player)
   dev("click", P, "pointer_button")
 end, "idle")
 
+-- With only the curve shown, a slider that scales it moves the drawn curve and its
+-- samples instead of sampling and drawing it again (jobs.lua start_move)
+local function curve_lines() return dev("storage").sprites[P].curve end
+local drawn
+step("the circle drawn", function(player)
+  dev("select", P, "curve_kind", 2)
+end, "idle")
+
+step("a slider scales the drawn circle", function(player)
+  drawn = #curve_lines()
+  dev("set_value", P, "param_radius_slider", 25)
+end, "idle")
+
+step("the same lines, on the larger circle", function(player)
+  local c, lines = controller().curve.handles.circle[1], curve_lines()
+  check(controller().work.plan.moved ~= nil and #lines == drawn, "moved, not drawn again: " .. #lines .. " lines, were " .. drawn)
+  local worst = 0
+  for _, line in pairs(lines) do
+    for _, at in ipairs({ line.from.position, line.to.position }) do
+      worst = math.max(worst, math.abs(math.sqrt((at.x - c.x) ^ 2 + (at.y - c.y) ^ 2) - 25))
+    end
+  end
+  check(worst < 0.02, "every line on the circle: " .. worst .. " off")
+  dev("click", P, "preview_build")
+end, "idle")
+
+step("the preview plans from fresh samples", function(player)
+  local job = controller().work.plan
+  check(job.moved == nil and job.plan.done and #job.plan.entities == #dev("plan", P).entities, "a new plan, as planned in one go")
+  dev("click", P, "preview_build")
+  -- (as before, for the next step)
+  dev("set_value", P, "param_radius_slider", 10)
+  dev("select", P, "curve_kind", 1)
+end, "idle")
+
 step("shapes from their definitions", function(player)
   local curve = function() return controller().curve end
   local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end

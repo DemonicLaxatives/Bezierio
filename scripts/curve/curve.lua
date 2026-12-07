@@ -438,6 +438,82 @@ function lib.from_data(data)
     return curve
 end
 
+-- Moves, turns and scales ---------------------------------------------------------
+
+--- What the samples depend on: the active kind, its direction, closed flag and
+--- options, and a copy of its points (for lib.similarity).
+--- @param curve Curve
+--- @return table
+function lib.snapshot(curve)
+    local points = {}
+    for i, p in ipairs(lib.active(curve)) do points[i] = { x = p.x, y = p.y } end
+    return { kind = curve.kind, reversed = lib.is_reversed(curve), closed = curve.closed == true, options = lib.options(curve), points = points }
+end
+
+--- Handles are rounded to 0.01, so a moved, turned or scaled shape's handles are
+--- off by up to this much from the exact image of the old ones.
+local SIMILAR = 0.02
+
+--- @class Similarity  # p -> (a x - b y + x0, b x + a y + y0): a turn and uniform scale, then a move
+--- @field a number
+--- @field b number
+--- @field x number
+--- @field y number
+
+--- The move, turn and uniform scale that takes a snapshot's curve to `curve`
+--- (so its samples, moved the same way, are the curve's own); nil when the
+--- curve changed in any other way.
+--- @param from table  # lib.snapshot
+--- @param curve Curve
+--- @return Similarity|nil
+function lib.similarity(from, curve)
+    local to = lib.active(curve)
+    if from.kind ~= curve.kind or from.reversed ~= lib.is_reversed(curve) or #from.points ~= #to then return nil end
+    if lib.is_spline(curve) and from.closed ~= (curve.closed == true) then return nil end
+    local options = lib.options(curve)
+    for name, value in pairs(from.options) do
+        if options[name] ~= value then return nil end
+    end
+    -- (least squares, about the centroids)
+    local n, px, py, qx, qy = #to, 0, 0, 0, 0
+    for i, p in ipairs(from.points) do px, py, qx, qy = px + p.x, py + p.y, qx + to[i].x, qy + to[i].y end
+    px, py, qx, qy = px / n, py / n, qx / n, qy / n
+    local dot, cross, norm = 0, 0, 0
+    for i, p in ipairs(from.points) do
+        local ux, uy, vx, vy = p.x - px, p.y - py, to[i].x - qx, to[i].y - qy
+        dot, cross, norm = dot + ux * vx + uy * vy, cross + ux * vy - uy * vx, norm + ux * ux + uy * uy
+    end
+    if norm == 0 then return nil end
+    -- (a rectangle without a tilt keeps to the map's axes: it doesn't turn)
+    local untilted = curve.kind == "rectangle" and (not to[4] or (to[4].x == to[1].x and to[4].y == to[1].y))
+    local a, b = dot / norm, untilted and 0 or cross / norm
+    if a == 0 and b == 0 then return nil end
+    local t = { a = a, b = b, x = qx - (a * px - b * py), y = qy - (b * px + a * py) }
+    for i, p in ipairs(from.points) do
+        if vect.distance(lib.apply(t, p), to[i]) > SIMILAR then return nil end
+    end
+    return t
+end
+
+--- @param t Similarity
+--- @param p Vector
+--- @return Vector
+function lib.apply(t, p)
+    return { x = t.a * p.x - t.b * p.y + t.x, y = t.b * p.x + t.a * p.y + t.y }
+end
+
+--- The similarity that undoes `from` and then does `to`.
+--- @param from Similarity
+--- @param to Similarity
+--- @return Similarity
+function lib.between(from, to)
+    -- (complex numbers: z -> m z + t; to after from's inverse is m_to/m_from z + ...)
+    local d = from.a * from.a + from.b * from.b
+    local a = (to.a * from.a + to.b * from.b) / d
+    local b = (to.b * from.a - to.a * from.b) / d
+    return { a = a, b = b, x = to.x - (a * from.x - b * from.y), y = to.y - (b * from.x + a * from.y) }
+end
+
 --- All samples at once (small curves, tests).
 --- @param curve Curve
 --- @param max_step number

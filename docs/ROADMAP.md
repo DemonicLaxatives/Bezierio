@@ -32,16 +32,6 @@ headless server), checking:
 Afterwards: turn what the session found into scenarios where a single headless
 player can reproduce it.
 
-## Snappier sliders
-
-The curve section's sliders (curve/definitions.lua) resample the curve on every
-step. Many slider moves are simple transformations of the shape (a move, a turn
-about the centre, a uniform scale), and those could transform the existing
-samples of the primary curve instead of sampling it again. Only the primary
-curve: the plan after it (rasterizing, path planning, placements) is too
-sensitive to transform naively, so it is always recomputed from the new samples.
-Measure with the bench scenario first: how much of a slider step is sampling.
-
 ## Known limits
 
 - Ghosts revived by an instant build (cheat mode, map editor) aren't in the build's

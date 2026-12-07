@@ -103,5 +103,79 @@ do
     check(curve_lib.is_closed(c), "three distinct points: a loop")
 end
 
+-- Moves, turns and scales: the old samples, moved by lib.similarity, lie on the
+-- curve sampled again (what jobs.lua relies on to move the drawn curve)
+do
+    local function nearest(p, list)
+        local best = math.huge
+        for _, q in ipairs(list) do best = math.min(best, (p.x - q.x) ^ 2 + (p.y - q.y) ^ 2) end
+        return math.sqrt(best)
+    end
+    local function moved(handles, f)
+        local out = {}
+        for i, h in ipairs(handles) do out[i] = f(h) end
+        return out
+    end
+    local exact = function(h) return { x = -2 * h.y + 3, y = 2 * h.x - 5 } end -- a quarter turn, twice the size
+    local c30, s30 = math.cos(math.rad(30)), math.sin(math.rad(30))
+    local rounded = function(h) return { x = 1.3 * (c30 * h.x - s30 * h.y) + 7.25, y = 1.3 * (s30 * h.x + c30 * h.y) } end
+    for _, case in ipairs({
+        { "circle", { { x = 0.5, y = 0.5 }, { x = 12.5, y = 0.5 } } },
+        { "ellipse", { { x = 0, y = 0 }, { x = 15, y = 4 }, { x = -2, y = 7 } } },
+        { "arc", { { x = 0, y = 0 }, { x = 10, y = 0 }, { x = 0, y = -10 } } },
+        { "rectangle", { { x = 0.5, y = 0.5 }, { x = 20.5, y = 12.5 }, { x = 16.5, y = 8.5 } } },
+        { "rectangle, tilted", { { x = 0.5, y = 0.5 }, { x = 20.5, y = 12.5 }, { x = 16.5, y = 8.5 }, { x = 10.5, y = 3.5 } } },
+        { "polygon", { { x = 0, y = 0 }, { x = 20, y = 0 }, { x = 10, y = 17 }, { x = 14, y = 0 } } },
+        { "spiral", { { x = 0, y = 0 }, { x = 4, y = 0 }, { x = 14, y = 0 }, { x = 0, y = 30 } } },
+        { "wave", { { x = 0, y = 0 }, { x = 60, y = 0 }, { x = 7.5, y = 6 } } },
+        { "catmull_rom", { { x = 0, y = 0 }, { x = 10, y = 5 }, { x = 20, y = -3 }, { x = 25, y = 10 } } },
+    }) do
+        local kind, handles = case[1]:match("^[%w_]+"), case[2]
+        local old = helpers.shape_curve(kind, handles)
+        local from, samples = curve_lib.snapshot(old), curve_lib.samples(old, 0.25)
+        for name, f in pairs({ exact = exact, rounded = rounded }) do
+                local new = helpers.shape_curve(kind, moved(handles, f))
+            local t = curve_lib.similarity(from, new)
+            -- (a rectangle without a tilt keeps to the map's axes: its handles turned don't turn it)
+            if case[1] == "rectangle" then
+                check(t == nil, "an untilted rectangle, " .. name .. ": no turn")
+                new = helpers.shape_curve(kind, moved(handles, function(h) return { x = 1.5 * h.x + 2, y = 1.5 * h.y - 3 } end))
+                t = curve_lib.similarity(from, new)
+            end
+            check(t ~= nil, kind .. ", " .. name .. ": a move, turn and scale")
+            if t then
+                local fresh, worst = curve_lib.samples(new, 0.25), 0
+                for _, p in ipairs(samples) do worst = math.max(worst, nearest(curve_lib.apply(t, p), fresh)) end
+                check(worst < 0.2, kind .. ", " .. name .. ": moved samples on the curve (" .. string.format("%.3f", worst) .. " off)")
+            end
+        end
+        -- anything else is no move
+        local bent = moved(handles, function(h) return h end)
+        bent[2] = { x = bent[2].x + 1, y = bent[2].y }
+        -- (any two points are a move, turn and scale of any other two: not for a circle)
+        if #handles > 2 then
+            check(curve_lib.similarity(from, helpers.shape_curve(kind, bent)) == nil, kind .. ": a handle moved alone")
+        end
+        check(curve_lib.similarity(from, helpers.shape_curve(kind, handles, true)) == nil, kind .. ": reversed")
+    end
+    local spiral = helpers.shape_curve("spiral", { { x = 0, y = 0 }, { x = 4, y = 0 }, { x = 14, y = 0 }, { x = 0, y = 30 } })
+    local from = curve_lib.snapshot(spiral)
+    curve_lib.set_option(spiral, "counterclockwise", true)
+    check(curve_lib.similarity(from, spiral) == nil, "an option changed")
+    local loop = make({ { x = 0, y = 0 }, { x = 10, y = 5 }, { x = 20, y = -3 } })
+    from = curve_lib.snapshot(loop)
+    loop.closed = true
+    check(curve_lib.similarity(from, loop) == nil, "a spline closed")
+    curve_lib.translate(loop, 3.5, -2)
+    from = curve_lib.snapshot(loop)
+    curve_lib.translate(loop, 10, 0.25)
+    local t = curve_lib.similarity(from, loop)
+    check(t and t.a == 1 and t.b == 0 and math.abs(t.x - 10) < 1e-9 and math.abs(t.y - 0.25) < 1e-9, "the move tool: a move")
+    -- between: undo one, do the other
+    local f, g, p = { a = 0.8, b = 0.6, x = 3, y = -1 }, { a = -1.5, b = 0.2, x = 7, y = 4 }, { x = 2.5, y = -9 }
+    local q, r = curve_lib.apply(curve_lib.between(f, g), curve_lib.apply(f, p)), curve_lib.apply(g, p)
+    check(math.abs(q.x - r.x) < 1e-9 and math.abs(q.y - r.y) < 1e-9, "between")
+end
+
 print(string.format("%d/%d curve edit checks passed", checks - failures, checks))
 os.exit(failures == 0 and 0 or 1)
