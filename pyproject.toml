@@ -16,7 +16,7 @@ from = "lib.debug = true"
 to = "lib.debug = false"
 
 [tool.uv.sources]
-factorio-mod-release = { git = "https://github.com/DemonicLaxatives/factorio-mod-release", rev = "v0.1.0" }
+factorio-mod-release = { git = "https://github.com/DemonicLaxatives/factorio-mod-release", rev = "v0.2.0" }
 
 [dependency-groups]
 dev = [

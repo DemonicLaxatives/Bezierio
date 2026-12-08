@@ -17,7 +17,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "factorio-mod-release", git = "https://github.com/DemonicLaxatives/factorio-mod-release?rev=v0.1.0" },
+    { name = "factorio-mod-release", git = "https://github.com/DemonicLaxatives/factorio-mod-release?rev=v0.2.0" },
     { name = "pytest", specifier = ">=9.2.0" },
 ]
 
@@ -172,8 +172,8 @@ wheels = [
 
 [[package]]
 name = "factorio-mod-release"
-version = "0.1.0"
-source = { git = "https://github.com/DemonicLaxatives/factorio-mod-release?rev=v0.1.0#99966be7a9dd6090edf6835ce4714926721e0c46" }
+version = "0.2.0"
+source = { git = "https://github.com/DemonicLaxatives/factorio-mod-release?rev=v0.2.0#b0d09d03271a53d039bb04d4731fc64fb09228c0" }
 dependencies = [
     { name = "requests" },
 ]
