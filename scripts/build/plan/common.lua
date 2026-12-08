@@ -8,19 +8,27 @@ lib.SAMPLE_STEP = 0.25
 --- Spacing of the extra probes past the ends of an open curve, in tiles.
 lib.END_PROBE_STEP = 0.2
 
---- Work units per operation, for budgeting.
+--- Work units per operation, for budgeting: in proportion to the time each takes
+--- (measured outside the game, Lua 5.4, on the bench scenario's curve), so that a
+--- unit is about the same time whatever the work (see jobs.DEFAULT_BUDGET).
 lib.COST = {
-    sample = 1,  -- one curve sample
-    frame = 1,   -- one pass over one sample (tangent / fill / normal + index)
-    sweep = 1,   -- one probe across the curve
-    cell = 10,   -- classifying one cell (nearest-sample search)
-    place = 4,   -- trying one spaced entity position
+    sample = 6,     -- one curve sample
+    frame = 0.5,    -- one pass over one sample (tangent / fill / normal + index / bend)
+    sweep = 0.2,    -- one probe across the curve
+    cell = 25,      -- classifying one cell (geometry.grid_distance: searches the index)
+    near = 2.5,     -- ... when the shortcut applies (geometry.grid_distance_near)
+    nearest = 6,    -- geometry.nearest_frame
+    join = 0.5,     -- the joins stage: looking at one cell's corners
+    place = 4,      -- trying one spaced entity position
 }
 
+--- A cell's key in the planner's tables (a number: cheaper than a string to
+--- make and look up). Unique while |y| < 2^23, far beyond the map's edge.
 --- @param x integer
 --- @param y integer
+--- @return integer
 function lib.cell_key(x, y)
-    return x .. "," .. y
+    return x * 16777216 + y
 end
 
 --- Item counts beyond the layer's own item (undergrounds, pumps), for the totals.

@@ -16,6 +16,9 @@ local lib = {}
 --- @field t Vector  # unit tangent
 --- @field n Vector  # unit normal
 --- @field w number  # |n.x| + |n.y|
+--- @field s number   # for grid_distance_near (lib.reach_frame, with the normal)
+--- @field tt number
+--- @field q number
 
 --- Quantization of u: on rational slopes (45° especially) cell centres land exactly on
 --- band edges, and sampling noise (~1e-5) would otherwise push both cells of a
@@ -28,6 +31,18 @@ local BUCKET = 4
 --- Max |along-tangent offset| for a frame to count as a foot point of a position
 --- (samples are at most 0.25 apart).
 local FOOT_TOLERANCE = 0.3
+
+--- grid_distance looks at foot points up to SCAN_RADIUS * nearest distance + SCAN_SLACK away.
+local SCAN_RADIUS, SCAN_SLACK = 1.415, 0.05
+
+--- grid_distance_near applies where the stretch of curve around the cell turns by at
+--- most this much (radians) ...
+local NEAR_TURN = math.pi / 2
+--- ... and bends gently enough: bend (per tile) * distance stays below this (< 1, the
+--- margin for rounding).
+local NEAR_BEND = 0.9
+
+local SIDES = { -1, 1 }
 
 --- @param a Vector
 --- @param b Vector
@@ -93,8 +108,8 @@ end
 --- @param c Vector
 --- @return integer index, number squared_distance
 function lib.nearest_frame(frames, index, c)
-    local dist2 = lib.dist2
-    local cx, cy = math.floor(c.x / BUCKET), math.floor(c.y / BUCKET)
+    local x, y = c.x, c.y
+    local cx, cy = math.floor(x / BUCKET), math.floor(y / BUCKET)
     local best, best_d = 1, math.huge
     local r = 0
     while true do
@@ -106,8 +121,11 @@ function lib.nearest_frame(frames, index, c)
                 for by = cy - r, cy + r, step do
                     local list = column[by]
                     if list then
-                        for _, j in ipairs(list) do
-                            local d = dist2(c, frames[j].p)
+                        for k = 1, #list do
+                            local j = list[k]
+                            local p = frames[j].p
+                            local dx, dy = x - p.x, y - p.y
+                            local d = dx * dx + dy * dy
                             if d < best_d or (d == best_d and j < best) then best, best_d = j, d end
                         end
                     end
@@ -139,6 +157,14 @@ local function frame_u(frames, j, c)
     return vect.dot(rel, f.n) / f.w, along
 end
 
+--- Whether foot point j (at grid distance u) beats the best so far: nearer, or as
+--- near and earlier (on straight stretches neighbours tie to the last bit).
+local function closer(u, j, best_u, best_j)
+    if best_u == nil then return true end
+    local a, b = math.abs(u), math.abs(best_u)
+    return a < b or (a == b and j < best_j)
+end
+
 --- Signed grid-unit distance of a position from the curve, or nil when it lies
 --- beyond the ends of the curve.
 ---
@@ -155,25 +181,215 @@ function lib.grid_distance(frames, index, c)
     local best_u = frame_u(frames, j0, c)
     local best_j = j0
 
-    local radius = math.sqrt(d0) * 1.415 + 0.05
+    local x, y = c.x, c.y
+    local radius = math.sqrt(d0) * SCAN_RADIUS + SCAN_SLACK
     local radius2 = radius * radius
-    for bx = math.floor((c.x - radius) / BUCKET), math.floor((c.x + radius) / BUCKET) do
+    for bx = math.floor((x - radius) / BUCKET), math.floor((x + radius) / BUCKET) do
         local column = index[bx]
         if column then
-            for by = math.floor((c.y - radius) / BUCKET), math.floor((c.y + radius) / BUCKET) do
+            for by = math.floor((y - radius) / BUCKET), math.floor((y + radius) / BUCKET) do
                 local list = column[by]
                 if list then
-                    for _, j in ipairs(list) do
-                        if j ~= j0 and lib.dist2(c, frames[j].p) <= radius2 then
+                    for k = 1, #list do
+                        local j = list[k]
+                        local p = frames[j].p
+                        local dx, dy = x - p.x, y - p.y
+                        if j ~= j0 and dx * dx + dy * dy <= radius2 then
                             local u, along = frame_u(frames, j, c)
-                            if u and math.abs(along) <= FOOT_TOLERANCE
-                                and (best_u == nil or math.abs(u) < math.abs(best_u)) then
+                            if u and math.abs(along) <= FOOT_TOLERANCE and closer(u, j, best_u, best_j) then
                                 best_u, best_j = u, j
                             end
                         end
                     end
                 end
             end
+        end
+    end
+    if not best_u then return nil end
+    return math.floor(best_u * U_QUANTUM + 0.5) / U_QUANTUM, best_j
+end
+
+-- The shortcut ---------------------------------------------------------------------
+-- Nearly every cell lies beside a single stretch of the curve. There the distance to
+-- the cell, frame by frame, falls to one minimum and rises again, and the cell's
+-- offset along the frames' tangents only falls, as long as the stretch bends gently
+-- compared with how far the cell is (bend * distance < 1: the cell isn't past the
+-- centre of a bend). Then the nearest frame is found by walking from the frame that
+-- probed the cell, and the foot points are the frames around it: grid_distance's
+-- answer, without searching the index.
+
+--- Fill in what the shortcut needs as frame k gets its tangent (frames before it
+--- have theirs):
+---   s   length of the line through the samples, up to frame k
+---   tt  how much that line turns (radians) from frame 1 up to frame k
+---   q   how sharply the curve bends from frame k to the next, per tile: past the
+---       next frame's advance, both the change of tangent and the change of
+---       direction of the line through the samples (math.huge at repeated points)
+--- @param frames CurveFrame[]
+--- @param k integer
+function lib.reach_frame(frames, k)
+    local f = frames[k]
+    f.s, f.tt, f.q = 0, 0, 0
+    if k == 1 then return end
+    local a = frames[k - 1]
+    local dx, dy = f.p.x - a.p.x, f.p.y - a.p.y
+    local len = math.sqrt(dx * dx + dy * dy)
+    f.s, f.tt = a.s + len, a.tt
+    -- Tangents: (c - p) . t falls from frame k - 1 to k when |c - p| * q < 1.
+    local adv = dx * f.t.x + dy * f.t.y
+    local tx, ty = f.t.x - a.t.x, f.t.y - a.t.y
+    local turn = math.sqrt(tx * tx + ty * ty)
+    if len == 0 then
+        a.q = math.huge
+    elseif turn > 0 then
+        a.q = adv > 0 and turn / adv or math.huge
+    end
+    if k < 3 or len == 0 then return end
+    -- The line through the samples: the squared distance falls from sample k - 2 to
+    -- k - 1 while (c - m) . u > 0 (m: the midpoint between them, u: their direction),
+    -- and that falls over the next pair when |c - m| * q < 1 (as above).
+    local b = frames[k - 2]
+    local ex, ey = a.p.x - b.p.x, a.p.y - b.p.y
+    local elen = math.sqrt(ex * ex + ey * ey)
+    if elen == 0 then return end -- (b.q is math.huge already)
+    local ux, uy, vx, vy = ex / elen, ey / elen, dx / len, dy / len
+    local madv = ((f.p.x - b.p.x) * vx + (f.p.y - b.p.y) * vy) / 2
+    local wx, wy = vx - ux, vy - uy
+    local cturn = math.sqrt(wx * wx + wy * wy)
+    if cturn > 0 then b.q = math.max(b.q, madv > 0 and cturn / madv or math.huge) end
+    a.tt = a.tt + math.acos(math.max(-1, math.min(1, ux * vx + uy * vy)))
+    f.tt = a.tt
+end
+
+--- @class ReachLevel  # the frames within `level` buckets of a bucket, when they are one stretch
+--- @field a integer   # first frame
+--- @field b integer   # last frame
+--- @field k number    # sharpest bend (frames' q) from a to b - 1
+
+--- @class ReachBucket
+--- @field r integer          # rings of buckets counted so far
+--- @field lo integer         # lowest frame index within them
+--- @field hi integer         # highest
+--- @field count integer      # frames within them
+--- @field klo integer|nil    # frames whose q is in k
+--- @field khi integer|nil
+--- @field k number
+--- @field levels table<integer, ReachLevel|false>  # by rings: false when not one stretch
+
+--- @alias Reach table<integer, table<integer, ReachBucket>>  # bucket x -> bucket y -> what the shortcut knows around it
+
+--- The frames within `rings` buckets of bucket (bx, by), when they are one stretch of
+--- the curve (consecutive indices), else false. Counted ring by ring and kept in
+--- `reach`, so each bucket's rings are counted once.
+--- @param frames CurveFrame[]
+--- @param index FrameIndex
+--- @param reach Reach
+--- @return ReachLevel|false
+local function reach_level(frames, index, reach, bx, by, rings)
+    local column = reach[bx]
+    if not column then column = {}; reach[bx] = column end
+    local st = column[by]
+    if not st then
+        st = { r = -1, lo = math.huge, hi = -math.huge, count = 0, k = 0, levels = {} }
+        column[by] = st
+    end
+    while st.r < rings do
+        local r = st.r + 1
+        local lo, hi, count = st.lo, st.hi, st.count
+        for ix = bx - r, bx + r do
+            local col = index[ix]
+            if col then
+                local step = (ix == bx - r or ix == bx + r) and 1 or 2 * r
+                for iy = by - r, by + r, step do
+                    local list = col[iy]
+                    if list then
+                        count = count + #list
+                        if list[1] < lo then lo = list[1] end
+                        if list[#list] > hi then hi = list[#list] end
+                    end
+                end
+            end
+        end
+        st.r, st.lo, st.hi, st.count = r, lo, hi, count
+        if hi - lo + 1 == count then
+            -- (the sharpest bend over frames lo .. hi - 1, adding only frames not counted yet)
+            local k, last = st.k, hi - 1
+            if not st.klo then
+                for i = lo, last do if frames[i].q > k then k = frames[i].q end end
+            else
+                for i = lo, st.klo - 1 do if frames[i].q > k then k = frames[i].q end end
+                for i = st.khi + 1, last do if frames[i].q > k then k = frames[i].q end end
+            end
+            st.k, st.klo, st.khi = k, lo, last
+            st.levels[r] = { a = lo, b = hi, k = k }
+        else
+            st.levels[r] = false
+        end
+    end
+    return st.levels[rings]
+end
+
+--- grid_distance(frames, index, c) for a cell probed from frame h, when the shortcut
+--- applies (see above); false when it doesn't.
+---
+--- Why it gives the same answer: every frame grid_distance looks at is within
+--- reach = |c - p_h| * (1 + SCAN_RADIUS) + SCAN_SLACK of p_h, so within the buckets
+--- searched; those frames are one stretch, turning by at most `turn`, so any of them
+--- within reach is at most reach / cos(turn / 2) along the line through the samples
+--- from h, and at most |c - p_h| plus that from c; the stretch's sharpest bend times
+--- that is below 1, so the distance and offset fall and rise as said above.
+--- @param frames CurveFrame[]
+--- @param index FrameIndex
+--- @param c Vector
+--- @param h integer       # the frame that probed c
+--- @param reach Reach     # kept between calls (plain data)
+--- @return number|nil|false u, integer|nil j
+function lib.grid_distance_near(frames, index, c, h, reach)
+    local x, y = c.x, c.y
+    local ph = frames[h].p
+    local dx, dy = x - ph.x, y - ph.y
+    local dh = math.sqrt(dx * dx + dy * dy)
+    local around = dh * (1 + SCAN_RADIUS) + SCAN_SLACK
+    local level = reach_level(frames, index, reach, math.floor(ph.x / BUCKET), math.floor(ph.y / BUCKET),
+        math.floor(around / BUCKET) + 1)
+    if not level then return false end
+    local turn = level.b > level.a and frames[level.b - 1].tt - frames[level.a].tt or 0
+    if turn > NEAR_TURN then return false end
+    if level.k * (dh + around / math.cos(turn / 2) + 0.25) >= NEAR_BEND then return false end
+
+    -- The nearest frame (the first, of equally near ones): downhill from h.
+    local n = #frames
+    local function d2(j)
+        local p = frames[j].p
+        local ex, ey = x - p.x, y - p.y
+        return ex * ex + ey * ey
+    end
+    local j0, d0 = h, d2(h)
+    while j0 < n do
+        local d = d2(j0 + 1)
+        if d > d0 then break end
+        j0, d0 = j0 + 1, d
+    end
+    while j0 > 1 do
+        local d = d2(j0 - 1)
+        if d > d0 then break end
+        j0, d0 = j0 - 1, d
+    end
+
+    -- Foot points around it, out to the scan radius or to where the offset along
+    -- the tangent is past FOOT_TOLERANCE (it only falls with j).
+    local best_u, best_j = frame_u(frames, j0, c), j0
+    local radius = math.sqrt(d0) * SCAN_RADIUS + SCAN_SLACK
+    local radius2 = radius * radius
+    for _, dir in ipairs(SIDES) do
+        local j = j0 + dir
+        while j >= 1 and j <= n and d2(j) <= radius2 do
+            local u, along = frame_u(frames, j, c)
+            if along * dir < -FOOT_TOLERANCE then break end
+            if u and math.abs(along) <= FOOT_TOLERANCE and closer(u, j, best_u, best_j) then
+                best_u, best_j = u, j
+            end
+            j = j + dir
         end
     end
     if not best_u then return nil end

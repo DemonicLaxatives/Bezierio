@@ -444,7 +444,7 @@ function lib.step(job, walk, band, budget, h)
                     hx = fw / 2 - lib.MARGIN, hy = fh / 2 - lib.MARGIN, w = fw, h = fh, s = walk.arc[j],
                     done = false, powered = false, order = walk.i,
                 })
-                used = used + h.COST.cell
+                used = used + h.COST.nearest
             end
             walk.i = walk.i + 1
             used = used + 1

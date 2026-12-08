@@ -67,7 +67,7 @@ local function stage_fill(job, budget)
     return used
 end
 
---- Normals and the spatial index.
+--- Normals, the spatial index, and what grid_distance_near needs.
 --- @param job PlannerJob
 --- @param budget number
 local function stage_normals(job, budget)
@@ -80,6 +80,7 @@ local function stage_normals(job, budget)
         end
         geometry.finish_frame(f)
         geometry.index_add(job.index, frames, job.cursor)
+        geometry.reach_frame(frames, job.cursor)
         job.cursor = job.cursor + 1
         used = used + C.COST.frame
     end

@@ -134,14 +134,15 @@ lib.bands = bands.bands
 --- @field move CurveMove|nil              # moving the samples and the drawn curve by `moved`'s latest step (draw.step_move)
 --- @field frames CurveFrame[]
 --- @field index FrameIndex
+--- @field reach Reach                    # grid_distance_near's counts around buckets (rasterize)
 --- @field cursor integer                 # position within the current stage
 --- @field last_tangent Vector|nil
 --- @field bands LayerBand[]
 --- @field umin number
 --- @field umax number
---- @field seen table<string, boolean>    # cells already classified
+--- @field seen table<integer, boolean>    # cells already classified
 --- @field waiting table<integer, WaitingCell[]>|nil  # rasterize: classified cells waiting for their frame
---- @field occupied table<string, boolean|"rail">  # cells taken by entities ("rail": by a rail piece)
+--- @field occupied table<integer, boolean|"rail">  # cells taken by entities ("rail": by a rail piece)
 --- @field spaced integer[]               # indices into bands, in placement order
 --- @field spaced_cursor integer
 --- @field walk SpacedWalk|SmartWalk|nil
@@ -149,8 +150,8 @@ lib.bands = bands.bands
 --- @field outer_minus number             # ... on the - side
 --- @field last_warning Vector|nil
 --- @field join_cells {x: integer, y: integer, band: LayerBand}[]|nil  # cells of layers that join corners, in order
---- @field join_at table<string, integer>|nil  # cell -> layer index, for those layers
---- @field tiled table<string, true>|nil       # cells with a (non-underlay) tile
+--- @field join_at table<integer, integer>|nil  # cell -> layer index, for those layers
+--- @field tiled table<integer, true>|nil       # cells with a (non-underlay) tile
 --- @field recent table<integer, integer[]>|nil  # rasterize: latest band entities per wired layer (plan/raster.lua)
 --- @field path_cells table<integer, table<integer, PathCell[]>>|nil  # rasterize: path layers' cells per line
 --- @field rail_queue integer[]|nil             # rails: bands left to lay track in (plan/track.lua)
@@ -159,16 +160,16 @@ lib.bands = bands.bands
 --- @field path_setup {lines: {line: string, cells: PathCell[], belts: boolean}[], li: integer, ci: integer}|nil  # paths: filing the lines' cells (plan/lines.lua)
 --- @field path_queue table[]|nil               # paths: route and emit items, in order
 --- @field path_emits table[]|nil               # paths: the emit items, queued once routing is done
---- @field line_cells table<string, table<string, PathCell>>|nil  # line -> its cells by key
---- @field line_of table<string, string>|nil    # cell -> the line it belongs to
+--- @field line_cells table<string, table<integer, PathCell>>|nil  # line -> its cells by key
+--- @field line_of table<integer, string>|nil    # cell -> the line it belongs to
 --- @field line_layer table<string, integer>|nil  # line -> its layer
---- @field locked table<string, true>|nil       # corner cells taken from another line
+--- @field locked table<integer, true>|nil       # corner cells taken from another line
 --- @field routes table<string, PathCell[][]>|nil  # line -> its route
 --- @field reroutes table<string, integer>|nil  # line -> times routed again
---- @field belt_cells table<string, true>|nil   # cells of belt lines
---- @field feed_pipes table<string, string>|nil # plain pipe cells -> their line (turret feeds)
+--- @field belt_cells table<integer, true>|nil   # cells of belt lines
+--- @field feed_pipes table<integer, string>|nil # plain pipe cells -> their line (turret feeds)
 --- @field feed_pipe_names table<string, string>|nil  # line -> its pipe
---- @field feed_belts table<string, true>|nil   # belt cells (turret feeds)
+--- @field feed_belts table<integer, true>|nil   # belt cells (turret feeds)
 --- @field plan BuildPlan
 
 --- @param curve Curve
@@ -191,6 +192,7 @@ function lib.new_job(curve, layers)
         source = curve_lib.snapshot(curve),
         frames = {},
         index = {},
+        reach = {},
         cursor = 1,
         last_tangent = nil,
         bands = {},

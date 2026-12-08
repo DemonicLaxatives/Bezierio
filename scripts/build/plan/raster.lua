@@ -51,7 +51,7 @@ end
 --- @param layer Layer
 --- @param x integer
 --- @param y integer
---- @param key string
+--- @param key integer
 local function band_entity(job, layer, x, y, key)
     local plan = job.plan
     plan.counts[layer.idx] = (plan.counts[layer.idx] or 0) + 1
@@ -69,7 +69,7 @@ end
 --- @param band LayerBand
 --- @param x integer
 --- @param y integer
---- @param key string    # cell_key(x, y)
+--- @param key integer    # cell_key(x, y)
 --- @return boolean  # whether a tile was placed
 local function emit_cell(job, band, x, y, key)
     local layer = band.layer
@@ -105,7 +105,7 @@ end
 --- @param job PlannerJob
 --- @param x integer
 --- @param y integer
---- @param key string
+--- @param key integer
 --- @param u number  # grid distance from the curve
 --- @param j integer # the frame it belongs to
 local function place_cell(job, x, y, key, u, j)
@@ -134,7 +134,7 @@ end
 --- @class WaitingCell  # a classified cell waiting for its frame (see lib.AHEAD)
 --- @field x integer
 --- @field y integer
---- @field key string
+--- @field key integer
 --- @field u number
 
 --- Place the cells that waited for frame j (see lib.AHEAD).
@@ -171,8 +171,14 @@ local function rasterize_frame(job, f, shift)
         local key = cell_key(x, y)
         if not seen[key] then
             seen[key] = true
-            used = used + C.COST.cell
-            local u, j = geometry.grid_distance(job.frames, job.index, { x = x + 0.5, y = y + 0.5 })
+            local c = { x = x + 0.5, y = y + 0.5 }
+            local u, j = geometry.grid_distance_near(job.frames, job.index, c, job.cursor, job.reach)
+            if u == false then
+                used = used + C.COST.cell
+                u, j = geometry.grid_distance(job.frames, job.index, c)
+            else
+                used = used + C.COST.near
+            end
             if u and j and j > job.cursor + lib.AHEAD then
                 job.waiting = job.waiting or {}
                 local list = job.waiting[j]
@@ -234,7 +240,7 @@ end
 --- @param band LayerBand
 --- @param x integer
 --- @param y integer
---- @param key string
+--- @param key integer
 --- @param u number
 --- @param j integer
 collect_path_cell = function(job, band, x, y, key, u, j)

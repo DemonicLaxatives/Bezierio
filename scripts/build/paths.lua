@@ -31,8 +31,6 @@ lib.MAX_JUMP_INSIDE = 200
 local STEPS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 local DIAGONALS = { { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }
 
-local function key(x, y) return x .. "," .. y end
-
 --- Direction from cell a to the 4-adjacent cell b.
 --- @param a PathCell
 --- @param b PathCell
@@ -275,12 +273,12 @@ function lib.pieces(segment, opts)
             local last, before = segment[i], segment[i - 1]
             for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
                 local tx, ty = last.x + d[1], last.y + d[2]
-                if not (tx == before.x and ty == before.y) and (trimmed[key(tx, ty)] or not opts.taken(tx, ty)) then return true end
+                if not (tx == before.x and ty == before.y) and (trimmed[num_key(tx, ty)] or not opts.taken(tx, ty)) then return true end
             end
             return false
         end
         while n >= 2 and not way_out(n) do
-            trimmed[key(segment[n].x, segment[n].y)] = true
+            trimmed[num_key(segment[n].x, segment[n].y)] = true
             n = n - 1
         end
         if n < #segment then
@@ -304,7 +302,7 @@ function lib.pieces(segment, opts)
                 for _, d in ipairs({ straight, (straight + 4) % 16, (straight + 12) % 16 }) do
                     local step = d == lib.EAST and { 1, 0 } or d == lib.WEST and { -1, 0 } or d == lib.SOUTH and { 0, 1 } or { 0, -1 }
                     local tx, ty = last.x + step[1], last.y + step[2]
-                    if not (tx == before.x and ty == before.y) and (trimmed[key(tx, ty)] or not opts.taken(tx, ty)) then
+                    if not (tx == before.x and ty == before.y) and (trimmed[num_key(tx, ty)] or not opts.taken(tx, ty)) then
                         moves[n] = d
                         break
                     end

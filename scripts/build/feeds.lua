@@ -23,7 +23,8 @@ function lib.rotate(v, direction)
     return { x = x, y = y }
 end
 
-local function key(x, y) return x .. "," .. y end
+--- A cell's key (a number: cheaper than a string).
+local function key(x, y) return x * 16777216 + y end
 
 --- Whether the tile at (tx, ty) overlaps a turret's collision box (`box`: facing
 --- north, relative to its position), turned the way the turret faces. That's

@@ -131,7 +131,9 @@ Heavy work is never done in a single tick. Every job is plain data in
 `storage.controllers[i].work`: no closures or coroutines. So jobs survive
 save/load and run identically on every multiplayer peer. Costs per operation
 are in each module's `COST` table, and the budget counts work units, not time,
-which keeps it deterministic. The curve, the control points with their lines,
+which keeps it deterministic. The planner's costs (`plan/common.lua`) are in
+proportion to measured time, so a faster operation needs a lower cost before it
+plans in fewer ticks. The curve, the control points with their lines,
 and the warning marks are drawn once per render mode (`draw.render_modes`: the
 world, and the map unless the player's `draw_on_map` setting is off, since no
 mode does both), so they cost that many times as much. On the map, the curve's
@@ -471,7 +473,14 @@ clamped to the new range, plus the offset.
    takes no room: the next layer out starts where it starts.
 4. **Rasterize**: sweep cells near the curve and compute each cell centre's `u`.
    - Exact nearest sample via a spatial hash. Where the curve passes near itself,
-     the branch with the smallest |u| wins.
+     the branch with the smallest |u| wins (of equal ones, the earlier sample).
+   - Most cells skip that search (`geometry.grid_distance_near`, the same answer):
+     when the samples around the probing one are a single stretch of the curve that
+     bends gently compared with the cell's distance, the distance falls to one
+     minimum along it, so walking from the probing sample finds the nearest, and the
+     foot points are its neighbours. Per bucket of the index, the stretch and its
+     sharpest bend are counted once (`job.reach`). `tests/unit/geometry.lua` checks
+     it against the full search on every cell.
    - `u` is quantized to 1/1024 so exact ties on rational slopes fall
      deterministically into one band.
    - Each cell gets at most one band, so layers never overlap. Underlay bands are
@@ -1050,6 +1059,7 @@ parallel on 24 threads):
 |---|---|
 | `plan_snapshot.lua` | Planner output for 37 fixed cases matches `snapshots/plans.txt`. Run with `--update` only for an intended change, and review the diff. |
 | `planner_jobs.lua` | Running the planner in tiny slices gives exactly the one-shot plan; a finished job keeps only `KEEP_WHEN_DONE`. |
+| `geometry.lua` | `grid_distance_near` (the rasterize stage's shortcut) gives exactly `grid_distance`'s answer on every cell it takes, on random curves, a spiral and shapes; both run. |
 | `plan_properties.lua` | Random curves and loops: no overlaps, wall layers never joined only at a corner where a corner cell was free, an unbroken layer 0 wall line (a ring through the seam for loops), poles in reach except counted gaps, and bend warnings where they belong. Adding an underlay anywhere never moves an entity or a tile. Smart poles: every powered entity is covered or counted in `plan.unpowered` (exactly), and without consumers the poles are about a wire reach apart. Circles and ellipses make an unbroken 1-wide wall ring; arcs are one piece. |
 | `curve_edit.lua` | Inserting (including where a shift-click goes); reversing keeps the points and samples the curve backwards. |
 | `layers.lua` | Which layer settings survive picking another item (`registry.carry_over`). |

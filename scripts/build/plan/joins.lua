@@ -23,7 +23,7 @@ local function stage_joins(job, budget)
     while used < budget and cells[job.cursor] do
         local c = cells[job.cursor]
         local idx = c.band.layer.idx
-        used = used + 4
+        used = used + C.COST.join
         for _, d in ipairs(DIAGONALS) do
             local ox, oy = c.x + d[1], c.y + d[2]
             if at[cell_key(ox, oy)] == idx and at[cell_key(ox, c.y)] ~= idx and at[cell_key(c.x, oy)] ~= idx then
