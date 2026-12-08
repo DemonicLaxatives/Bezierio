@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.0.0
-Date: 00.00.0000
+Version: 0.2.7
+Date: 08.12.2026
   Features:
     - Shapes are defined in tabs instead of a list of handles, each a tool of its own: it asks for one step at a time (click it, or type it), keeps what you entered even when that makes no shape (and says why), and lets you pick any step again to change it; a picked step stays picked while you click it into place. Switching tabs carries the shape over when there is one (a setting turns this off). Each curve type keeps its tab, also in export strings.
     - Circle: centre and radius.
