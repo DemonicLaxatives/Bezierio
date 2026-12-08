@@ -177,5 +177,25 @@ do
     check(math.abs(q.x - r.x) < 1e-9 and math.abs(q.y - r.y) < 1e-9, "between")
 end
 
+-- Freehand: a stroke, simplified, in a list of its own
+do
+    local c = make({ { x = 1, y = 1 }, { x = 2, y = 2 } }, true)
+    c.kind = "freehand"
+    local stroke = {}
+    for i = 0, 20 do stroke[#stroke + 1] = { x = i, y = (i % 2) * 0.2 } end -- a wobbly line
+    for i = 1, 20 do stroke[#stroke + 1] = { x = 20, y = i + 0.004 } end    -- then a corner
+    curve_lib.set_stroke(c, stroke)
+    local pts = curve_lib.active(c)
+    check(#pts == 3 and pts[2].x == 20 and pts[2].y == 0 and pts[3].y == 20, "stroke: the corners kept, rounded")
+    check(#c.points == 2 and c.points[2].x == 2, "stroke: the spline's points untouched")
+    check(not curve_lib.is_closed(c) and curve_lib.is_drawable(c), "freehand: drawn, never a loop")
+    check(#curve_lib.samples(c, 0.5) > 40, "freehand: sampled as a spline")
+    curve_lib.set_stroke(c, { { x = 5, y = 5 } })
+    check(#curve_lib.active(c) == 1, "a new stroke replaces the last")
+    curve_lib.set_stroke(c, stroke)
+    local copy = curve_lib.from_data(curve_lib.to_data(c))
+    check(copy and copy.kind == "freehand" and #curve_lib.active(copy) == 3 and #copy.points == 0, "freehand: export and import")
+end
+
 print(string.format("%d/%d curve edit checks passed", checks - failures, checks))
 os.exit(failures == 0 and 0 or 1)

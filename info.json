@@ -5,7 +5,7 @@
   "author": "DemonicLaxatives",
   "factorio_version": "2.1",
   "dependencies": [
-    "base >= 2.1"
+    "base >= 2.1.22"
   ],
   "description": "Build entities and tiles along a curve."
 }

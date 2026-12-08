@@ -437,6 +437,29 @@ step("shapes from their definitions", function(player)
   check(controller().curve.options.catmull_rom == nil, "back to centripetal: nothing kept")
 end)
 
+step("freehand: the pencil draws", function(player)
+  dev("select", P, "curve_kind", 9)
+  check(not el(player, "closed_loop").visible, "freehand: no closed loop toggle")
+  dev("click", P, "pointer_button")
+  check(player.cursor_stack.valid_for_read and player.cursor_stack.name == "bezierio-pencil"
+    and el(player, "pointer_button").toggled, "the pointer button gives the pencil")
+  local stroke = {}
+  for i = 0, 20 do stroke[#stroke + 1] = { x = i, y = 30 + (i % 2) * 0.2 } end
+  for i = 1, 10 do stroke[#stroke + 1] = { x = 20, y = 30 + i } end
+  dev("stroke", P, stroke)
+  local pts = controller().curve.handles.freehand
+  check(#pts == 3 and pts[2].x == 20 and point_count() == 3, "the stroke, down to its corners; the spline's points kept")
+  check(not controller().ui.stroke, "the trail is gone")
+  dev("pointer", P, { x = 50, y = 50 })
+  check(#controller().curve.handles.freehand == 3, "a pencil click adds no point")
+  dev("stroke", P, { { x = 0, y = 0 }, { x = 5, y = 3 }, { x = 10, y = 0 } }, true)
+  pts = controller().curve.handles.freehand
+  check(#pts == 2 and pts[1].x == 0 and pts[2].x == 10, "drag events lost: from the start to the release")
+  dev("select", P, "curve_kind", 1)
+  check(player.cursor_stack.name == "bezierio-pointer", "back to the curve: the pointer in hand again")
+  dev("click", P, "pointer_button")
+end)
+
 step("export and import the curve", function(player)
   local before = helpers.table_to_json(controller().curve)
   dev("click", P, "curve_export")

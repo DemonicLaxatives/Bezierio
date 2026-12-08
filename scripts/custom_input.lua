@@ -15,10 +15,16 @@
 ---
 --- In move mode (the move button), left click moves the curve's centre there and
 --- right click leaves move mode.
+---
+--- Freehand: the pointer is the pencil, a selection tool. Drag to draw: the
+--- stroke replaces the drawing (simplified, curve.set_stroke). Its clicks only
+--- count in move mode. The engine sends the drag's cursor positions "best
+--- effort" (they may be dropped); the release always comes.
 local curve_lib = require("scripts.curve.curve")
 local tabs = require("scripts.curve.tabs")
 local curve_control = require("scripts.gui.curve_control")
 local state = require("scripts.state")
+local draw = require("scripts.draw")
 
 local lib = {}
 
@@ -38,6 +44,7 @@ end
 local function pointer_player(e)
     local player = game.get_player(e.player_index)
     if not player or on_gui(e) or not curve_control.holds_pointer(player) then return nil end
+    if curve_control.holds_pencil(player) and state.ui(player.index).pointer_mode ~= "move" then return nil end
     return player
 end
 
@@ -146,11 +153,89 @@ function lib.on_select_next(e) cycle(e, 1) end
 --- @param e EventData.CustomInputEvent
 function lib.on_select_previous(e) cycle(e, -1) end
 
---- Keep the pointer button in sync. The selection stays when the pointer is put away.
+--- Keep the pointer button in sync (and the tool in hand to the kind: the take
+--- pointer key spawns the pointer). The selection stays when the pointer is put away.
 --- @param e EventData.on_player_cursor_stack_changed
 function lib.on_cursor_changed(e)
     local player = game.get_player(e.player_index)
-    if player then curve_control.sync_pointer_button(player) end
+    if not player then return end
+    curve_control.sync_tool(player)
+    curve_control.sync_pointer_button(player)
+end
+
+-- The pencil --------------------------------------------------------------------
+
+--- The stroke being drawn (ui.stroke: its points and trail lines), if this is a
+--- pencil drag outside move mode.
+--- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
+--- @return table|nil ui
+local function pencil_ui(e)
+    if e.item ~= curve_control.PENCIL or e.selection_mode ~= defines.selection_mode.select then return nil end
+    local ui = state.ui(e.player_index)
+    if ui.pointer_mode == "move" then return nil end
+    return ui
+end
+
+--- Drop the stroke and its trail.
+--- @param ui table
+--- @return Vector[]|nil points
+local function end_stroke(ui)
+    local stroke = ui.stroke
+    ui.stroke = nil
+    if not stroke then return nil end
+    for _, line in ipairs(stroke.lines) do if line.valid then line.destroy() end end
+    return stroke.points
+end
+
+--- Add a cursor position to the stroke and draw the trail up to it (in the world,
+--- and on the map unless the player turned map drawing off).
+--- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
+--- @param stroke table
+local function extend(e, stroke)
+    local last, p = stroke.points[#stroke.points], e.cursor_position
+    if p.x == last.x and p.y == last.y then return end
+    stroke.points[#stroke.points + 1] = { x = p.x, y = p.y }
+    -- (on the map too, as the curve is)
+    draw.draw_each_mode(draw.render_modes(e.player_index), draw.map_scale(state.view(e.player_index)), stroke.lines,
+        rendering.draw_line, { color = { 1, 0.5, 0 }, width = 2, from = last, to = p, surface = e.surface, players = { e.player_index } })
+end
+
+--- @param e EventData.on_player_start_selected_area
+function lib.on_stroke_start(e)
+    local ui = pencil_ui(e)
+    if not ui then return end
+    end_stroke(ui)
+    ui.stroke = { points = { { x = e.position.x, y = e.position.y } }, lines = {} }
+    extend(e, ui.stroke)
+end
+
+--- @param e EventData.on_player_change_selected_area
+function lib.on_stroke_change(e)
+    local stroke = pencil_ui(e) and state.ui(e.player_index).stroke
+    if stroke then extend(e, stroke) end
+end
+
+--- Released: the stroke (or, its drag events dropped, the line from where it
+--- started) becomes the drawing. A click draws nothing.
+--- @param e EventData.on_player_selected_area
+function lib.on_stroke_end(e)
+    local ui = pencil_ui(e)
+    local player = game.get_player(e.player_index)
+    if not (ui and player) then return end
+    local stroke = ui.stroke or { points = { { x = e.position.x, y = e.position.y } }, lines = {} }
+    extend(e, stroke)
+    ui.stroke = stroke
+    local points = end_stroke(ui) --[[@as Vector[] ]]
+    if #points < 2 then return end
+    curve_lib.set_stroke(state.curve(player.index), points)
+    ui.selected_point = nil
+    state.request_point_redraw(player.index)
+    curve_control.points_changed(player)
+end
+
+--- @param e EventData.on_player_cancel_selected_area
+function lib.on_stroke_cancel(e)
+    if e.item == curve_control.PENCIL then end_stroke(state.ui(e.player_index)) end
 end
 
 script.on_event("bezierio-pointer", lib.on_pointer)
@@ -159,5 +244,9 @@ script.on_event("bezierio-pointer-remove", lib.on_pointer_remove)
 script.on_event("bezierio-select-next", lib.on_select_next)
 script.on_event("bezierio-select-previous", lib.on_select_previous)
 script.on_event(defines.events.on_player_cursor_stack_changed, lib.on_cursor_changed)
+script.on_event(defines.events.on_player_start_selected_area, lib.on_stroke_start)
+script.on_event(defines.events.on_player_change_selected_area, lib.on_stroke_change)
+script.on_event(defines.events.on_player_selected_area, lib.on_stroke_end)
+script.on_event(defines.events.on_player_cancel_selected_area, lib.on_stroke_cancel)
 
 return lib

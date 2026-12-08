@@ -12,12 +12,38 @@ local export_string = require("scripts.export_string")
 local lib = {}
 
 lib.POINTER = "bezierio-pointer"
+--- Freehand's pointer: a selection tool, drag to draw (custom_input.lua).
+lib.PENCIL = "bezierio-pencil"
 
+--- The tool the pointer button gives for the curve's kind.
+--- @param curve Curve
+--- @return string
+local function tool(curve)
+    return curve.kind == "freehand" and lib.PENCIL or lib.POINTER
+end
+
+--- The pointer, or the pencil.
 --- @param player LuaPlayer
 --- @return boolean
 function lib.holds_pointer(player)
     local cursor = player.cursor_stack
-    return cursor ~= nil and cursor.valid_for_read and cursor.name == lib.POINTER
+    return cursor ~= nil and cursor.valid_for_read and (cursor.name == lib.POINTER or cursor.name == lib.PENCIL)
+end
+
+--- @param player LuaPlayer
+--- @return boolean
+function lib.holds_pencil(player)
+    local cursor = player.cursor_stack
+    return cursor ~= nil and cursor.valid_for_read and cursor.name == lib.PENCIL
+end
+
+--- Swap the pointer in hand for the pencil, or back, to suit the curve's kind.
+--- @param player LuaPlayer
+function lib.sync_tool(player)
+    local name = tool(state.curve(player.index))
+    if lib.holds_pointer(player) and player.cursor_stack.name ~= name then
+        player.cursor_stack.set_stack { name = name, count = 1 }
+    end
 end
 
 --- Points shown as chips before the list scrolls (narrow window): 4 rows of 4.
@@ -459,7 +485,7 @@ function lib.add(parent, player)
         tooltip = { "tooltip.closed-loop" },
         auto_toggle = true,
         toggled = curve.closed == true,
-        visible = curve_lib.is_spline(curve),
+        visible = curve.kind == "catmull_rom",
         tags = { group = "curve", action = "closed" },
         style = "tool_button",
     }
@@ -547,7 +573,7 @@ function lib.load(player, text)
     local closed = window.find(player, "closed_loop")
     if closed then
         closed.toggled = curve.closed == true
-        closed.visible = curve_lib.is_spline(curve)
+        closed.visible = curve.kind == "catmull_rom"
     end
     local reverse = window.find(player, "reverse_points")
     if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
@@ -583,6 +609,7 @@ end
 --- The curve changed: plan again and show the new point list.
 --- @param player LuaPlayer
 function lib.points_changed(player)
+    lib.sync_tool(player) -- (the kind may have changed: a pick, an import)
     state.changed(player.index)
     lib.refresh_points(player)
 end
@@ -660,7 +687,7 @@ lib["pointer"] = function(e)
     if e.element.toggled then
         -- Put away what's in hand first (never overwrite it); no room: no pointer.
         if cursor and (lib.holds_pointer(player) or player.clear_cursor()) then
-            cursor.set_stack { name = lib.POINTER, count = 1 }
+            cursor.set_stack { name = tool(state.curve(player.index)), count = 1 }
         else
             e.element.toggled = false
         end
@@ -706,7 +733,7 @@ lib["kind"] = function(e)
     curve.kind = kind
     state.ui(e.player_index).selected_point = nil
     local closed = window.find(player, "closed_loop")
-    if closed then closed.visible = curve_lib.is_spline(curve) end
+    if closed then closed.visible = curve.kind == "catmull_rom" end
     local reverse = window.find(player, "reverse_points")
     if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
     state.request_point_redraw(e.player_index)
@@ -768,7 +795,7 @@ end
 function lib.take_pointer(player)
     local cursor = player.cursor_stack
     if cursor and not cursor.valid_for_read and player.clear_cursor() then
-        cursor.set_stack { name = lib.POINTER, count = 1 }
+        cursor.set_stack { name = tool(state.curve(player.index)), count = 1 }
         lib.sync_pointer_button(player)
     end
 end

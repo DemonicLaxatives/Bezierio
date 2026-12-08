@@ -51,7 +51,7 @@ end
 --- @param sprites LuaRenderObject[]  # where the objects go
 --- @param draw_fn fun(params: table): LuaRenderObject  # rendering.draw_line, draw_circle, ...
 --- @param params table               # left as it was given
-local function draw_each_mode(modes, map_scale, sprites, draw_fn, params)
+function lib.draw_each_mode(modes, map_scale, sprites, draw_fn, params)
     for _, mode in ipairs(modes) do
         params.render_mode = mode
         if mode == "chart" and map_scale ~= 1 then
@@ -143,7 +143,7 @@ local function draw_control_points(player, controller)
     local modes, map_scale = lib.render_modes(player.index), lib.map_scale(view)
     --- @param draw_fn fun(params: table): LuaRenderObject
     --- @param params table
-    local function add(draw_fn, params) draw_each_mode(modes, map_scale, sprites, draw_fn, params) end
+    local function add(draw_fn, params) lib.draw_each_mode(modes, map_scale, sprites, draw_fn, params) end
 
     local circle = base_params(player)
     circle.radius = 0.5
@@ -187,7 +187,7 @@ local function draw_control_points(player, controller)
             line.from, line.to = points[i], points[i + 1]
             add(rendering.draw_line, line)
         end
-        if curve.closed and count >= 3 then
+        if curve_lib.loops(curve) and count >= 3 then
             line.from, line.to = points[count], points[1]
             add(rendering.draw_line, line)
         end
@@ -241,7 +241,7 @@ local function step_curve(player, view, progress, points, sampling_done, budget)
     local function draw_segment(i, j)
         line.from, line.to = points[i], points[j]
         local first = #sprites + 1
-        draw_each_mode(modes, lib.map_scale(view), sprites, rendering.draw_line, line)
+        lib.draw_each_mode(modes, lib.map_scale(view), sprites, rendering.draw_line, line)
         -- (which samples each line joins, so that a move can put it on them again)
         for k = first, #sprites do progress.curve_from[k], progress.curve_to[k] = i, j end
         used = used + cost

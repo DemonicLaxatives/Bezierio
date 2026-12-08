@@ -3,7 +3,9 @@
 --- A curve is plain data. Its `kind` is either "catmull_rom", a centripetal
 --- Catmull-Rom spline through an ordered list of control points (optionally a
 --- closed loop), or a shape (circle, ellipse, arc, rectangle, polygon, spiral,
---- wave; see shapes.lua) defined by a few handles. Each kind keeps its own points,
+--- wave; see shapes.lua) defined by a few handles, or "freehand", a spline through
+--- the points of a stroke drawn with the pencil (kept in handles.freehand, not
+--- editable one by one). Each kind keeps its own points,
 --- so switching kinds loses nothing; the editing functions below work on the
 --- active kind's points.
 --- Everything downstream only sees sample points.
@@ -16,9 +18,9 @@ local tabs = require("scripts.curve.tabs")
 local lib = {}
 
 --- Curve kinds, in menu order (locale: bezierio-curve-kind.<kind>).
-lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc", "rectangle", "polygon", "spiral", "wave" }
+lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc", "rectangle", "polygon", "spiral", "wave", "freehand" }
 
---- @alias CurveKind "catmull_rom"|"circle"|"ellipse"|"arc"|"rectangle"|"polygon"|"spiral"|"wave"
+--- @alias CurveKind "catmull_rom"|"circle"|"ellipse"|"arc"|"rectangle"|"polygon"|"spiral"|"wave"|"freehand"
 
 --- @class Curve
 --- @field kind CurveKind
@@ -34,6 +36,7 @@ function lib.new()
     return { kind = "catmull_rom", points = {}, closed = false, handles = { circle = {}, ellipse = {}, arc = {} }, reversed = {} }
 end
 
+--- Sampled as a Catmull-Rom spline through its points: the spline, or freehand.
 --- @param curve Curve
 --- @return boolean
 function lib.is_spline(curve)
@@ -44,7 +47,7 @@ end
 --- @param curve Curve
 --- @return Vector[]
 function lib.active(curve)
-    if lib.is_spline(curve) then return curve.points end
+    if curve.kind == "catmull_rom" then return curve.points end
     curve.handles = curve.handles or {}
     local list = curve.handles[curve.kind]
     if not list then
@@ -182,6 +185,42 @@ function lib.clear(curve)
     for i = #list, 1, -1 do list[i] = nil end
 end
 
+--- How far (tiles) a stroke may stray from the line through the points kept.
+lib.STROKE_TOLERANCE = 0.5
+
+--- Ramer-Douglas-Peucker: append to `keep` the indices in (i, j] that keep
+--- pts[i..j] within eps of the polyline through them.
+local function rdp(pts, i, j, eps, keep)
+    local a, b = pts[i], pts[j]
+    local dx, dy = b.x - a.x, b.y - a.y
+    local len = math.sqrt(dx * dx + dy * dy)
+    local far, far_d = nil, eps
+    for k = i + 1, j - 1 do
+        local p = pts[k]
+        local d = len > 0 and math.abs(dy * (p.x - a.x) - dx * (p.y - a.y)) / len or vect.distance(p, a)
+        if d > far_d then far, far_d = k, d end
+    end
+    if far then
+        rdp(pts, i, far, eps, keep)
+        rdp(pts, far, j, eps, keep)
+    else
+        keep[#keep + 1] = j
+    end
+end
+
+--- Replace the active kind's points with a drawn stroke, simplified (RDP,
+--- STROKE_TOLERANCE) and rounded to 0.01.
+--- @param curve Curve
+--- @param stroke Vector[]
+function lib.set_stroke(curve, stroke)
+    local list = lib.active(curve)
+    for i = #list, 1, -1 do list[i] = nil end
+    if #stroke == 0 then return end
+    local keep = { 1 }
+    if #stroke > 1 then rdp(stroke, 1, #stroke, lib.STROKE_TOLERANCE, keep) end
+    for _, k in ipairs(keep) do list[#list + 1] = rounded(stroke[k]) end
+end
+
 --- Evaluations per segment when looking for the part of the curve nearest a click.
 local NEAREST_STEPS = 16
 
@@ -248,20 +287,27 @@ function lib.point_near(curve, position, radius)
     return best
 end
 
+--- Whether the spline's closed flag applies (freehand never loops).
+--- @param curve Curve
+--- @return boolean
+function lib.loops(curve)
+    return curve.kind == "catmull_rom" and curve.closed == true
+end
+
 --- Control points with consecutive duplicates removed (and, for a loop, a last
 --- point equal to the first).
 --- @param curve Curve
 --- @return Vector[]
 function lib.distinct_points(curve)
     local points = {}
-    for _, p in ipairs(curve.points) do
+    for _, p in ipairs(lib.active(curve)) do
         local last = points[#points]
         if not last or last.x ~= p.x or last.y ~= p.y then
             points[#points + 1] = { x = p.x, y = p.y }
         end
     end
     -- (a loop's last point repeating the first; is_closed counts these points)
-    if curve.closed == true and #points > 1 then
+    if lib.loops(curve) and #points > 1 then
         local first, last = points[1], points[#points]
         if first.x == last.x and first.y == last.y then points[#points] = nil end
     end
@@ -286,7 +332,7 @@ function lib.is_closed(curve)
         return shape ~= nil and shape.closed
     end
     -- (distinct points, as the sampler counts them: a repeated point doesn't make a loop)
-    return curve.closed == true and #lib.distinct_points(curve) >= 3
+    return lib.loops(curve) and #lib.distinct_points(curve) >= 3
 end
 
 --- @param curve Curve
@@ -361,7 +407,7 @@ function lib.to_data(curve)
         return out
     end
     local data = { format = lib.FORMAT, version = lib.VERSION, kind = curve.kind }
-    if lib.is_spline(curve) then
+    if curve.kind == "catmull_rom" then
         data.points, data.closed = copy(curve.points), curve.closed == true
     else
         data.handles = { [curve.kind] = copy(curve.handles and curve.handles[curve.kind]) }
@@ -404,9 +450,10 @@ function lib.apply_data(curve, data)
         if data.kind == k then kind = k end
     end
     curve.kind = kind
-    if shapes.HANDLES[kind] then
+    if kind ~= "catmull_rom" then
         curve.handles = curve.handles or {}
-        curve.handles[kind] = points(type(data.handles) == "table" and data.handles[kind], #shapes.HANDLES[kind])
+        local max = shapes.HANDLES[kind] and #shapes.HANDLES[kind] or lib.MAX_IMPORT_POINTS
+        curve.handles[kind] = points(type(data.handles) == "table" and data.handles[kind], max)
     else
         curve.points = points(data.points, lib.MAX_IMPORT_POINTS)
         curve.closed = data.closed == true

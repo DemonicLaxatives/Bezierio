@@ -163,6 +163,20 @@ remote.add_interface("bezierio-dev", {
             input_name = "bezierio-pointer-remove", in_gui = false,
         })
     end,
+    --- A pencil drag through `points` (start, changes, release), as the engine
+    --- raises it. dropped: no start or change events (best effort, lost).
+    stroke = function(player_index, points, dropped)
+        local player = game.get_player(player_index) --[[@as LuaPlayer]]
+        local function e(p)
+            return { player_index = player_index, item = "bezierio-pencil", selection_mode = defines.selection_mode.select,
+                position = points[1], cursor_position = p, surface = player.surface, tick = game.tick }
+        end
+        if not dropped then
+            custom_input.on_stroke_start(e(points[1]))
+            for i = 2, #points - 1 do custom_input.on_stroke_change(e(points[i])) end
+        end
+        custom_input.on_stroke_end(e(points[#points]))
+    end,
     --- step: 1 = next point (alt + wheel down), -1 = previous
     select_step = function(player_index, step)
         local e = { player_index = player_index, in_gui = false }

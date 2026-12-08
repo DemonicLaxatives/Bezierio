@@ -10,4 +10,20 @@ data:extend {
     order = "a[bezierio-pointer]",
     stack_size = 1,
   },
+  -- The freehand pencil: the pointer while the curve is Freehand. A selection tool
+  -- only for its drag events (send_pre_selection_events: the cursor while
+  -- dragging); it selects nothing and shows no box.
+  {
+    type = "selection-tool",
+    name = "bezierio-pencil",
+    icon = "__Bezierio__/graphics/icons/pointer.png",
+    icon_size = 64,
+    flags = { "only-in-cursor", "spawnable", "not-stackable" },
+    subgroup = "other",
+    order = "a[bezierio-pencil]",
+    stack_size = 1,
+    send_pre_selection_events = true,
+    select = { border_color = { 0, 0, 0, 0 }, cursor_box_type = "entity", mode = { "nothing" } },
+    alt_select = { border_color = { 0, 0, 0, 0 }, cursor_box_type = "entity", mode = { "nothing" } },
+  },
 }

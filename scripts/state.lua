@@ -24,6 +24,7 @@ local lib = {}
 --- @field selected_layer integer        # layer shown in the detail pane
 --- @field preset_mode "rename"|nil  # the preset bar shows the rename box (window only)
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
+--- @field stroke {points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way (custom_input.lua)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open
 --- @field editing {idx: integer, backup: Layer|nil, new: boolean|nil, revision: integer|nil, locked: table<integer, true>|nil}|nil  # layer settings window open (backup: to cancel to; revision: when it opened; locked: main window and preset manager elements greyed out, window.lock_main)
