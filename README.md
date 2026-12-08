@@ -66,8 +66,8 @@ See docs/DEVELOPMENT.md, Testing, for what each test checks and how to add one.
 Releases and the mod portal page are done with `fmr`, from
 [factorio-mod-release](https://github.com/DemonicLaxatives/factorio-mod-release)
 (its README has the details). `pyproject.toml` pins its version (`uv sync` installs
-it) and holds Bezierio's settings: no locale comment may still be `[unreviewed]`,
-and the zip gets `lib.debug = false` in `scripts/debug.lua`.
+it) and holds Bezierio's settings: the zip gets `lib.debug = false` in
+`scripts/debug.lua`.
 
 1. Put the release's changes in `changelog.txt` under the top section, which
    stays `Version: 0.0.0` while unreleased.

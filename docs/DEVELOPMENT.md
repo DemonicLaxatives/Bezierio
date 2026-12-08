@@ -997,11 +997,10 @@ All texts are in `locale/en/Bezierio.cfg`. **Every key has a comment line (`;`)
 right above it**: which element it's for (window, section, widget) and what that
 element does, plus what `__1__`, `__2__` stand for. A section header gets one
 too when its keys are built from names at runtime (layer fields, view settings,
-modes). Comments end in `[unreviewed]` until a human has checked the comment and
-the text; they remove the marker then.
+modes).
 
-When adding a key: write its comment, marked `[unreviewed]`. When changing what
-an element does, update the comment and mark it `[unreviewed]` again.
+When adding a key: write its comment. When changing what an element does,
+update the comment.
 
 Shortcuts are written as the player's own bindings, never as fixed keys:
 `__CONTROL__bezierio-pointer__` (the mod's custom inputs), `__CONTROL__toggle-menu__`

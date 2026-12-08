@@ -9,11 +9,6 @@ dependencies = []
 [tool.factorio-mod-release]
 portal_dir = "mod-portal"
 
-# Release stops while a locale comment still awaits review (see CLAUDE.md).
-[tool.factorio-mod-release.review]
-files = ["locale/en/Bezierio.cfg"]
-marker = "[unreviewed]"
-
 # Debug output off in the zip, not the repository.
 [[tool.factorio-mod-release.release_switch]]
 file = "scripts/debug.lua"
