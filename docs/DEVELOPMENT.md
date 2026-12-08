@@ -740,7 +740,10 @@ entity whose `surface_conditions` the surface doesn't meet (rails need gravity:
 none on a space platform) is blocked, and after super force has cleared the way
 (marked for deconstruction) the game's placement check must pass, so tiles the
 entity can't stand on or another force's buildings still block it (track keeps
-going over other track). The map editor and cheat mode skip both.
+going over other track). The map editor and cheat mode skip both. In every mode,
+nothing is built where the map isn't generated yet (a curve drawn on the map view
+over unexplored land): the game places nothing there, and its tiles can't be read
+(`get_tile` gives an invalid tile), so those entities and tiles count as blocked.
 
 The executor walks the plan's tiles, then its entities. For each placement it:
 

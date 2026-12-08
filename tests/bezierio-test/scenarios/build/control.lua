@@ -599,6 +599,43 @@ step("... one item for the whole build", function(player)
   flow.clear_build(player.surface)
 end)
 
+-- Past the generated map (a curve drawn on the map view over unexplored land) nothing
+-- is built, as the game places nothing there; the tiles there can't even be read.
+step("ungenerated map: the curve runs on past the generated chunks", function(player)
+  flow.clear_build(player.surface)
+  dev("click", P, "pointer_button")
+  dev("pointer", P, { x = 400, y = 5 })
+  dev("click", P, "pointer_button")
+  dev("click", P, "normal_build")
+end, "idle")
+
+--- Planned walls in ungenerated chunks, and wall ghosts in ungenerated chunks.
+local function past_the_map(s)
+  local function out(p) return not s.is_chunk_generated({ math.floor(p.x / 32), math.floor(p.y / 32) }) end
+  local planned, built = 0, 0
+  for _, w in ipairs(planned_walls(dev("plan", P))) do if out(w.position) then planned = planned + 1 end end
+  for _, g in ipairs(ghosts(s, "stone-wall")) do if out(g.position) then built = built + 1 end end
+  return planned, built
+end
+
+step("... Build: walls only where the map is generated", function(player)
+  local s = player.surface
+  local planned, built = past_the_map(s)
+  check(planned > 20, "walls planned past the generated map: " .. planned)
+  check(built == 0, "none built there: " .. built)
+  check(#ghosts(s, "stone-wall") > 20, "walls where the map is generated")
+  flow.clear_build(s)
+  dev("click", P, "build")
+end, "idle")
+
+step("... Force build too", function(player)
+  local s = player.surface
+  local planned, built = past_the_map(s)
+  check(planned > 20 and built == 0, "none built past the generated map: " .. built .. " of " .. planned)
+  check(#ghosts(s, "stone-wall") > 20, "walls where the map is generated")
+  flow.clear_build(s)
+end)
+
 step("no build without permission", function(player)
   local group = game.permissions.create_group("no-build")
   group.set_allows_action(defines.input_action.build, false)

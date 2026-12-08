@@ -183,12 +183,29 @@ local function cover_plan(job, x, y, what, takes, foundations_only)
     return chosen[key] or nil
 end
 
+--- Whether the map is generated under the cells from (x0, y0) to (x1, y1). Past it
+--- the game places nothing, and its tiles can't be read (an invalid LuaTile).
+--- @param surface LuaSurface
+--- @return boolean
+local function generated(surface, x0, y0, x1, y1)
+    for _, x in ipairs({ x0, x1 }) do
+        for _, y in ipairs({ y0, y1 }) do
+            if not surface.is_chunk_generated({ math.floor(x / 32), math.floor(y / 32) }) then return false end
+        end
+    end
+    return true
+end
+
 --- @param job BuildJob
 --- @param player LuaPlayer
 --- @param output BuildOutput
 --- @param tile PlannedTile
 local function build_tile(job, player, output, tile)
     local surface, result = job.surface, job.result
+    if not generated(surface, tile.x, tile.y, tile.x, tile.y) then
+        result.blocked = result.blocked + 1
+        return
+    end
     local position = { x = tile.x + 0.5, y = tile.y + 0.5 }
     if surface.get_tile(tile.x, tile.y).name == tile.name then
         result.existing = result.existing + 1
@@ -689,6 +706,13 @@ local function build_entity(job, player, output, entity)
         result.blocked = result.blocked + 1
         return
     end
+    local area = obstacle_area(prototype, entity)
+    -- (an entity is smaller than a chunk: its corners' chunks are all it touches)
+    if not generated(surface, math.floor(area.left_top.x), math.floor(area.left_top.y),
+            math.ceil(area.right_bottom.x) - 1, math.ceil(area.right_bottom.y) - 1) then
+        result.blocked = result.blocked + 1
+        return
+    end
     local position = entity.position
 
     -- Already there: our force's is turned the planned way and given the planned
@@ -739,8 +763,6 @@ local function build_entity(job, player, output, entity)
             with_undo(job, player, remove_ghost, ghost)
         end
     end
-
-    local area = obstacle_area(prototype, entity)
 
     -- Check with the real entity name: with name = "entity-ghost" + inner_name the
     -- engine's manual ghost check rejects free spots next to existing walls (2.1.24).
