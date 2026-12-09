@@ -18,6 +18,9 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 ## Go nuts!
 ![A double-track railway with poles alongside](images/railway.png "A railway")
 
+## Pentagons - bestagons, amirite guys?
+![A pentagon flamer wall](images/pentagon.png "A pentagon")
+
 ## All of it controlled from a GUI
 ![The GUI with a build preview in view](images/expanded-gui.png "The GUI")
 
@@ -27,11 +30,13 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - smooth curve through any number of control points
     - circle
     - ellipse
-    - circular arc
-    - rounded rectangle
+    - circular arc, either way round
+    - rounded rectangle, tilted if you like
     - regular polygon
-    - spiral
+    - spiral, Archimedean or logarithmic, either way round
     - sine-wave
+    - freehand: just draw it with the pencil
+    - each shape set up step by step from the numbers you know: centre and radius, three points on an arc, two foci, ...
 - **Layers** side by side along the curve, each with its own item and settings:
     - walls and floor tiles, in a checkerboard if you like;
     - electric poles, wired red and green, or placed smartly so everything in the build gets power;
@@ -39,7 +44,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - radars, solar panels, accumulators, roboports, lightning rods, lamps, land mines;
     - belts and pipes as continuous lines, with undergrounds and pumps;
     - rails following the curve as best they can, with signals; elevated rails supported.
-- **Presets:** save layer stacks, and share them (or curves) as strings.
+- **Presets:** save layer stacks, and share them (or curves) as strings or plain JSON. A preset manager to sort, rename and hide them, and to share a whole collection as a blueprint book.
 - **Builds** like the game's: Build, Force build and Super force build. One build order is just one undo step.
 - **Blueprints** that snap onto the preview and remember the curve and preset they were made from.
 - Calculations, planning and building are all spread over many ticks, so the game keeps running smoothly.
@@ -58,7 +63,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - Alt + mouse wheel selects the next or previous point;
     - right-click deselects, or removes the point under the cursor.
 
-    The drop-down next to the pointer picks a **curve**, **circle**, **ellipse** or **arc** (the window says which handle to place next). The circular arrows close the loop, ⇄ reverses the direction (the layers swap sides), and the point list lets you type coordinates. Export and import share a curve as a string.
+    The drop-down next to the pointer picks the curve type. A shape (circle, ellipse, arc, rectangle, polygon, spiral, wave) has tabs for the ways to define it; the window asks for one step at a time, which you click on the map or type in, and you can go back to any step to change it. **Freehand** turns the pointer into a pencil: drag to draw, and hold Shift while dragging to add to the end of what you drew. The circular arrows close the loop, ⇄ reverses the direction (the layers swap sides), and the point list lets you type coordinates. Export and import share a curve as a string.
 
 3. **Toggle Draw** to see the curve and its points.
 
@@ -100,7 +105,7 @@ Claude opus 5.5 was heavily used in the development. If it's any consolation, th
 
 ## Compatibility
 
-- Factorio 2.1.
+- Factorio 2.1.22 or newer.
 - Space Age: works on every surface.
 - Elevated rails are supported.
 - Quality: quality items can be selected and will be used in the plan.

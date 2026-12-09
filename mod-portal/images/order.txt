@@ -3,4 +3,5 @@ gun-turret-wall.png
 fluid-turret-wall.png
 railway.png
 rainbow-spiral.png
+pentagon.png
 expanded-gui.png

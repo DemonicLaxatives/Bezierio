@@ -1,4 +1,17 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.3.0
+Date: 09.12.2026
+  Features:
+    - Freehand curve type: drag the pencil to draw. The pointer button and ALT + Z give the pencil while Freehand is chosen. Each stroke, simplified, replaces the last, or with SHIFT (alt-select) is added to its end; its trail shows in the world and on the map. Freehand keeps its own points, and its own closed loop toggle.
+    - Freehand: what you drew stays on show beside the curve made from it, until its points are changed some other way. A setting (Keep the drawn stroke) turns this off.
+  Changes:
+    - Needs base 2.1.22.
+  Optimizations:
+    - Planning is about 3 times faster now.
+  Bugfixes:
+    - Building a curve that runs over land the map hasn't generated (drawn on the map view over unexplored land) no longer crashes; nothing is built there.
+    - Narrow window: the shapes' settings no longer run off its right edge (long labels wrap), a hint over two lines no longer pushes a tab's last row out of view, and the curve type names fit in their drop-down (the closed loop toggle moved to the second row of tools).
+---------------------------------------------------------------------------------------------------
 Version: 0.2.7
 Date: 08.12.2026
   Features:
