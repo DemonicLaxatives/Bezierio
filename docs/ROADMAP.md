@@ -49,3 +49,9 @@ player can reproduce it.
   cut (use *Offset*).
 - The lint (`tests/lint/check.sh`) catches API misuse like unknown fields, but not
   every wrong argument type.
+- Scenarios name GUI elements as strings through the `bezierio-dev` remote
+  interface (`dev("click", P, "pointer_button")`, `scripts/dev.lua`), so a renamed
+  element only fails when a scenario reaches that line. All 138 names they use
+  existed on 2026-12-08; 19 are a field name plus a suffix (`radius` ..
+  `"_slider"`), so search for the field name when renaming. A lint for this would
+  sit beside `tests/lint/locale_keys.py`.
