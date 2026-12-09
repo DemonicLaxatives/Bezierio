@@ -63,7 +63,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - Alt + mouse wheel selects the next or previous point;
     - right-click deselects, or removes the point under the cursor.
 
-    The drop-down next to the pointer picks the curve type. A shape (circle, ellipse, arc, rectangle, polygon, spiral, wave) has tabs for the ways to define it; the window asks for one step at a time, which you click on the map or type in, and you can go back to any step to change it. **Freehand** turns the pointer into a pencil: drag to draw, and hold Shift while dragging to add to the end of what you drew. The circular arrows close the loop, ⇄ reverses the direction (the layers swap sides), and the point list lets you type coordinates. Export and import share a curve as a string.
+    The drop-down next to the pointer picks the curve type. A shape (circle, ellipse, arc, rectangle, polygon, spiral, wave) has tabs for the ways to define it; the window asks for one step at a time, which you click on the map or type in, and you can go back to any step to change it. The pointer is a pencil: besides clicking, you can drag a control point to move it (or choose the plain pointer in the settings). With **Freehand**, drag to draw, and hold Shift while dragging to add to the end of what you drew. The host can turn the pencil off for everyone (map setting Curve pencil); Freehand goes with it. The circular arrows close the loop, ⇄ reverses the direction (the layers swap sides), and the point list lets you type coordinates. Export and import share a curve as a string.
 
 3. **Toggle Draw** to see the curve and its points.
 

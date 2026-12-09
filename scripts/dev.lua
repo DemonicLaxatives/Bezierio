@@ -165,8 +165,9 @@ remote.add_interface("bezierio-dev", {
     end,
     --- A pencil drag through `points` (start, changes, release), as the engine
     --- raises it. dropped: no start or change events (best effort, lost).
-    --- alt: an alt-select drag (adds to the drawing).
-    stroke = function(player_index, points, dropped, alt)
+    --- alt: an alt-select drag (adds to the drawing). cancelled: Esc instead of
+    --- the release.
+    stroke = function(player_index, points, dropped, alt, cancelled)
         local player = game.get_player(player_index) --[[@as LuaPlayer]]
         local function e(p)
             return { player_index = player_index, item = "bezierio-pencil",
@@ -177,6 +178,7 @@ remote.add_interface("bezierio-dev", {
             custom_input.on_stroke_start(e(points[1]))
             for i = 2, #points - 1 do custom_input.on_stroke_change(e(points[i])) end
         end
+        if cancelled then return custom_input.on_stroke_cancel(e(points[#points])) end
         -- (the release through the handler registered for it: alt-select has its own event)
         script.get_event_handler(alt and defines.events.on_player_alt_selected_area or defines.events.on_player_selected_area)(e(points[#points]))
     end,
@@ -213,6 +215,12 @@ remote.add_interface("bezierio-dev", {
     --- The work budget map setting (the mod's own, so it may change it).
     set_budget = function(value)
         settings.global["bezierio-work-budget"] = { value = value }
+    end,
+    --- The pencil map setting (the handler is called too, in case the game raises
+    --- no event for a script's change; it does no harm twice).
+    set_pencil = function(value)
+        settings.global["bezierio-pencil"] = { value = value }
+        custom_input.on_setting_changed({ setting = "bezierio-pencil", setting_type = "runtime-global" })
     end,
     --- A per-player setting (as the settings window sets it).
     set_setting = function(player_index, name, value)

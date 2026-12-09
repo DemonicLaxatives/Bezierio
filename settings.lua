@@ -11,4 +11,14 @@ data:extend {
     maximum_value = 100000,
     order = "a",
   },
+  {
+    -- Players get the pencil (a selection tool, for its drag events) as the curve
+    -- tool, and Freehand. The game sends drag events "best effort" (they may be
+    -- dropped in multiplayer); off, everyone gets the plain pointer (clicks only).
+    type = "bool-setting",
+    name = "bezierio-pencil",
+    setting_type = "runtime-global",
+    default_value = true,
+    order = "b",
+  },
 }

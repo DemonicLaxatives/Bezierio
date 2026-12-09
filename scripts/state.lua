@@ -25,6 +25,7 @@ local lib = {}
 --- @field preset_mode "rename"|nil  # the preset bar shows the rename box (window only)
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
 --- @field stroke {points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way (custom_input.lua)
+--- @field drag {idx: integer, from: Vector, start: Vector}|nil  # a point (or tab step) dragged with the pencil: where it was, where the drag started (custom_input.lua)
 --- @field trail {strokes: Vector[][], for_points: Vector[]}|nil  # the strokes drawn, kept on show while the freehand points are still for_points (draw.live_trail)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open
@@ -133,8 +134,9 @@ end
 --- @field ghosts_only boolean         # debug mode only: ghosts even in the map editor and cheat mode (executor.builds_instantly)
 --- @field carry_shape boolean         # switching definition tabs fills the new tab from the shape (curve/tabs.lua switch)
 --- @field keep_stroke boolean         # Freehand: the strokes drawn stay on show beside the curve made from them (draw.live_trail)
+--- @field use_pointer boolean         # the pointer button gives the plain pointer, not the pencil (not in Freehand; the map setting off: always; curve_control.tool)
 --- (cover_tiles: none set means each tile's own default cover, build/cover.lua)
-lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, ghosts_only = false, carry_shape = true, keep_stroke = true }
+lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, ghosts_only = false, carry_shape = true, keep_stroke = true, use_pointer = false }
 
 --- A player's setting (its default if never set).
 --- @param player_index integer

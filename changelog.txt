@@ -1,6 +1,10 @@
 ---------------------------------------------------------------------------------------------------
 Version: 0.0.0
 Date: 00.00.0000
+  Features:
+    - The pencil is the curve tool for every curve type: its clicks do what the pointer's do, and dragging a control point (or a shape's marker) moves it, the curve following once you pause. Esc while dragging puts the point back.
+    - Map setting Curve pencil (on by default): off, everyone gets the plain pointer and Freehand isn't offered (a Freehand curve becomes the spline, its drawing kept for later). The pencil relies on drag events the game may drop in multiplayer.
+    - Setting Use the pointer, not the pencil: each player can keep the plain pointer (Freehand still uses the pencil).
   Optimizations:
     - Planning takes about half the work it did, so a large curve's preview is ready in about half the ticks. Belt and pipe layers plan faster too.
     - The preview draws a layer's walls or tiles in rows, as stripes, instead of a square per cell: far fewer render objects (a large curve's preview, about 8 times fewer), so it draws faster.

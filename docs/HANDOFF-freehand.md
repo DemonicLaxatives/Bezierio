@@ -1,5 +1,10 @@
 # Handoff: freehand drawing
 
+Status (2026-12-09, later): the pencil is now the pointer for every kind (drag a
+point to move it), gated by the `bezierio-pencil` map setting (off: pointer only,
+no Freehand); players can choose the pointer (`use_pointer` setting). Pencil clicks
+and drags are still untried in the real client.
+
 Status (2026-12-09): built as the **Freehand** curve type (last in the drop-down),
 not yet tried in the real client. Decided: freehand keeps its own points
 (`handles.freehand`, sampled as a spline, its own closed loop toggle); the pointer button and

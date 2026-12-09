@@ -2,11 +2,12 @@
 --- title bar: how this player's curve, points and preview are drawn (and whether
 --- on the map too, whether Freehand's strokes stay on show), and the
 --- player's other settings (how long unpowered / unfed marks stay, whether
---- blueprints carry their curve and preset, whether switching definition tabs carries the shape).
+--- blueprints carry their curve and preset, whether switching definition tabs carries the shape, whether the pointer button gives the plain pointer instead of the pencil).
 local palette = require("scripts.palette")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local debug = require("scripts.debug")
+local curve_control = require("scripts.gui.curve_control")
 
 local lib = {}
 
@@ -120,6 +121,14 @@ local function fill(pane, player_index)
         state = state.setting(player_index, "carry_shape") == true,
         tooltip = { "tooltip.setting-carry-shape" },
         tags = { group = "view", action = "set_carry_shape" },
+    }
+    builds.add { type = "label", caption = { "label.setting-use-pointer" }, tooltip = { "tooltip.setting-use-pointer" } }
+    builds.add {
+        type = "checkbox",
+        name = "setting_use_pointer",
+        state = state.setting(player_index, "use_pointer") == true,
+        tooltip = { "tooltip.setting-use-pointer" },
+        tags = { group = "view", action = "set_use_pointer" },
     }
 
     -- Development only: ghosts in the map editor and cheat mode too, to test ghost builds.
@@ -292,6 +301,14 @@ lib["set_carry_shape"] = function(e)
     state.set_setting(e.player_index, "carry_shape", e.element.state)
 end
 
+--- The plain pointer instead of the pencil (curve_control.tool): the tool in hand swaps.
+--- @param e EventData.on_gui_checked_state_changed
+lib["set_use_pointer"] = function(e)
+    state.set_setting(e.player_index, "use_pointer", e.element.state)
+    local player = game.get_player(e.player_index)
+    if player then curve_control.sync_tool(player) end
+end
+
 --- Debug mode: build ghosts even where builds are instant (map editor, cheat mode).
 --- @param e EventData.on_gui_checked_state_changed
 lib["set_ghosts_only"] = function(e)
@@ -322,6 +339,7 @@ lib["reset"] = function(e)
     local player = game.get_player(e.player_index)
     local pane = player and window.find(player, "view_settings")
     if pane then fill(pane, e.player_index) end
+    if player then curve_control.sync_tool(player) end -- (use_pointer)
     state.request_redraw(e.player_index)
 end
 

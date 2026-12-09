@@ -12,14 +12,24 @@ local export_string = require("scripts.export_string")
 local lib = {}
 
 lib.POINTER = "bezierio-pointer"
---- Freehand's pointer: a selection tool, drag to draw (custom_input.lua).
+--- The pointer while the map setting allows it: a selection tool, its clicks the
+--- pointer's, drag a point to move it; in Freehand, drag to draw (custom_input.lua).
 lib.PENCIL = "bezierio-pencil"
 
---- The tool the pointer button gives for the curve's kind.
---- @param curve Curve
+--- Whether the host allows the pencil (map setting): its drag events are "best effort".
+--- @return boolean
+function lib.pencil_allowed()
+    return settings.global["bezierio-pencil"].value == true
+end
+
+--- The tool the pointer button gives: the pencil if the map setting allows it,
+--- unless the player chose the pointer (Freehand needs the pencil).
+--- @param player LuaPlayer
 --- @return string
-local function tool(curve)
-    return curve.kind == "freehand" and lib.PENCIL or lib.POINTER
+local function tool(player)
+    if not lib.pencil_allowed() then return lib.POINTER end
+    if state.curve(player.index).kind == "freehand" or not state.setting(player.index, "use_pointer") then return lib.PENCIL end
+    return lib.POINTER
 end
 
 --- The pointer, or the pencil.
@@ -41,12 +51,61 @@ end
 --- (and the pointer button's icon with it).
 --- @param player LuaPlayer
 function lib.sync_tool(player)
-    local name = tool(state.curve(player.index))
+    local name = tool(player)
     local button = window.find(player, "pointer_button")
     if button then button.sprite = "item/" .. name end
     if lib.holds_pointer(player) and player.cursor_stack.name ~= name then
         player.cursor_stack.set_stack { name = name, count = 1 }
     end
+end
+
+--- The kind drop-down's items: Freehand (the last kind, so the others keep their
+--- index, which is KINDS') only while the map setting allows the pencil.
+--- @return LocalisedString[]
+local function kind_items()
+    local items = {}
+    for i, kind in ipairs(curve_lib.KINDS) do
+        if kind ~= "freehand" or lib.pencil_allowed() then items[i] = { "bezierio-curve-kind." .. kind } end
+    end
+    return items
+end
+
+--- @param curve Curve
+--- @return integer
+local function kind_index(curve)
+    for i, kind in ipairs(curve_lib.KINDS) do
+        if kind == curve.kind then return i end
+    end
+    return 1
+end
+
+--- Show the curve's kind: the drop-down (its items too, Freehand comes and goes
+--- with the map setting), the closed loop and reverse toggles.
+--- @param player LuaPlayer
+local function show_kind(player)
+    local curve = state.curve(player.index)
+    local box = window.find(player, "curve_kind")
+    if box then
+        box.items = kind_items()
+        box.selected_index = kind_index(curve)
+    end
+    local closed = window.find(player, "closed_loop")
+    if closed then
+        closed.toggled = curve_lib.loops(curve)
+        closed.visible = curve_lib.is_spline(curve)
+    end
+    local reverse = window.find(player, "reverse_points")
+    if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
+end
+
+--- Freehand while the map setting doesn't allow the pencil: the curve goes to the
+--- spline (with its own points; the drawing is kept for when it's allowed again).
+--- @param curve Curve
+--- @return boolean switched
+local function keep_allowed(curve)
+    if curve.kind ~= "freehand" or lib.pencil_allowed() then return false end
+    curve.kind = "catmull_rom"
+    return true
 end
 
 --- Points shown as chips before the list scrolls (narrow window): 4 rows of 4.
@@ -476,23 +535,18 @@ function lib.add(parent, player)
     header.add {
         type = "sprite-button",
         name = "pointer_button",
-        sprite = "item/" .. tool(curve),
+        sprite = "item/" .. tool(player),
         tooltip = { "tooltip.pointer-button" },
         tags = { group = "curve", action = "pointer" },
         auto_toggle = true,
         toggled = lib.holds_pointer(player),
         style = "tool_button",
     }
-    local kinds, kind_index = {}, 1
-    for i, kind in ipairs(curve_lib.KINDS) do
-        kinds[i] = { "bezierio-curve-kind." .. kind }
-        if kind == curve.kind then kind_index = i end
-    end
     local kind_box = header.add {
         type = "drop-down",
         name = "curve_kind",
-        items = kinds,
-        selected_index = kind_index,
+        items = kind_items(),
+        selected_index = kind_index(curve),
         tooltip = { "tooltip.curve-kind" },
         tags = { group = "curve", action = "kind" },
     }
@@ -584,19 +638,10 @@ function lib.load(player, text)
         player.print({ "bezierio-message.curve-" .. (err or "not-a-curve") })
         return false
     end
+    keep_allowed(curve)
     controller.ui.selected_point = nil
     string_window.close_window(player)
-    local kind = window.find(player, "curve_kind")
-    if kind then
-        for i, k in ipairs(curve_lib.KINDS) do if k == curve.kind then kind.selected_index = i end end
-    end
-    local closed = window.find(player, "closed_loop")
-    if closed then
-        closed.toggled = curve_lib.loops(curve)
-        closed.visible = curve_lib.is_spline(curve)
-    end
-    local reverse = window.find(player, "reverse_points")
-    if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
+    show_kind(player)
     state.request_point_redraw(player.index)
     lib.points_changed(player)
     return true
@@ -707,7 +752,7 @@ lib["pointer"] = function(e)
     if e.element.toggled then
         -- Put away what's in hand first (never overwrite it); no room: no pointer.
         if cursor and (lib.holds_pointer(player) or player.clear_cursor()) then
-            cursor.set_stack { name = tool(state.curve(player.index)), count = 1 }
+            cursor.set_stack { name = tool(player), count = 1 }
         else
             e.element.toggled = false
         end
@@ -758,15 +803,22 @@ lib["kind"] = function(e)
     if curve.kind == kind then return end
     curve.kind = kind
     state.ui(e.player_index).selected_point = nil
-    local closed = window.find(player, "closed_loop")
-    if closed then
-        closed.toggled = curve_lib.loops(curve)
-        closed.visible = curve_lib.is_spline(curve)
-    end
-    local reverse = window.find(player, "reverse_points")
-    if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
+    show_kind(player)
     state.request_point_redraw(e.player_index)
     lib.points_changed(player)
+end
+
+--- The map setting allowing the pencil changed: Freehand leaves (the curve goes to
+--- the spline) or comes back to the drop-down, and the tool in hand follows.
+--- @param player LuaPlayer
+function lib.sync_pencil(player)
+    if keep_allowed(state.curve(player.index)) then
+        state.ui(player.index).selected_point = nil
+        state.request_point_redraw(player.index)
+        lib.points_changed(player)
+    end
+    show_kind(player)
+    lib.sync_tool(player)
 end
 
 --- One of the active kind's options (definitions.OPTIONS): the shape changes with it.
@@ -824,7 +876,7 @@ end
 function lib.take_pointer(player)
     local cursor = player.cursor_stack
     if cursor and not cursor.valid_for_read and player.clear_cursor() then
-        cursor.set_stack { name = tool(state.curve(player.index)), count = 1 }
+        cursor.set_stack { name = tool(player), count = 1 }
         lib.sync_pointer_button(player)
     end
 end

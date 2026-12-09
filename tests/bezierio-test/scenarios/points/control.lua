@@ -14,8 +14,8 @@ step("pointer puts the hand away first", function(player)
   local inventory = player.get_main_inventory()
   player.cursor_stack.set_stack { name = "iron-plate", count = 10 }
   dev("click", P, "pointer_button")
-  check(player.cursor_stack.valid_for_read and player.cursor_stack.name == "bezierio-pointer"
-    and inventory.get_item_count("iron-plate") == 10, "pointer in the cursor, plates in the inventory")
+  check(player.cursor_stack.valid_for_read and player.cursor_stack.name == "bezierio-pencil"
+    and inventory.get_item_count("iron-plate") == 10, "pointer (the pencil) in the cursor, plates in the inventory")
   dev("click", P, "pointer_button")
   inventory.clear()
   -- a full inventory: the hand is kept, no pointer
@@ -30,7 +30,7 @@ end)
 
 step("pointer adds points", function(player)
   dev("click", P, "pointer_button")
-  check(player.cursor_stack.valid_for_read and player.cursor_stack.name == "bezierio-pointer", "pointer in cursor")
+  check(player.cursor_stack.valid_for_read and player.cursor_stack.name == "bezierio-pencil", "pointer (the pencil) in cursor")
   dev("pointer", P, { x = -30.3, y = 5 })
   dev("pointer", P, { x = 0, y = -40 })
   dev("pointer", P, { x = 99, y = 99 }, "cp_x_1") -- click on a GUI element: ignored
@@ -503,8 +503,69 @@ end, "idle")
 step("freehand: strokes dropped once the points change", function(player)
   check(trail_lines() == 0 and not controller().ui.trail, "the points changed: the strokes no longer shown, nor kept")
   dev("select", P, "curve_kind", 1)
-  check(player.cursor_stack.name == "bezierio-pointer", "back to the curve: the pointer in hand again")
-  check(el(player, "pointer_button").sprite == "item/bezierio-pointer", "and on the button")
+  check(player.cursor_stack.name == "bezierio-pencil", "back to the curve: still the pencil")
+  check(el(player, "pointer_button").sprite == "item/bezierio-pencil", "and on the button")
+  dev("click", P, "pointer_button")
+end)
+
+local function near(a, b) return math.abs(a.x - b.x) < 1e-9 and math.abs(a.y - b.y) < 1e-9 end
+
+step("the pencil drags points", function(player)
+  dev("click", P, "pointer_button")
+  check(player.cursor_stack.name == "bezierio-pencil", "the pencil in hand for the curve too")
+  local count, p1 = point_count(), controller().curve.points[1]
+  local mid, to = { x = p1.x + 2, y = p1.y }, { x = p1.x + 4, y = p1.y + 1 }
+  dev("pointer", P, p1)                              -- the press: selects P1
+  dev("stroke", P, { p1, mid, to })
+  check(near(controller().curve.points[1], to) and point_count() == count and not controller().ui.drag,
+    "P1 dragged to where it was let go, nothing added")
+  dev("stroke", P, { to, p1 }, true)
+  check(near(controller().curve.points[1], p1), "drag events lost: from the start to the release")
+  dev("stroke", P, { p1, mid, to }, false, false, true)
+  check(near(controller().curve.points[1], p1) and not controller().ui.drag, "Esc: back where it was")
+  local revision = controller().revision
+  dev("stroke", P, { p1 })
+  check(controller().revision == revision, "a click drags nothing")
+  dev("stroke", P, { { x = p1.x + 300, y = p1.y }, { x = p1.x + 310, y = p1.y } }, true)
+  check(near(controller().curve.points[1], p1) and point_count() == count, "a drag from empty ground moves nothing")
+  dev("pointer_remove", P, { x = 500, y = 500 })     -- deselect
+
+  dev("select", P, "curve_kind", 2)                  -- circle: a tab's markers drag too
+  dev("click", P, "control_points_clear")
+  dev("pointer", P, { x = 3, y = 4 })                -- centre
+  dev("pointer", P, { x = 3, y = 10 })               -- radius 6
+  dev("stroke", P, { { x = 3, y = 4 }, { x = 6, y = 4 } }, true)
+  local h = controller().curve.handles.circle
+  check(near(h[1], { x = 6, y = 4 }) and near(h[2], { x = 6, y = 10 }), "the circle's centre dragged, the circle with it")
+  dev("select", P, "curve_kind", 1)
+end)
+
+step("the player's pointer instead of the pencil", function(player)
+  dev("click", P, "settings_button")
+  dev("set_checked", P, "setting_use_pointer", true)
+  check(player.cursor_stack.name == "bezierio-pointer" and el(player, "pointer_button").sprite == "item/bezierio-pointer",
+    "the pointer in hand and on the button")
+  dev("select", P, "curve_kind", 9)
+  check(player.cursor_stack.name == "bezierio-pencil", "Freehand still has the pencil")
+  dev("select", P, "curve_kind", 1)
+  check(player.cursor_stack.name == "bezierio-pointer", "back to the curve: the pointer")
+  dev("set_checked", P, "setting_use_pointer", false)
+  dev("click", P, "settings_button")
+  check(player.cursor_stack.name == "bezierio-pencil", "unchecked: the pencil again")
+end)
+
+step("the host turns the pencil off", function(player)
+  dev("select", P, "curve_kind", 9)
+  local drawn = #controller().curve.handles.freehand
+  dev("set_pencil", false)
+  check(controller().curve.kind == "catmull_rom" and #controller().curve.handles.freehand == drawn,
+    "Freehand became the curve, the drawing kept")
+  check(#el(player, "curve_kind").items == 8 and el(player, "curve_kind").selected_index == 1, "no Freehand to pick")
+  check(player.cursor_stack.name == "bezierio-pointer" and el(player, "pointer_button").sprite == "item/bezierio-pointer",
+    "the pointer in hand and on the button")
+  dev("set_pencil", true)
+  check(#el(player, "curve_kind").items == 9 and controller().curve.kind == "catmull_rom", "Freehand offered again, the curve stays")
+  check(player.cursor_stack.name == "bezierio-pencil", "the pencil again")
   dev("click", P, "pointer_button")
 end)
 

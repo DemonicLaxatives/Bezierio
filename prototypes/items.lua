@@ -10,9 +10,10 @@ data:extend {
     order = "a[bezierio-pointer]",
     stack_size = 1,
   },
-  -- The freehand pencil: the pointer while the curve is Freehand. A selection tool
-  -- only for its drag events (send_pre_selection_events: the cursor while
-  -- dragging); it selects nothing and shows no box.
+  -- The pencil: the pointer while the bezierio-pencil map setting allows it (drag a
+  -- point to move it; in Freehand, drag to draw). A selection tool only for its
+  -- drag events (send_pre_selection_events: the cursor while dragging); it selects
+  -- nothing and shows no box.
   {
     type = "selection-tool",
     name = "bezierio-pencil",
