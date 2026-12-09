@@ -35,6 +35,13 @@
         "thumbnail": "https://assets-mod.factorio.com/assets/4c5d375e563e334a4bacdf61e6041c0882811205.thumb.png"
     },
     {
+        "name_in_repo": "pentagon.png",
+        "sha1": "e35eff030f6b66a422379597496414d4aaebf9ee",
+        "id_on_mod_portal": "e35eff030f6b66a422379597496414d4aaebf9ee",
+        "url": "https://assets-mod.factorio.com/assets/e35eff030f6b66a422379597496414d4aaebf9ee.png",
+        "thumbnail": "https://assets-mod.factorio.com/assets/e35eff030f6b66a422379597496414d4aaebf9ee.thumb.png"
+    },
+    {
         "name_in_repo": "expanded-gui.png",
         "sha1": "a2fae6ad97691f8d250e14b57faa3d1cd4163d8b",
         "id_on_mod_portal": "a2fae6ad97691f8d250e14b57faa3d1cd4163d8b",
