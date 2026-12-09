@@ -164,9 +164,10 @@ remote.add_interface("bezierio-dev", {
         })
     end,
     --- A pencil drag through `points` (start, changes, release), as the engine
-    --- raises it. dropped: no start or change events (best effort, lost).
-    --- alt: an alt-select drag (adds to the drawing). cancelled: Esc instead of
-    --- the release.
+    --- raises it. dropped: no start or change events (best effort, lost);
+    --- "start": only the start lost. alt: an alt-select drag (adds to the
+    --- drawing). cancelled: Esc instead of the release; "lost": neither comes
+    --- (the cancel lost).
     stroke = function(player_index, points, dropped, alt, cancelled)
         local player = game.get_player(player_index) --[[@as LuaPlayer]]
         local function e(p)
@@ -174,10 +175,11 @@ remote.add_interface("bezierio-dev", {
                 selection_mode = alt and defines.selection_mode.alt_select or defines.selection_mode.select,
                 position = points[1], cursor_position = p, surface = player.surface, tick = game.tick }
         end
-        if not dropped then
-            custom_input.on_stroke_start(e(points[1]))
+        if not dropped then custom_input.on_stroke_start(e(points[1])) end
+        if dropped ~= true then
             for i = 2, #points - 1 do custom_input.on_stroke_change(e(points[i])) end
         end
+        if cancelled == "lost" then return end
         if cancelled then return custom_input.on_stroke_cancel(e(points[#points])) end
         -- (the release through the handler registered for it: alt-select has its own event)
         script.get_event_handler(alt and defines.events.on_player_alt_selected_area or defines.events.on_player_selected_area)(e(points[#points]))

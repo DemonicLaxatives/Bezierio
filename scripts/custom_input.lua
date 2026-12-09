@@ -175,17 +175,30 @@ end
 -- The pencil --------------------------------------------------------------------
 
 --- The player's ui (ui.stroke: the stroke being drawn; ui.drag: the point being
---- dragged), if this is a pencil drag (select or alt-select) outside move mode
---- and the map setting allows the pencil.
+--- dragged), if this is a pencil drag (select or alt-select) outside move mode,
+--- the map setting allows the pencil and it is in hand (not put away since).
 --- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
 --- @return table|nil ui
 local function pencil_ui(e)
     if e.item ~= curve_control.PENCIL or not curve_control.pencil_allowed() then return nil end
     local mode = e.selection_mode
     if mode ~= defines.selection_mode.select and mode ~= defines.selection_mode.alt_select then return nil end
+    local player = game.get_player(e.player_index)
+    if not (player and curve_control.holds_pencil(player)) then return nil end
     local ui = state.ui(e.player_index)
     if ui.pointer_mode == "move" then return nil end
     return ui
+end
+
+--- Whether a stroke or drag (ui.stroke, ui.drag) is the one this event belongs
+--- to: the same start. The drag events come "best effort": one may be missing
+--- (a start, a cancel) or come late, so each is matched to its drag by where it started.
+--- @param t {start: Vector}|nil
+--- @param e {position: MapPosition}
+--- @return boolean
+local function same_drag(t, e)
+    local start = t and t.start -- (nil too: a stroke saved by 0.3.0, before strokes had one)
+    return start ~= nil and start.x == e.position.x and start.y == e.position.y
 end
 
 --- Drop the stroke and its trail.
@@ -197,6 +210,19 @@ local function end_stroke(ui)
     if not stroke then return nil end
     for _, line in ipairs(stroke.lines) do if line.valid then line.destroy() end end
     return stroke.points
+end
+
+--- The stroke this event belongs to: the one under way, or (another drag's
+--- left over, or none: its start lost) a new one from where this drag started.
+--- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
+--- @param ui table
+--- @return table stroke
+local function stroke_of(e, ui)
+    if same_drag(ui.stroke, e) then return ui.stroke end
+    end_stroke(ui)
+    local start = { x = e.position.x, y = e.position.y }
+    ui.stroke = { start = start, points = { start }, lines = {} }
+    return ui.stroke
 end
 
 --- Add a cursor position to the stroke and draw the trail up to it (in the world,
@@ -239,9 +265,8 @@ end
 --- @param ui table
 local function drag_to(e, ui)
     local curve, start, p = state.curve(e.player_index), e.position, e.cursor_position
-    local drag = ui.drag
-    -- (another drag's: its release or cancel was dropped)
-    if drag and not (drag.start.x == start.x and drag.start.y == start.y) then drag = nil end
+    -- (not this drag's: another's, its release or cancel lost)
+    local drag = same_drag(ui.drag, e) and ui.drag or nil
     if not drag then
         if p.x == start.x and p.y == start.y then return end -- (a click)
         local def = tabs.active(curve)
@@ -259,10 +284,9 @@ end
 --- @param e EventData.on_player_start_selected_area
 function lib.on_stroke_start(e)
     local ui = pencil_ui(e)
-    if not (ui and drawing(e)) then return end
-    end_stroke(ui)
-    ui.stroke = { points = { { x = e.position.x, y = e.position.y } }, lines = {} }
-    extend(e, ui.stroke)
+    -- (the same start again, late: the stroke keeps what it has)
+    if not (ui and drawing(e)) or same_drag(ui.stroke, e) then return end
+    extend(e, stroke_of(e, ui))
 end
 
 --- @param e EventData.on_player_change_selected_area
@@ -270,12 +294,12 @@ function lib.on_stroke_change(e)
     local ui = pencil_ui(e)
     if not ui then return end
     if not drawing(e) then return drag_to(e, ui) end
-    if ui.stroke then extend(e, ui.stroke) end
+    extend(e, stroke_of(e, ui))
 end
 
 --- Released: a dragged point stays where it is let go. Freehand: the stroke (or,
---- its drag events dropped, the line from where it started) becomes the drawing,
---- or with alt-select is added to its end. A click draws nothing.
+--- its drag events lost, the line from where it started) becomes the drawing, or
+--- with alt-select is added to its end. A click draws nothing.
 --- @param e EventData.on_player_selected_area
 function lib.on_stroke_end(e)
     local ui = pencil_ui(e)
@@ -289,9 +313,7 @@ function lib.on_stroke_end(e)
         end
         return
     end
-    local stroke = ui.stroke or { points = { { x = e.position.x, y = e.position.y } }, lines = {} }
-    extend(e, stroke)
-    ui.stroke = stroke
+    extend(e, stroke_of(e, ui))
     local points = end_stroke(ui) --[[@as Vector[] ]]
     if #points < 2 then return end
     local curve, append = state.curve(player.index), e.selection_mode == defines.selection_mode.alt_select
@@ -311,14 +333,16 @@ function lib.on_stroke_end(e)
     curve_control.points_changed(player)
 end
 
---- Cancelled (Esc): the stroke is dropped, a dragged point goes back.
+--- Cancelled (Esc): the stroke is dropped, a dragged point goes back; only this
+--- drag's (a late cancel leaves the next drag alone). Not checked for the pencil
+--- in hand: putting it away cancels.
 --- @param e EventData.on_player_cancel_selected_area
 function lib.on_stroke_cancel(e)
     if e.item ~= curve_control.PENCIL then return end
     local ui, player = state.ui(e.player_index), game.get_player(e.player_index)
-    end_stroke(ui)
+    if same_drag(ui.stroke, e) then end_stroke(ui) end
     local drag = ui.drag
-    if not (drag and player) then return end
+    if not (same_drag(drag, e) and player) then return end
     ui.drag = nil
     -- shortcut: a tab's marker derived from its values (a radius) comes back only to
     -- within rounding; keep the tab's values in ui.drag if that ever matters.
@@ -327,11 +351,18 @@ function lib.on_stroke_cancel(e)
     curve_control.points_changed(player)
 end
 
---- The map setting allowing the pencil changed: every player's tool and Freehand follow.
+--- The map setting allowing the pencil changed: every player's tool and Freehand
+--- follow. A stroke or drag under way ends here (off, no event would end it: its
+--- cancel may be lost, and the trail would stay).
 --- @param e EventData.on_runtime_mod_setting_changed
 function lib.on_setting_changed(e)
     if e.setting ~= "bezierio-pencil" then return end
-    for _, player in pairs(game.players) do curve_control.sync_pencil(player) end
+    for _, player in pairs(game.players) do
+        local ui = state.ui(player.index)
+        end_stroke(ui)
+        ui.drag = nil
+        curve_control.sync_pencil(player)
+    end
 end
 
 script.on_event("bezierio-pointer", lib.on_pointer)

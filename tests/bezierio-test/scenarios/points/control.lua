@@ -508,6 +508,33 @@ step("freehand: strokes dropped once the points change", function(player)
   dev("click", P, "pointer_button")
 end)
 
+step("freehand: drag events lost or out of order", function(player)
+  local function pts() return controller().curve.handles.freehand end
+  local corner = { { x = 0, y = 0 }, { x = 5, y = 0 }, { x = 10, y = 0 }, { x = 10, y = 5 }, { x = 10, y = 10 } }
+  local elsewhere = { { x = 50, y = 50 }, { x = 60, y = 50 }, { x = 70, y = 60 } }
+  dev("select", P, "curve_kind", 9)
+  local before = helpers.table_to_json(pts())
+  dev("stroke", P, corner)
+  check(helpers.table_to_json(pts()) == before, "the pencil not in hand: its events are ignored")
+  dev("click", P, "pointer_button")
+  dev("stroke", P, corner, "start")
+  check(#pts() == 3 and pts()[2].x == 10 and pts()[2].y == 0, "start lost: the moves still count, the corner kept")
+  dev("stroke", P, elsewhere, false, false, "lost")      -- its cancel lost
+  dev("stroke", P, corner, "start")
+  check(#pts() == 3 and pts()[1].x == 0, "a stroke whose cancel was lost isn't added to the next")
+  dev("stroke", P, corner, false, false, "lost")         -- under way
+  dev("stroke", P, elsewhere, true, false, true)         -- a late cancel of another drag
+  check(controller().ui.stroke ~= nil, "a late cancel from another drag: the stroke goes on")
+  dev("stroke", P, corner, true)                         -- its release
+  check(#pts() == 3 and pts()[2].x == 10 and not controller().ui.stroke, "and is drawn whole")
+  dev("stroke", P, corner, false, false, "lost")
+  dev("set_pencil", false)
+  check(not controller().ui.stroke, "the host turns the pencil off mid-stroke: the stroke and its trail are gone")
+  dev("set_pencil", true)
+  dev("select", P, "curve_kind", 1)
+  dev("click", P, "pointer_button")
+end)
+
 local function near(a, b) return math.abs(a.x - b.x) < 1e-9 and math.abs(a.y - b.y) < 1e-9 end
 
 step("the pencil drags points", function(player)

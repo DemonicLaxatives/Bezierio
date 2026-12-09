@@ -24,7 +24,7 @@ local lib = {}
 --- @field selected_layer integer        # layer shown in the detail pane
 --- @field preset_mode "rename"|nil  # the preset bar shows the rename box (window only)
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
---- @field stroke {points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way (custom_input.lua)
+--- @field stroke {start: Vector, points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way, from start (custom_input.lua)
 --- @field drag {idx: integer, from: Vector, start: Vector}|nil  # a point (or tab step) dragged with the pencil: where it was, where the drag started (custom_input.lua)
 --- @field trail {strokes: Vector[][], for_points: Vector[]}|nil  # the strokes drawn, kept on show while the freehand points are still for_points (draw.live_trail)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
