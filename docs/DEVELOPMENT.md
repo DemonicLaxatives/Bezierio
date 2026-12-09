@@ -115,8 +115,13 @@ changed:
    A rectangle without a tilt keeps to the map's axes, so for it only a move or
    scale counts.
 2. **Draw.** Draw what the planner has produced so far, using at most
-   `DRAW_SHARE` of the budget. A straight run of neighbouring 1×1 cells in plan
-   order shares one rectangle. The preview stops at `draw.MAX_PREVIEW_OBJECTS`
+   `DRAW_SHARE` of the budget. A layer's 1×1 cells share rectangles along rows
+   or columns: a cell next to the end of a run drawn already, in line with it,
+   lengthens that run's rectangle (moving a corner takes ~0.5 µs, drawing a
+   rectangle ~2.6 µs), so walls and tiles show as stripes. The plan doesn't list
+   a row's cells one after another, so only this joins them. Cells with a
+   direction (belts) share one only when they come one after another in the plan,
+   with an arrow per `draw.ARROW_RUN` cells. The preview stops at `draw.MAX_PREVIEW_OBJECTS`
    (50,000; the status line says so). The 4,000 cap it replaced cut big previews
    off partway.
 3. **Plan.** Advance the planner: only up to the curve samples when just the curve
@@ -144,7 +149,8 @@ The budget is the map setting `bezierio-work-budget` (default 1000). Measured
 with the `bench` scenario:
 - one unit is about 2.5–3 µs, whether planning, drawing or building;
 - the default costs roughly 2.5–3 ms per tick per player;
-- the 1,250-tile, 23k-placement test curve plans and previews in ~195 ticks and
+- the 1,250-tile, 23k-placement test curve plans and previews in ~165 ticks
+  (2,500 render objects) and
   builds in ~125.
 
 After changing costs or the planner, rerun the bench and keep the units balanced.

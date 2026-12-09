@@ -9,6 +9,7 @@ local state = require("scripts.state")
 local palette = require("scripts.palette")
 local curve_lib = require("scripts.curve.curve")
 local tabs = require("scripts.curve.tabs")
+local cell_key = require("scripts.build.plan.common").cell_key
 
 local lib = {}
 
@@ -23,8 +24,9 @@ lib.CURVE_SEGMENT = 0.5
 lib.TRAIL = { color = { 1, 0.5, 0 }, width = 2 }
 
 --- Work units per render object, for budgeting.
---- (measured: draw_line ~2.5 µs, setting a line's ends ~0.4 µs, moving a sample ~0.2 µs)
-lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2, move_line = 0.4, move_point = 0.1 }
+--- (measured: draw_line ~2.5 µs, setting a line's ends ~0.4 µs, moving a sample ~0.2 µs;
+--- lengthen: a drawn rectangle by a cell)
+lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2, move_line = 0.4, move_point = 0.1, lengthen = 0.5 }
 
 local GAME_AND_MAP = { "game", "chart" }
 local GAME_ONLY = { "game" }
@@ -327,8 +329,6 @@ function lib.step_move(player, progress, job, budget)
 end
 
 --- @param tile PlannedTile
-local function tile_cell(tile) return tile.x, tile.y end
-
 --- @param entity PlannedEntity
 local function entity_cell(entity)
     return math.floor(entity.position.x), math.floor(entity.position.y)
@@ -336,7 +336,8 @@ end
 
 --- The last index of the straight run of neighbouring cells that starts at
 --- list[i]: same layer, 1x1, each cell next to the previous one in the same
---- direction. Rasterizing sweeps across the curve, so such runs are common.
+--- direction. Path layers list their cells in order along the line, so such
+--- runs are common there.
 --- @param list (PlannedTile|PlannedEntity)[]
 --- @param i integer
 --- @param cell fun(item: any): integer, integer
@@ -376,6 +377,63 @@ local function run_box(list, i, j, cell)
     local x2, y2 = cell(list[j])
     return { x = math.min(x1, x2) + 0.05, y = math.min(y1, y2) + 0.05 },
         { x = math.max(x1, x2) + 0.95, y = math.max(y1, y2) + 0.95 }
+end
+
+--- @class PreviewRun  # a drawn straight run of 1x1 cells without a direction
+--- @field obj LuaRenderObject
+--- @field x1 integer  # its cells: x1..x2, y1..y2 (one row or one column)
+--- @field y1 integer
+--- @field x2 integer
+--- @field y2 integer
+--- @field layer integer
+--- @field name string
+
+local SIDES = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
+
+--- Lengthen a drawn run by cell (x, y), next to one of its ends and in line with
+--- it (same layer and name): moving a corner of its rectangle costs a fifth of
+--- drawing another. The plan doesn't list a row's cells one after another (each
+--- probe across the curve finds a cell or two not seen before), so this is what
+--- joins them. `runs` holds each run under the cells at its ends.
+--- @param runs table<integer, PreviewRun>
+--- @param x integer
+--- @param y integer
+--- @param layer integer
+--- @param name string
+--- @return boolean lengthened
+local function lengthen(runs, x, y, layer, name)
+    for _, d in ipairs(SIDES) do
+        local dx, dy = d[1], d[2]
+        local key = cell_key(x + dx, y + dy)
+        local run = runs[key]
+        if run and run.layer == layer and run.name == name and run.obj.valid then
+            local single = run.x1 == run.x2 and run.y1 == run.y2
+            local row, column = run.y1 == y and run.y2 == y, run.x1 == x and run.x2 == x
+            local lengthened = true
+            if row and dx == -1 and run.x2 == x - 1 then
+                run.x2 = x
+            elseif row and dx == 1 and run.x1 == x + 1 then
+                run.x1 = x
+            elseif column and dy == -1 and run.y2 == y - 1 then
+                run.y2 = y
+            elseif column and dy == 1 and run.y1 == y + 1 then
+                run.y1 = y
+            else
+                lengthened = false
+            end
+            if lengthened then
+                if dx + dy < 0 then
+                    run.obj.right_bottom = { x = x + 0.95, y = y + 0.95 }
+                else
+                    run.obj.left_top = { x = x + 0.05, y = y + 0.05 }
+                end
+                if not single then runs[key] = nil end
+                runs[cell_key(x, y)] = run
+                return true
+            end
+        end
+    end
+    return false
 end
 
 --- An arrow (a filled triangle) at `center` pointing in `direction` (0..15).
@@ -426,16 +484,23 @@ local function step_preview(player, view, progress, plan, hidden, budget)
     rect.filled = true
     rect.draw_on_ground = true
     local arrow -- an entity's direction, drawn on top of its rectangle
+    local runs, run -- a 1x1 cell's new rectangle starts a run (see lengthen)
 
     while used < budget and progress.preview_count < lib.MAX_PREVIEW_OBJECTS do
         if progress.preview_tiles < #plan.tiles then
-            local i = progress.preview_tiles + 1
-            local j = run_end(plan.tiles, i, tile_cell)
-            progress.preview_tiles = j
-            used = used + (j - i + 1) * lib.COST.cell
-            if hidden[plan.tiles[i].layer] then goto continue end
-            rect.color = palette.layer_color(plan.tiles[i].layer, tile_alpha)
-            rect.left_top, rect.right_bottom = run_box(plan.tiles, i, j, tile_cell)
+            local tile = plan.tiles[progress.preview_tiles + 1]
+            progress.preview_tiles = progress.preview_tiles + 1
+            used = used + lib.COST.cell
+            if hidden[tile.layer] then goto continue end
+            progress.tile_runs = progress.tile_runs or {}
+            if lengthen(progress.tile_runs, tile.x, tile.y, tile.layer, tile.name) then
+                used = used + lib.COST.lengthen
+                goto continue
+            end
+            rect.color = palette.layer_color(tile.layer, tile_alpha)
+            rect.left_top = { x = tile.x + 0.05, y = tile.y + 0.05 }
+            rect.right_bottom = { x = tile.x + 0.95, y = tile.y + 0.95 }
+            runs, run = progress.tile_runs, { x1 = tile.x, y1 = tile.y, x2 = tile.x, y2 = tile.y, layer = tile.layer, name = tile.name }
         elseif plan.done and (progress.preview_warnings or 0) < #plan.warnings then
             -- Tight bends: drawn once the plan is complete (the list grows while planning).
             progress.preview_warnings = (progress.preview_warnings or 0) + 1
@@ -454,7 +519,20 @@ local function step_preview(player, view, progress, plan, hidden, budget)
             local entity = plan.entities[i]
             rect.color = palette.layer_color(entity.layer, entity_alpha)
             arrow = nil
-            if entity.size == 1 and not entity.w then
+            if entity.size == 1 and not entity.w and not entity.direction then
+                progress.preview_entities = i
+                used = used + lib.COST.cell
+                if hidden[entity.layer] then goto continue end
+                local x, y = entity_cell(entity)
+                progress.entity_runs = progress.entity_runs or {}
+                if lengthen(progress.entity_runs, x, y, entity.layer, entity.name) then
+                    used = used + lib.COST.lengthen
+                    goto continue
+                end
+                rect.left_top = { x = x + 0.05, y = y + 0.05 }
+                rect.right_bottom = { x = x + 0.95, y = y + 0.95 }
+                runs, run = progress.entity_runs, { x1 = x, y1 = y, x2 = x, y2 = y, layer = entity.layer, name = entity.name }
+            elseif entity.size == 1 and not entity.w then
                 local j = run_end(plan.entities, i, entity_cell, settled_entities(plan))
                 rect.left_top, rect.right_bottom = run_box(plan.entities, i, j, entity_cell)
                 progress.preview_entities = j
@@ -492,6 +570,11 @@ local function step_preview(player, view, progress, plan, hidden, budget)
             break
         end
         table.insert(sprites, rendering.draw_rectangle(rect))
+        if run then
+            run.obj = sprites[#sprites]
+            runs[cell_key(run.x1, run.y1)] = run
+            runs, run = nil, nil
+        end
         if arrow then
             draw_arrow(player, sprites, arrow.center, arrow.direction, arrow.scale, math.min(1, entity_alpha + 0.4))
             progress.preview_count = progress.preview_count + 1
@@ -502,7 +585,10 @@ local function step_preview(player, view, progress, plan, hidden, budget)
         used = used + lib.COST.rectangle
         ::continue::
     end
-    return used, plan.done and lib.preview_complete(progress, plan)
+    local caught_up = plan.done and lib.preview_complete(progress, plan)
+    -- (the runs are only for lengthening: not kept in the save once all is drawn)
+    if caught_up then progress.tile_runs, progress.entity_runs = nil, nil end
+    return used, caught_up
 end
 
 --- Everything in the plan has been drawn (or the cap was reached).

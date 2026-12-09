@@ -50,6 +50,8 @@ local lib = {}
 --- @field preview_entities integer
 --- @field preview_warnings integer
 --- @field preview_count integer
+--- @field tile_runs table<integer, PreviewRun>|nil    # drawn runs of cells by the cells at their ends, while drawing (draw.lua)
+--- @field entity_runs table<integer, PreviewRun>|nil
 
 --- @class Work
 --- @field revision integer               # controller.revision the jobs belong to

@@ -2,7 +2,8 @@
 Version: 0.0.0
 Date: 00.00.0000
   Optimizations:
-    - Planning takes about half the work it did, so a large curve's preview is ready in about 40% fewer ticks. Belt and pipe layers plan faster too.
+    - Planning takes about half the work it did, so a large curve's preview is ready in about half the ticks. Belt and pipe layers plan faster too.
+    - The preview draws a layer's walls or tiles in rows, as stripes, instead of a square per cell: far fewer render objects (a large curve's preview, about 8 times fewer), so it draws faster.
   Bugfixes:
     - Planning a long curve no longer goes several times over the work budget in its first few ticks, while the curve is being sampled.
 ---------------------------------------------------------------------------------------------------
