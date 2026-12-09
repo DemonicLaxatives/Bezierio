@@ -162,14 +162,17 @@ local function rasterize_frame(job, f, shift)
     local seen = job.seen
     local px, py = f.p.x, f.p.y
     if shift then px, py = px + f.t.x * shift, py + f.t.y * shift end
-    local v = job.umin - 1
-    while v <= job.umax + 1 do
-        used = used + C.COST.sweep
-        local d = v * f.w
-        local x = math.floor(px + f.n.x * d)
-        local y = math.floor(py + f.n.y * d)
-        local key = cell_key(x, y)
-        if not seen[key] then
+    local nx, ny, w, sweep, floor = f.n.x, f.n.y, f.w, C.COST.sweep, math.floor
+    local v, last = job.umin - 1, job.umax + 1
+    local lx, ly -- the previous probe's cell: seen by then, so skipped
+    while v <= last do
+        used = used + sweep
+        local d = v * w
+        local x = floor(px + nx * d)
+        local y = floor(py + ny * d)
+        local key = (x ~= lx or y ~= ly) and cell_key(x, y)
+        lx, ly = x, y
+        if key and not seen[key] then
             seen[key] = true
             local c = { x = x + 0.5, y = y + 0.5 }
             local u, j = geometry.grid_distance_near(job.frames, job.index, c, job.cursor, job.reach)

@@ -8,12 +8,6 @@ local lib = {}
 
 lib.ALPHA = 0.5
 
---- Interpolate between a and b for t in [ta, tb].
-local function lerp(a, b, ta, tb, t)
-    local span = tb - ta
-    return vect.add(vect.scale((tb - t) / span, a), vect.scale((t - ta) / span, b))
-end
-
 --- @class CatmullRomSegment
 --- @field p Vector[]   # 4 points: before, start, end, after
 --- @field t number[]   # 4 knots
@@ -37,14 +31,31 @@ end
 --- @param s number
 --- @return Vector
 function lib.evaluate(seg, s)
+    local x, y = lib.evaluate_xy(seg, s)
+    return { x = x, y = y }
+end
+
+--- lib.evaluate as two numbers (no tables: the sampler calls it for every sample).
+--- @param seg CatmullRomSegment
+--- @param s number
+--- @return number x, number y
+function lib.evaluate_xy(seg, s)
     local p, k = seg.p, seg.t
-    local t = k[2] + s * (k[3] - k[2])
-    local a1 = lerp(p[1], p[2], k[1], k[2], t)
-    local a2 = lerp(p[2], p[3], k[2], k[3], t)
-    local a3 = lerp(p[3], p[4], k[3], k[4], t)
-    local b1 = lerp(a1, a2, k[1], k[3], t)
-    local b2 = lerp(a2, a3, k[2], k[4], t)
-    return lerp(b1, b2, k[2], k[3], t)
+    local k1, k2, k3, k4 = k[1], k[2], k[3], k[4]
+    local t = k2 + s * (k3 - k2)
+    -- each step interpolates between two points for t in [ta, tb]: weights (tb - t) / span and (t - ta) / span
+    local w1, w2 = (k2 - t) / (k2 - k1), (t - k1) / (k2 - k1)
+    local a1x, a1y = w1 * p[1].x + w2 * p[2].x, w1 * p[1].y + w2 * p[2].y
+    w1, w2 = (k3 - t) / (k3 - k2), (t - k2) / (k3 - k2)
+    local a2x, a2y = w1 * p[2].x + w2 * p[3].x, w1 * p[2].y + w2 * p[3].y
+    w1, w2 = (k4 - t) / (k4 - k3), (t - k3) / (k4 - k3)
+    local a3x, a3y = w1 * p[3].x + w2 * p[4].x, w1 * p[3].y + w2 * p[4].y
+    w1, w2 = (k3 - t) / (k3 - k1), (t - k1) / (k3 - k1)
+    local b1x, b1y = w1 * a1x + w2 * a2x, w1 * a1y + w2 * a2y
+    w1, w2 = (k4 - t) / (k4 - k2), (t - k2) / (k4 - k2)
+    local b2x, b2y = w1 * a2x + w2 * a3x, w1 * a2y + w2 * a3y
+    w1, w2 = (k3 - t) / (k3 - k2), (t - k2) / (k3 - k2)
+    return w1 * b1x + w2 * b2x, w1 * b1y + w2 * b2y
 end
 
 --- Segments through the points. Open curves get reflected end neighbours so the
@@ -76,16 +87,17 @@ function lib.segments(points, closed, alpha)
     return segs
 end
 
---- Append samples for s in (s_start, s_end] so that no step is longer than max_step.
-local function sample_range(seg, s_start, s_end, max_step, out)
-    local a = lib.evaluate(seg, s_start)
-    local b = lib.evaluate(seg, s_end)
-    if vect.distance(a, b) <= max_step then
-        table.insert(out, b)
+--- Append samples (plus `origin`) for s in (s_start, s_end] so that no step is
+--- longer than max_step; (ax, ay) and (bx, by) are the points at s_start and s_end.
+local function sample_range(seg, s_start, ax, ay, s_end, bx, by, max_step, origin, out)
+    local dx, dy = ax - bx, ay - by
+    if math.sqrt(dx * dx + dy * dy) <= max_step then
+        out[#out + 1] = { x = bx + origin.x, y = by + origin.y }
     else
         local s_mid = 0.5 * (s_start + s_end)
-        sample_range(seg, s_start, s_mid, max_step, out)
-        sample_range(seg, s_mid, s_end, max_step, out)
+        local mx, my = lib.evaluate_xy(seg, s_mid)
+        sample_range(seg, s_start, ax, ay, s_mid, mx, my, max_step, origin, out)
+        sample_range(seg, s_mid, mx, my, s_end, bx, by, max_step, origin, out)
     end
 end
 
@@ -151,12 +163,11 @@ function lib.step(sampler, out, budget)
     end
     while segments[sampler.seg] and used < budget do
         local seg, k, n = segments[sampler.seg], sampler.piece, sampler.pieces
-        local local_out = {}
-        sample_range(seg, k / n, (k + 1) / n, sampler.max_step, local_out)
-        for _, p in ipairs(local_out) do
-            table.insert(out, vect.add(p, sampler.origin))
-        end
-        used = used + #local_out
+        local before = #out
+        local ax, ay = lib.evaluate_xy(seg, k / n)
+        local bx, by = lib.evaluate_xy(seg, (k + 1) / n)
+        sample_range(seg, k / n, ax, ay, (k + 1) / n, bx, by, sampler.max_step, sampler.origin, out)
+        used = used + #out - before
         if k + 1 < n then
             sampler.piece = k + 1
         else

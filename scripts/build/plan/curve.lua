@@ -15,7 +15,7 @@ local lib = {}
 --- @param job PlannerJob
 --- @param budget number
 local function stage_sample(job, budget)
-    local used = curve_lib.step(job.sampler, job.points, budget) * C.COST.sample
+    local used = curve_lib.step(job.sampler, job.points, budget / C.COST.sample) * C.COST.sample
     if job.sampler.done then
         job.sampler = nil
         job.stage = #job.points >= 2 and "tangents" or "done"

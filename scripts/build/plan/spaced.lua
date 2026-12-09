@@ -315,11 +315,13 @@ local function stage_spaced(job, budget)
             u, walked = smart_poles.step(job, walk --[[@as SmartWalk]], band, budget - used, SMART_HELPERS)
             used = used + u
         end
+        local b -- (the previous frame's point, for the next)
         while not walk.smart and walk.i <= #frames and used < budget do
-            local a = geometry.offset_point(frames[walk.i - 1], u_mid)
-            local b = geometry.offset_point(frames[walk.i], u_mid)
-            local seg = vect.distance(a, b)
-            local centre_seg = vect.distance(frames[walk.i - 1].p, frames[walk.i].p)
+            local a = b or geometry.offset_point(frames[walk.i - 1], u_mid)
+            b = geometry.offset_point(frames[walk.i], u_mid)
+            local seg = math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+            local p, q = frames[walk.i - 1].p, frames[walk.i].p
+            local centre_seg = math.sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y))
             -- A loop ends where it started: in its second half, a spot within half a
             -- spacing of the first entity is left out (the seam gets 0.5 to 1.5
             -- spacings, not an entity a tile from the first one).

@@ -144,7 +144,7 @@ The budget is the map setting `bezierio-work-budget` (default 1000). Measured
 with the `bench` scenario:
 - one unit is about 2.5–3 µs, whether planning, drawing or building;
 - the default costs roughly 2.5–3 ms per tick per player;
-- the 850-tile, 23k-placement test curve plans and previews in ~820 ticks and
+- the 1,250-tile, 23k-placement test curve plans and previews in ~195 ticks and
   builds in ~125.
 
 After changing costs or the planner, rerun the bench and keep the units balanced.

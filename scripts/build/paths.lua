@@ -43,8 +43,9 @@ function lib.direction(a, b)
 end
 
 --- Work units, for budgeting (one is a few microseconds).
---- (join: join_corners, piece: pieces, split: the planner's kept parts; per cell)
-lib.COST = { copy = 0.1, merge = 0.1, walk = 1.5, join = 0.2, piece = 0.3, split = 0.1 }
+--- (join: join_corners, piece: pieces, split: the planner's kept parts; per cell;
+--- emit: one entity added to the plan)
+lib.COST = { copy = 0.1, merge = 0.1, walk = 1.5, join = 0.2, piece = 0.3, split = 0.1, emit = 0.6 }
 
 --- A cell's key in the segmenter's tables (a number: cheaper than a string).
 --- @param x integer

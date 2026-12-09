@@ -8,6 +8,7 @@
 --- cell projected onto the normal. A band one unit wide is then a 4-connected
 --- staircase on diagonals (no corner-only joins between walls).
 local vect = require("scripts.vector_math")
+local abs, sqrt = math.abs, math.sqrt
 
 local lib = {}
 
@@ -41,8 +42,6 @@ local NEAR_TURN = math.pi / 2
 --- ... and bends gently enough: bend (per tile) * distance stays below this (< 1, the
 --- margin for rounding).
 local NEAR_BEND = 0.9
-
-local SIDES = { -1, 1 }
 
 --- @param a Vector
 --- @param b Vector
@@ -144,25 +143,18 @@ end
 --- would otherwise stick out past hairpin tips and cusps (where the nearest point
 --- is the tip, but the cell lies beyond it). On smooth stretches the nearest
 --- sample is always within ~0.125 tiles along the tangent, so it never applies.
---- @param frames CurveFrame[]
---- @param j integer
---- @param c Vector
+--- The searches below inline it for foot points: within FOOT_TOLERANCE along, a
+--- cell is always beside the frame (|t.x| + |t.y| >= 1), so u is never nil there.
+--- @param f CurveFrame
+--- @param x number
+--- @param y number
 --- @return number|nil u, number along
-local function frame_u(frames, j, c)
-    local f = frames[j]
-    local rel = vect.sub(c, f.p)
-    local along = vect.dot(rel, f.t)
-    local along_u = along / (math.abs(f.t.x) + math.abs(f.t.y))
+local function frame_u(f, x, y)
+    local rx, ry, t = x - f.p.x, y - f.p.y, f.t
+    local along = rx * t.x + ry * t.y
+    local along_u = along / (abs(t.x) + abs(t.y))
     if along_u < -0.5 or along_u >= 0.5 then return nil, along end
-    return vect.dot(rel, f.n) / f.w, along
-end
-
---- Whether foot point j (at grid distance u) beats the best so far: nearer, or as
---- near and earlier (on straight stretches neighbours tie to the last bit).
-local function closer(u, j, best_u, best_j)
-    if best_u == nil then return true end
-    local a, b = math.abs(u), math.abs(best_u)
-    return a < b or (a == b and j < best_j)
+    return (rx * f.n.x + ry * f.n.y) / f.w, along
 end
 
 --- Signed grid-unit distance of a position from the curve, or nil when it lies
@@ -178,10 +170,10 @@ end
 --- @return number|nil u, integer|nil j  # j: the sample it belongs to
 function lib.grid_distance(frames, index, c)
     local j0, d0 = lib.nearest_frame(frames, index, c)
-    local best_u = frame_u(frames, j0, c)
+    local x, y = c.x, c.y
+    local best_u = frame_u(frames[j0], x, y)
     local best_j = j0
 
-    local x, y = c.x, c.y
     local radius = math.sqrt(d0) * SCAN_RADIUS + SCAN_SLACK
     local radius2 = radius * radius
     for bx = math.floor((x - radius) / BUCKET), math.floor((x + radius) / BUCKET) do
@@ -192,12 +184,19 @@ function lib.grid_distance(frames, index, c)
                 if list then
                     for k = 1, #list do
                         local j = list[k]
-                        local p = frames[j].p
+                        local f = frames[j]
+                        local p = f.p
                         local dx, dy = x - p.x, y - p.y
                         if j ~= j0 and dx * dx + dy * dy <= radius2 then
-                            local u, along = frame_u(frames, j, c)
-                            if u and math.abs(along) <= FOOT_TOLERANCE and closer(u, j, best_u, best_j) then
-                                best_u, best_j = u, j
+                            local t = f.t
+                            local along = dx * t.x + dy * t.y
+                            if along <= FOOT_TOLERANCE and along >= -FOOT_TOLERANCE then
+                                local n = f.n
+                                local u = (dx * n.x + dy * n.y) / f.w
+                                -- nearer, or as near and earlier (on straight stretches neighbours tie to the last bit)
+                                if best_u == nil or abs(u) < abs(best_u) or (abs(u) == abs(best_u) and j < best_j) then
+                                    best_u, best_j = u, j
+                                end
                             end
                         end
                     end
@@ -359,35 +358,43 @@ function lib.grid_distance_near(frames, index, c, h, reach)
 
     -- The nearest frame (the first, of equally near ones): downhill from h.
     local n = #frames
-    local function d2(j)
-        local p = frames[j].p
-        local ex, ey = x - p.x, y - p.y
-        return ex * ex + ey * ey
-    end
-    local j0, d0 = h, d2(h)
+    local j0, d0 = h, dx * dx + dy * dy
     while j0 < n do
-        local d = d2(j0 + 1)
+        local p = frames[j0 + 1].p
+        local ex, ey = x - p.x, y - p.y
+        local d = ex * ex + ey * ey
         if d > d0 then break end
         j0, d0 = j0 + 1, d
     end
     while j0 > 1 do
-        local d = d2(j0 - 1)
+        local p = frames[j0 - 1].p
+        local ex, ey = x - p.x, y - p.y
+        local d = ex * ex + ey * ey
         if d > d0 then break end
         j0, d0 = j0 - 1, d
     end
 
     -- Foot points around it, out to the scan radius or to where the offset along
     -- the tangent is past FOOT_TOLERANCE (it only falls with j).
-    local best_u, best_j = frame_u(frames, j0, c), j0
-    local radius = math.sqrt(d0) * SCAN_RADIUS + SCAN_SLACK
+    local best_u, best_j = frame_u(frames[j0], x, y), j0
+    local radius = sqrt(d0) * SCAN_RADIUS + SCAN_SLACK
     local radius2 = radius * radius
-    for _, dir in ipairs(SIDES) do
+    for dir = -1, 1, 2 do
         local j = j0 + dir
-        while j >= 1 and j <= n and d2(j) <= radius2 do
-            local u, along = frame_u(frames, j, c)
+        while j >= 1 and j <= n do
+            local f = frames[j]
+            local p = f.p
+            local ex, ey = x - p.x, y - p.y
+            if ex * ex + ey * ey > radius2 then break end
+            local t = f.t
+            local along = ex * t.x + ey * t.y
             if along * dir < -FOOT_TOLERANCE then break end
-            if u and math.abs(along) <= FOOT_TOLERANCE and closer(u, j, best_u, best_j) then
-                best_u, best_j = u, j
+            if along <= FOOT_TOLERANCE and along >= -FOOT_TOLERANCE then
+                local nn = f.n
+                local u = (ex * nn.x + ey * nn.y) / f.w
+                if best_u == nil or abs(u) < abs(best_u) or (abs(u) == abs(best_u) and j < best_j) then
+                    best_u, best_j = u, j
+                end
             end
             j = j + dir
         end
@@ -401,7 +408,8 @@ end
 --- @param u number
 --- @return Vector
 function lib.offset_point(f, u)
-    return vect.add(f.p, vect.scale(u * f.w, f.n))
+    local k = u * f.w
+    return { x = f.p.x + k * f.n.x, y = f.p.y + k * f.n.y }
 end
 
 return lib

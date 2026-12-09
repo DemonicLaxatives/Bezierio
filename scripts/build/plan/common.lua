@@ -12,11 +12,11 @@ lib.END_PROBE_STEP = 0.2
 --- (measured outside the game, Lua 5.4, on the bench scenario's curve), so that a
 --- unit is about the same time whatever the work (see jobs.DEFAULT_BUDGET).
 lib.COST = {
-    sample = 6,     -- one curve sample
+    sample = 0.35,  -- one curve sample
     frame = 0.5,    -- one pass over one sample (tangent / fill / normal + index / bend)
-    sweep = 0.2,    -- one probe across the curve
-    cell = 25,      -- classifying one cell (geometry.grid_distance: searches the index)
-    near = 2.5,     -- ... when the shortcut applies (geometry.grid_distance_near)
+    sweep = 0.05,   -- one probe across the curve
+    cell = 11,      -- classifying and placing one cell (geometry.grid_distance: searches the index)
+    near = 2,       -- ... when the shortcut applies (geometry.grid_distance_near)
     nearest = 6,    -- geometry.nearest_frame
     join = 0.5,     -- the joins stage: looking at one cell's corners
     place = 4,      -- trying one spaced entity position

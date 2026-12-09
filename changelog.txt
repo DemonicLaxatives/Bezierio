@@ -1,4 +1,11 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.0.0
+Date: 00.00.0000
+  Optimizations:
+    - Planning takes about half the work it did, so a large curve's preview is ready in about 40% fewer ticks. Belt and pipe layers plan faster too.
+  Bugfixes:
+    - Planning a long curve no longer goes several times over the work budget in its first few ticks, while the curve is being sampled.
+---------------------------------------------------------------------------------------------------
 Version: 0.3.0
 Date: 09.12.2026
   Features:

@@ -200,7 +200,7 @@ local function emit_path_line(job, item, budget)
             while item.qi <= #pieces and used < budget do
                 emit_piece(job, layer, item.line, pieces[item.qi])
                 item.qi = item.qi + 1
-                used = used + C.COST.place
+                used = used + paths.COST.emit
             end
             if item.qi > #pieces then item.pieces, item.qi = nil, nil end
         elseif item.parts and item.pi <= #item.parts then
