@@ -37,10 +37,13 @@ function lib.holds_pencil(player)
     return cursor ~= nil and cursor.valid_for_read and cursor.name == lib.PENCIL
 end
 
---- Swap the pointer in hand for the pencil, or back, to suit the curve's kind.
+--- Swap the pointer in hand for the pencil, or back, to suit the curve's kind
+--- (and the pointer button's icon with it).
 --- @param player LuaPlayer
 function lib.sync_tool(player)
     local name = tool(state.curve(player.index))
+    local button = window.find(player, "pointer_button")
+    if button then button.sprite = "item/" .. name end
     if lib.holds_pointer(player) and player.cursor_stack.name ~= name then
         player.cursor_stack.set_stack { name = name, count = 1 }
     end
@@ -159,10 +162,20 @@ local function add_grid(parent, name)
     return grid
 end
 
+--- The narrow window's widths (its section content is about 184 px): a label
+--- wraps at NARROW_LABEL (one word like "Eccentricity" fits), so that a label, a
+--- step button and a slider and its box (or two point boxes) fit.
+local NARROW_LABEL = 74
+local NARROW_HINT = 176
+
 --- A label and its row of controls.
 --- @return LuaGuiElement row
-local function add_row(grid, caption, tooltip)
-    grid.add { type = "label", caption = caption, tooltip = tooltip }
+local function add_row(grid, caption, tooltip, narrow)
+    local label = grid.add { type = "label", caption = caption, tooltip = tooltip }
+    if narrow then
+        label.style.single_line = false
+        label.style.maximal_width = NARROW_LABEL
+    end
     local row = grid.add { type = "flow", direction = "horizontal" }
     row.style.horizontally_stretchable = true
     row.style.vertical_align = "center"
@@ -183,7 +196,7 @@ local function add_slider(row, prefix, param, value, tags, narrow)
         discrete_values = true,
         enabled = value ~= nil,
     }
-    slider.style.minimal_width = 40
+    slider.style.minimal_width = narrow and 28 or 40
     slider.style.horizontally_stretchable = true
     local box = row.add {
         type = "textfield",
@@ -194,7 +207,7 @@ local function add_slider(row, prefix, param, value, tags, narrow)
         allow_decimal = true,
         allow_negative = param.lo < 0,
     }
-    box.style.width = narrow and 44 or 70
+    box.style.width = narrow and 40 or 70
 end
 
 --- Show a slider's value (a slider being dragged is left alone).
@@ -215,9 +228,13 @@ end
 --- @param player_index integer
 local function add_options(parent, player_index)
     local curve = state.curve(player_index)
-    local list = definitions.OPTIONS[curve.kind]
-    if not list then return end
+    local list = {}
+    for _, option in ipairs(definitions.OPTIONS[curve.kind] or {}) do
+        if not option.header then list[#list + 1] = option end
+    end
+    if not list[1] then return end
     local values = curve_lib.options(curve)
+    local narrow = state.ui(player_index).narrow
     local grid = add_grid(parent, "option_table")
     grid.style.top_margin = 4
     for _, option in ipairs(list) do
@@ -229,9 +246,9 @@ local function add_options(parent, player_index)
             grid.add { type = "empty-widget" }
             grid.add { type = "checkbox", name = "option_" .. option.name, state = value, caption = caption, tooltip = tooltip, tags = tags }
         elseif option.widget == "slider" then
-            add_slider(add_row(grid, caption, tooltip), "option_" .. option.name, option, value, tags, state.ui(player_index).narrow)
+            add_slider(add_row(grid, caption, tooltip, narrow), "option_" .. option.name, option, value, tags, narrow)
         else
-            local row = add_row(grid, caption, tooltip)
+            local row = add_row(grid, caption, tooltip, narrow)
             local items, index = {}, 1
             for i, choice in ipairs(option.choices) do
                 items[i] = { "bezierio-option-choice." .. choice }
@@ -276,12 +293,14 @@ local function fill_definition(parent, player_index, def)
     local caption = hint(def, curve)
     local label = parent.add { type = "label", name = "definition_hint", caption = caption or "", visible = caption ~= nil }
     label.style.single_line = false
+    -- (a set width: else the tab is sized for one line, and a wrapped hint pushes its last row out)
+    if ui.narrow then label.style.maximal_width = NARROW_HINT end
     local picked = ui.selected_point or tabs.next_step(curve)
     local first = {}
     for i, step in ipairs(def.steps) do first[step.sets[1]] = i end
     local grid = add_grid(parent, "param_table")
     for _, param in ipairs(def.params) do
-        local row = add_row(grid, { "bezierio-param." .. param.name }, { "bezierio-param-description." .. param.name })
+        local row = add_row(grid, { "bezierio-param." .. param.name }, { "bezierio-param-description." .. param.name }, ui.narrow)
         local i = first[param.name]
         if i then
             local step = def.steps[i]
@@ -295,7 +314,7 @@ local function fill_definition(parent, player_index, def)
                 enabled = ready(step, v),
                 style = "tool_button",
             }
-            button.style.width = 32
+            button.style.width = ui.narrow and 24 or 32
             button.style.height = 24
             button.style.padding = 0
         end
@@ -312,7 +331,7 @@ local function fill_definition(parent, player_index, def)
                     allow_decimal = true,
                     allow_negative = true,
                 }
-                box.style.minimal_width = 40
+                box.style.minimal_width = ui.narrow and 34 or 40
                 box.style.maximal_width = 1000
                 box.style.horizontally_stretchable = true
             end
@@ -457,7 +476,7 @@ function lib.add(parent, player)
     header.add {
         type = "sprite-button",
         name = "pointer_button",
-        sprite = "item/" .. lib.POINTER,
+        sprite = "item/" .. tool(curve),
         tooltip = { "tooltip.pointer-button" },
         tags = { group = "curve", action = "pointer" },
         auto_toggle = true,
@@ -477,15 +496,16 @@ function lib.add(parent, player)
         tooltip = { "tooltip.curve-kind" },
         tags = { group = "curve", action = "kind" },
     }
-    kind_box.style.width = narrow and 92 or 110
-    header.add {
+    -- (narrow: the closed loop toggle goes on the second row, so names like "Circular arc" fit)
+    kind_box.style.width = narrow and 144 or 110
+    second.add {
         type = "sprite-button",
         name = "closed_loop",
         sprite = "utility/refresh",
         tooltip = { "tooltip.closed-loop" },
         auto_toggle = true,
-        toggled = curve.closed == true,
-        visible = curve.kind == "catmull_rom",
+        toggled = curve_lib.loops(curve),
+        visible = curve_lib.is_spline(curve),
         tags = { group = "curve", action = "closed" },
         style = "tool_button",
     }
@@ -572,8 +592,8 @@ function lib.load(player, text)
     end
     local closed = window.find(player, "closed_loop")
     if closed then
-        closed.toggled = curve.closed == true
-        closed.visible = curve.kind == "catmull_rom"
+        closed.toggled = curve_lib.loops(curve)
+        closed.visible = curve_lib.is_spline(curve)
     end
     local reverse = window.find(player, "reverse_points")
     if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
@@ -696,9 +716,15 @@ lib["pointer"] = function(e)
     end
 end
 
+--- The spline's closed flag, or freehand's (its closed option).
 --- @param e EventData.on_gui_click
 lib["closed"] = function(e)
-    state.curve(e.player_index).closed = e.element.toggled
+    local curve = state.curve(e.player_index)
+    if curve.kind == "freehand" then
+        curve_lib.set_option(curve, "closed", e.element.toggled)
+    else
+        curve.closed = e.element.toggled
+    end
     state.changed(e.player_index)
 end
 
@@ -733,7 +759,10 @@ lib["kind"] = function(e)
     curve.kind = kind
     state.ui(e.player_index).selected_point = nil
     local closed = window.find(player, "closed_loop")
-    if closed then closed.visible = curve.kind == "catmull_rom" end
+    if closed then
+        closed.toggled = curve_lib.loops(curve)
+        closed.visible = curve_lib.is_spline(curve)
+    end
     local reverse = window.find(player, "reverse_points")
     if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
     state.request_point_redraw(e.player_index)

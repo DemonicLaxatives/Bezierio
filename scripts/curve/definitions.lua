@@ -663,6 +663,8 @@ lib.OPTIONS = {
         { name = "spiral-type", widget = "choice", choices = { "archimedean", "logarithmic" }, default = "archimedean" },
         { name = "counterclockwise", widget = "checkbox", default = false },
     },
+    -- (header: the closed loop button in the curve section's header, not a row under the tab)
+    freehand = { { name = "closed", widget = "checkbox", default = false, header = true } },
 }
 
 --- A kind's options with the defaults filled in.

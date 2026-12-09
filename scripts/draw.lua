@@ -19,6 +19,9 @@ lib.MAX_PREVIEW_OBJECTS = 50000
 --- Curve segments are at least this long (samples are denser than needed for drawing).
 lib.CURVE_SEGMENT = 0.5
 
+--- How a pencil stroke's trail looks, while drawing and kept on show after.
+lib.TRAIL = { color = { 1, 0.5, 0 }, width = 2 }
+
 --- Work units per render object, for budgeting.
 --- (measured: draw_line ~2.5 µs, setting a line's ends ~0.4 µs, moving a sample ~0.2 µs)
 lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2, move_line = 0.4, move_point = 0.1 }
@@ -128,6 +131,24 @@ local function base_params(player)
     return { surface = player.surface, players = { player.index }, visible = true }
 end
 
+--- The strokes drawn with the pencil, while the freehand points are still the
+--- ones they made (any other change to the points drops them from view).
+--- @param ui InterfaceState
+--- @param curve Curve
+--- @return Vector[][]|nil strokes
+function lib.live_trail(ui, curve)
+    local trail = ui.trail
+    if not trail or curve.kind ~= "freehand" then return nil end
+    local points, kept = curve_lib.active(curve), trail.for_points
+    local same = #points == #kept
+    for i, p in ipairs(points) do
+        same = same and p.x == kept[i].x and p.y == kept[i].y
+    end
+    -- (the points changed: the strokes are done with)
+    if not same then ui.trail = nil end
+    return same and trail.strokes or nil
+end
+
 --- Point markers: a spline's control points and the dashed lines joining them in
 --- order, or a shape's steps, each with a dashed line from the point it's
 --- measured from. The point selected for the pointer is highlighted; in move mode,
@@ -174,6 +195,17 @@ local function draw_control_points(player, controller)
             add(rendering.draw_text, label)
         end
     else
+        local strokes = state.setting(player.index, "keep_stroke") and lib.live_trail(controller.ui, curve)
+        if strokes then
+            local trail = base_params(player)
+            trail.color, trail.width = lib.TRAIL.color, lib.TRAIL.width
+            for _, stroke in ipairs(strokes) do
+                for i = 2, #stroke do
+                    trail.from, trail.to = stroke[i - 1], stroke[i]
+                    add(rendering.draw_line, trail)
+                end
+            end
+        end
         local points = curve_lib.active(curve)
         local count = #points
         for i, point in ipairs(points) do

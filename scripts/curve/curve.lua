@@ -25,7 +25,7 @@ lib.KINDS = { "catmull_rom", "circle", "ellipse", "arc", "rectangle", "polygon",
 --- @class Curve
 --- @field kind CurveKind
 --- @field points Vector[]   # spline control points, in order
---- @field closed boolean    # spline: loop back from the last point to the first (needs 3+ points)
+--- @field closed boolean    # spline: loop back from the last point to the first (needs 3+ points; freehand's is options.freehand.closed)
 --- @field handles table<string, Vector[]>  # shape kind -> its handles
 --- @field reversed table<string, boolean>  # kind -> travel the other way (layers swap sides)
 --- @field options table<string, table>|nil  # kind -> what its handles don't hold (definitions.OPTIONS; missing: defaults)
@@ -209,16 +209,20 @@ local function rdp(pts, i, j, eps, keep)
 end
 
 --- Replace the active kind's points with a drawn stroke, simplified (RDP,
---- STROKE_TOLERANCE) and rounded to 0.01.
+--- STROKE_TOLERANCE) and rounded to 0.01; or, with `append`, add it after them.
 --- @param curve Curve
 --- @param stroke Vector[]
-function lib.set_stroke(curve, stroke)
+--- @param append boolean|nil
+function lib.set_stroke(curve, stroke, append)
     local list = lib.active(curve)
-    for i = #list, 1, -1 do list[i] = nil end
+    if not append then for i = #list, 1, -1 do list[i] = nil end end
     if #stroke == 0 then return end
     local keep = { 1 }
     if #stroke > 1 then rdp(stroke, 1, #stroke, lib.STROKE_TOLERANCE, keep) end
-    for _, k in ipairs(keep) do list[#list + 1] = rounded(stroke[k]) end
+    for _, k in ipairs(keep) do
+        local p, last = rounded(stroke[k]), list[#list]
+        if not (last and last.x == p.x and last.y == p.y) then list[#list + 1] = p end
+    end
 end
 
 --- Evaluations per segment when looking for the part of the curve nearest a click.
@@ -287,10 +291,12 @@ function lib.point_near(curve, position, radius)
     return best
 end
 
---- Whether the spline's closed flag applies (freehand never loops).
+--- Whether the closed flag is on: the spline's (curve.closed), or freehand's
+--- (its closed option). Shapes don't have one.
 --- @param curve Curve
 --- @return boolean
 function lib.loops(curve)
+    if curve.kind == "freehand" then return lib.options(curve).closed == true end
     return curve.kind == "catmull_rom" and curve.closed == true
 end
 
@@ -322,7 +328,7 @@ function lib.shape(curve)
     return shapes.describe(curve.kind, lib.active(curve), lib.options(curve))
 end
 
---- Whether the curve is drawn as a loop: a spline with the closed flag and enough
+--- Whether the curve is drawn as a loop: a spline or freehand with the closed flag and enough
 --- points, or a closed shape (circle, ellipse, rectangle, polygon).
 --- @param curve Curve
 --- @return boolean

@@ -2,7 +2,7 @@
 
 Status (2026-12-09): built as the **Freehand** curve type (last in the drop-down),
 not yet tried in the real client. Decided: freehand keeps its own points
-(`handles.freehand`, sampled as a spline, never a loop); the pointer button and
+(`handles.freehand`, sampled as a spline, its own closed loop toggle); the pointer button and
 ALT + Z give the pencil (`bezierio-pencil`) while it's chosen, each stroke
 replaces the last, no per-point editing; RDP tolerance fixed at 0.5
 (`curve.STROKE_TOLERANCE`); `base >= 2.1.22`. The probe questions below are

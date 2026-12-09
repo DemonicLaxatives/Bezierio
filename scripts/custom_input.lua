@@ -17,9 +17,11 @@
 --- right click leaves move mode.
 ---
 --- Freehand: the pointer is the pencil, a selection tool. Drag to draw: the
---- stroke replaces the drawing (simplified, curve.set_stroke). Its clicks only
+--- stroke replaces the drawing (simplified, curve.set_stroke); an alt-select drag
+--- (shift by default) adds it to the end of the drawing instead. Its clicks only
 --- count in move mode. The engine sends the drag's cursor positions "best
 --- effort" (they may be dropped); the release always comes.
+local vect = require("scripts.vector_math")
 local curve_lib = require("scripts.curve.curve")
 local tabs = require("scripts.curve.tabs")
 local curve_control = require("scripts.gui.curve_control")
@@ -166,11 +168,13 @@ end
 -- The pencil --------------------------------------------------------------------
 
 --- The stroke being drawn (ui.stroke: its points and trail lines), if this is a
---- pencil drag outside move mode.
+--- pencil drag (select or alt-select) outside move mode.
 --- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
 --- @return table|nil ui
 local function pencil_ui(e)
-    if e.item ~= curve_control.PENCIL or e.selection_mode ~= defines.selection_mode.select then return nil end
+    if e.item ~= curve_control.PENCIL then return nil end
+    local mode = e.selection_mode
+    if mode ~= defines.selection_mode.select and mode ~= defines.selection_mode.alt_select then return nil end
     local ui = state.ui(e.player_index)
     if ui.pointer_mode == "move" then return nil end
     return ui
@@ -197,7 +201,7 @@ local function extend(e, stroke)
     stroke.points[#stroke.points + 1] = { x = p.x, y = p.y }
     -- (on the map too, as the curve is)
     draw.draw_each_mode(draw.render_modes(e.player_index), draw.map_scale(state.view(e.player_index)), stroke.lines,
-        rendering.draw_line, { color = { 1, 0.5, 0 }, width = 2, from = last, to = p, surface = e.surface, players = { e.player_index } })
+        rendering.draw_line, { color = draw.TRAIL.color, width = draw.TRAIL.width, from = last, to = p, surface = e.surface, players = { e.player_index } })
 end
 
 --- @param e EventData.on_player_start_selected_area
@@ -216,7 +220,8 @@ function lib.on_stroke_change(e)
 end
 
 --- Released: the stroke (or, its drag events dropped, the line from where it
---- started) becomes the drawing. A click draws nothing.
+--- started) becomes the drawing, or with alt-select is added to its end. A click
+--- draws nothing.
 --- @param e EventData.on_player_selected_area
 function lib.on_stroke_end(e)
     local ui = pencil_ui(e)
@@ -227,7 +232,18 @@ function lib.on_stroke_end(e)
     ui.stroke = stroke
     local points = end_stroke(ui) --[[@as Vector[] ]]
     if #points < 2 then return end
-    curve_lib.set_stroke(state.curve(player.index), points)
+    local curve, append = state.curve(player.index), e.selection_mode == defines.selection_mode.alt_select
+    local strokes = append and draw.live_trail(ui, curve) or {}
+    -- (kept thinned to the curve's segment length: the trail is redrawn whole, in one tick)
+    local thin = { points[1] }
+    for i = 2, #points do
+        if i == #points or vect.distance(thin[#thin], points[i]) >= draw.CURVE_SEGMENT then thin[#thin + 1] = points[i] end
+    end
+    strokes[#strokes + 1] = thin
+    curve_lib.set_stroke(curve, points, append)
+    local for_points = {}
+    for i, p in ipairs(curve_lib.active(curve)) do for_points[i] = { x = p.x, y = p.y } end
+    ui.trail = { strokes = strokes, for_points = for_points }
     ui.selected_point = nil
     state.request_point_redraw(player.index)
     curve_control.points_changed(player)
@@ -247,6 +263,7 @@ script.on_event(defines.events.on_player_cursor_stack_changed, lib.on_cursor_cha
 script.on_event(defines.events.on_player_start_selected_area, lib.on_stroke_start)
 script.on_event(defines.events.on_player_change_selected_area, lib.on_stroke_change)
 script.on_event(defines.events.on_player_selected_area, lib.on_stroke_end)
+script.on_event(defines.events.on_player_alt_selected_area, lib.on_stroke_end) -- (an alt-select drag's release)
 script.on_event(defines.events.on_player_cancel_selected_area, lib.on_stroke_cancel)
 
 return lib

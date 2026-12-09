@@ -16,7 +16,7 @@ data:extend {
   {
     type = "selection-tool",
     name = "bezierio-pencil",
-    icon = "__Bezierio__/graphics/icons/pointer.png",
+    icon = "__Bezierio__/graphics/icons/pencil.png",
     icon_size = 64,
     flags = { "only-in-cursor", "spawnable", "not-stackable" },
     subgroup = "other",

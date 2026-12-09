@@ -1,6 +1,6 @@
 --- The settings window (group = "view"), opened with the gear in the main window's
 --- title bar: how this player's curve, points and preview are drawn (and whether
---- on the map too), and the
+--- on the map too, whether Freehand's strokes stay on show), and the
 --- player's other settings (how long unpowered / unfed marks stay, whether
 --- blueprints carry their curve and preset, whether switching definition tabs carries the shape).
 local palette = require("scripts.palette")
@@ -77,6 +77,14 @@ local function fill(pane, player_index)
         state = state.setting(player_index, "draw_on_map") == true,
         tooltip = { "tooltip.setting-draw-on-map" },
         tags = { group = "view", action = "set_draw_on_map" },
+    }
+    grid.add { type = "label", caption = { "label.setting-keep-stroke" }, tooltip = { "tooltip.setting-keep-stroke" } }
+    grid.add {
+        type = "checkbox",
+        name = "setting_keep_stroke",
+        state = state.setting(player_index, "keep_stroke") == true,
+        tooltip = { "tooltip.setting-keep-stroke" },
+        tags = { group = "view", action = "set_keep_stroke" },
     }
 
     pane.add { type = "line" }
@@ -296,6 +304,13 @@ end
 lib["set_draw_on_map"] = function(e)
     state.set_setting(e.player_index, "draw_on_map", e.element.state)
     state.request_redraw(e.player_index)
+end
+
+--- Freehand: the strokes drawn stay on show beside the curve (draw.live_trail).
+--- @param e EventData.on_gui_checked_state_changed
+lib["set_keep_stroke"] = function(e)
+    state.set_setting(e.player_index, "keep_stroke", e.element.state)
+    state.request_point_redraw(e.player_index)
 end
 
 --- Everything back to its default.

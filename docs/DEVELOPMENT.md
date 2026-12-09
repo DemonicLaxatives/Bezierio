@@ -1044,6 +1044,7 @@ tests/gen-rail-data.sh space-age elevated-rails quality # regenerate scripts/bui
 python3 tests/gen-colormaps.py                         # regenerate scripts/colormap_data.lua (needs matplotlib)
 tests/migrate-save.sh                                  # the game applies migrations/ to a real save
 tests/run.sh bench                                     # timing (read the BENCH lines in the log)
+tests/screens.sh                                       # screenshots of the narrow window, every curve type and tab (opens the game in a window)
 ```
 
 **Unit tests** (`tests/unit/`, plain Lua 5.4) load mod modules through

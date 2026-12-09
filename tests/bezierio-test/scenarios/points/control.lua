@@ -439,7 +439,8 @@ end)
 
 step("freehand: the pencil draws", function(player)
   dev("select", P, "curve_kind", 9)
-  check(not el(player, "closed_loop").visible, "freehand: no closed loop toggle")
+  check(el(player, "closed_loop").visible and not el(player, "closed_loop").toggled, "freehand: a closed loop toggle, off")
+  check(el(player, "pointer_button").sprite == "item/bezierio-pencil", "the pointer button shows the pencil")
   dev("click", P, "pointer_button")
   check(player.cursor_stack.valid_for_read and player.cursor_stack.name == "bezierio-pencil"
     and el(player, "pointer_button").toggled, "the pointer button gives the pencil")
@@ -455,8 +456,55 @@ step("freehand: the pencil draws", function(player)
   dev("stroke", P, { { x = 0, y = 0 }, { x = 5, y = 3 }, { x = 10, y = 0 } }, true)
   pts = controller().curve.handles.freehand
   check(#pts == 2 and pts[1].x == 0 and pts[2].x == 10, "drag events lost: from the start to the release")
+  local dense = {}
+  for i = 0, 100 do dense[#dense + 1] = { x = 10, y = i / 10 } end
+  dev("stroke", P, dense, false, true)
+  pts = controller().curve.handles.freehand
+  check(#pts == 3 and pts[2].x == 10 and pts[3].y == 10, "an alt-select stroke adds to the end")
+  local trail = controller().ui.trail
+  check(trail and #trail.strokes == 2, "both strokes kept")
+  local kept = trail.strokes[2]
+  check(#kept == 21 and kept[#kept].y == 10, "kept thinned to half a tile, its end kept: " .. #kept)
+  dev("click", P, "closed_loop")
+  check(controller().curve.options.freehand.closed == true and not controller().curve.closed, "freehand closed, the spline not")
+  dev("select", P, "curve_kind", 1)
+  check(not el(player, "closed_loop").toggled, "the spline: its own flag, off")
+  dev("select", P, "curve_kind", 9)
+  check(el(player, "closed_loop").toggled, "freehand: still closed")
+  dev("click", P, "closed_loop")
+  check(not (controller().curve.options or {}).freehand, "open again: back to the default")
+end, "idle")
+
+--- The kept strokes' lines (orange: draw.TRAIL).
+local function trail_lines()
+  local n = 0
+  for _, o in ipairs(rendering.get_all_objects("Bezierio")) do
+    local c = o.type == "line" and o.color
+    if c and c.r == 1 and c.g == 0.5 and c.b == 0 then n = n + 1 end
+  end
+  return n
+end
+
+step("freehand: the strokes stay on show", function(player)
+  check(trail_lines() > 0, "the strokes drawn: " .. trail_lines())
+  dev("click", P, "settings_button")
+  dev("set_checked", P, "setting_keep_stroke", false)
+  dev("click", P, "settings_button")
+end, "idle")
+
+step("freehand: strokes hidden by the setting", function(player)
+  check(trail_lines() == 0, "setting off: not drawn")
+  dev("click", P, "settings_button")
+  dev("set_checked", P, "setting_keep_stroke", true)
+  dev("click", P, "settings_button")
+  dev("set_text", P, "cp_x_1", "1") -- (a point changed some other way)
+end, "idle")
+
+step("freehand: strokes dropped once the points change", function(player)
+  check(trail_lines() == 0 and not controller().ui.trail, "the points changed: the strokes no longer shown, nor kept")
   dev("select", P, "curve_kind", 1)
   check(player.cursor_stack.name == "bezierio-pointer", "back to the curve: the pointer in hand again")
+  check(el(player, "pointer_button").sprite == "item/bezierio-pointer", "and on the button")
   dev("click", P, "pointer_button")
 end)
 
