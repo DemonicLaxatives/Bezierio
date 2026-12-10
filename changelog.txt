@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.0.0
-Date: 00.00.0000
+Version: 0.3.1
+Date: 10.12.2026
   Features:
     - The pencil is the curve tool for every curve type: its clicks do what the pointer's do, and dragging a control point (or a shape's marker) moves it, the curve following once you pause. Esc while dragging puts the point back.
     - Map setting Curve pencil (on by default): off, everyone gets the plain pointer and Freehand isn't offered (a Freehand curve becomes the spline, its drawing kept for later). The pencil relies on drag events the game may drop in multiplayer.
