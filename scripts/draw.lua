@@ -328,7 +328,6 @@ function lib.step_move(player, progress, job, budget)
     return used
 end
 
---- @param tile PlannedTile
 --- @param entity PlannedEntity
 local function entity_cell(entity)
     return math.floor(entity.position.x), math.floor(entity.position.y)
