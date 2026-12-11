@@ -17,7 +17,7 @@ scripts/
   state.lua              the definition of `storage`, accessors, migrations (start here)
   jobs.lua               per-tick runner: planning, drawing, building, within a budget
   draw.lua               rendering: control points, curve, build preview, bend warnings
-  highlight.lua          marks on unpowered / unfed entities after a build, toggled from the window
+  highlight.lua          marks on unpowered / unfed entities and broken belt lines' ends after a build, toggled from the window
   presets.lua            named layer stacks: copy, rename, delete, reorder, hide, export/import strings
   export_string.lua      export strings: encoded or indented plain JSON; import reads either
   preset_book.lua        every shown preset to a blueprint book, or one to a blueprint (a planned slice each, tagged with the preset; a job over ticks), and presets back from them
@@ -841,9 +841,15 @@ size, so copies stamp end to end.
 
 When a plan's warnings are shown (a finished preview, once per plan revision:
 `work.marks_revision`) and again after an executor build, `jobs.lua` marks the
-plan's unpowered and unfed entities
-(`plan.unpowered_at`, `plan.unfed_at`, recorded by `smart_poles.lua` and the feed
-context) with `highlight.lua`: a frame and an icon each, in the world and again on
+plan's unpowered and unfed entities and the loose ends of broken belt lines
+(`plan.unpowered_at`, `plan.unfed_at`, `plan.broken_at`, recorded by
+`smart_poles.lua`, the feed context and the paths stage: a belt line emitted in
+more than one part, or a loop's line that doesn't close, may be broken between
+them; mostly same-layer lines squeezed into each other on a bend's inside. Once
+every line is made, a break counts when one of its ends is loose: the end
+doesn't feed straight into the start of another part, or the start isn't fed by
+one. Lines swapping places aren't broken. Only the loose ends are marked, on the
+planned belts themselves) with `highlight.lua`: a frame and an icon each, in the world and again on
 the map (`render_mode = "chart"`, unless `draw_on_map` is off), drawn a budgeted number
 per tick from `work.highlight`, with `time_to_live` from the player's
 `highlight_seconds` setting. They live in `storage.sprites[i].highlight_<kind>`,
@@ -987,7 +993,7 @@ A reset (schema change) and configuration changes close all four windows
 `gui/interactions.lua` sends each GUI event to `lib[tags.group][tags.action]`, but
 only for the element types listed in `routed_types`:
 
-- clicks → buttons, and labels with tags (the unpowered / unfed warnings), left
+- clicks → buttons, and labels with tags (the unpowered / unfed / broken warnings), left
   mouse button only (a right-click on a delete button shouldn't delete);
 - elem changed → choose-elem-buttons;
 - confirmed → textfields;

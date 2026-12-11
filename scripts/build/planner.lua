@@ -95,6 +95,8 @@ lib.bands = bands.bands
 --- @field unfed integer          # turrets set to be fed that no belt or pipe line reaches
 --- @field unpowered_at PlanMark[]  # where the unpowered ones are
 --- @field unfed_at PlanMark[]      # ... and the unfed ones
+--- @field broken integer         # places a belt line is broken (its lines squeezed into each other)
+--- @field broken_at PlanMark[]     # the loose ends of each (a belt feeding nothing, or one fed by nothing)
 --- @field draft_from integer|nil  # entities from here on may still change (a smart pole line being refined)
 --- @field warnings Vector[]       # where a bend is tighter than the layers on its inside
 --- @field closed boolean        # the curve is a loop (pole chains close too)
@@ -167,6 +169,9 @@ lib.bands = bands.bands
 --- @field routes table<string, PathCell[][]>|nil  # line -> its route
 --- @field reroutes table<string, integer>|nil  # line -> times routed again
 --- @field belt_cells table<integer, true>|nil   # cells of belt lines
+--- @field part_starts table<integer, true>|nil  # cells where a belt part starts (paths: settling breaks)
+--- @field part_feeds table<integer, true>|nil   # cells a belt part's last piece feeds
+--- @field belt_breaks {out: PathPiece, inn: PathPiece}[]|nil  # gaps between belt parts: the loose end feeding on, the one fed
 --- @field feed_pipes table<integer, string>|nil # plain pipe cells -> their line (turret feeds)
 --- @field feed_pipe_names table<string, string>|nil  # line -> its pipe
 --- @field feed_belts table<integer, true>|nil   # belt cells (turret feeds)
@@ -208,8 +213,8 @@ function lib.new_job(curve, layers)
         last_warning = nil,
         plan = {
             entities = {}, tiles = {}, unsupported = {}, skipped = 0,
-            length = 0, counts = {}, extra_counts = {}, chains = {}, links = {}, gaps = 0, unpowered = 0, unfed = 0, warnings = {},
-            unpowered_at = {}, unfed_at = {},
+            length = 0, counts = {}, extra_counts = {}, chains = {}, links = {}, gaps = 0, unpowered = 0, unfed = 0, broken = 0, warnings = {},
+            unpowered_at = {}, unfed_at = {}, broken_at = {},
             closed = curve_lib.is_closed(curve),
             done = sampler == nil,
         },

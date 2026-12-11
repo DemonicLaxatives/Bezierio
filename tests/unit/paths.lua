@@ -112,6 +112,7 @@ for _, ug in ipairs({ false, true }) do
     local label = ug and "undergrounds" or "plain"
     local ends = check_belts(plan, label, 3)
     check(ends == 3, label .. ": three belt lines, each one continuous (" .. ends .. " ends)")
+    check(plan.broken == 0, label .. ": no belt line reported broken (" .. plan.broken .. ")")
     local nets = check_pipes(plan, label, 2)
     check(nets == 2, label .. ": two separate pipe networks (" .. nets .. ")")
     local n = {}
@@ -164,6 +165,7 @@ check(fd == 4 and bd == 12, "forward east, backward west")
 -- Closed loop: belts go round with no end
 local loop = helpers.plan({ { x = 0, y = 0 }, { x = 40, y = -30 }, { x = 70, y = 10 }, { x = 30, y = 40 } }, { [0] = wall0, [1] = belts(1, 0, false) }, nil, true)
 check(check_belts(loop, "loop") == 0, "a closed loop of belts has no end")
+check(loop.broken == 0, "the closed loop isn't reported broken (" .. loop.broken .. ")")
 
 -- Reported: a closed loop with 8 lines at layer 0 lost its inner lines (line ends
 -- on a loop looked hemmed in, and trimming them ate the line).
@@ -185,6 +187,13 @@ for it = 1, cases do
     local ends = check_belts(plan, "random #" .. it, nb)
     local nets = check_pipes(plan, "random #" .. it, np)
     if ends > nb or nets > np then split = split + 1 end
+    -- Every loose belt end past a line's own one is reported (a broken line).
+    check(ends <= (closed and 0 or nb) + plan.broken and #plan.broken_at >= plan.broken and #plan.broken_at <= 2 * plan.broken,
+        string.format("random #%d: %d belt ends for %d lines, %d breaks reported", it, ends, nb, plan.broken))
+    local belt_at, off = {}, 0
+    for _, e in ipairs(plan.entities) do if e.layer == 1 then belt_at[cell(e)] = true end end
+    for _, m in ipairs(plan.broken_at) do if not belt_at[math.floor(m.x) .. "," .. math.floor(m.y)] then off = off + 1 end end
+    check(off == 0, string.format("random #%d: every break mark on a planned belt (%d off)", it, off))
 end
 print(string.format("(%d of %d random curves split a line somewhere)", split, cases))
 

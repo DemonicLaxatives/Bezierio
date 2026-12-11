@@ -151,6 +151,67 @@ local function emit_piece(job, layer, line, piece)
     table.insert(plan.entities, entity)
 end
 
+local STEP = { [paths.NORTH] = { 0, -1 }, [paths.EAST] = { 1, 0 }, [paths.SOUTH] = { 0, 1 }, [paths.WEST] = { -1, 0 } }
+
+--- The cell a piece stands on, or (ahead) the one it feeds.
+--- @param p PathPiece
+--- @param ahead boolean|nil
+local function piece_cell(p, ahead)
+    local step = ahead and STEP[p.direction] or { 0, 0 }
+    return cell_key(math.floor(p.x) + step[1], math.floor(p.y) + step[2])
+end
+
+--- A possible break between two belt parts, the earlier one along the curve
+--- ending at `earlier`, the later one starting at `later`. The loose end feeding
+--- on is the earlier part's last piece, or (backward flow) the later part's first.
+--- @param job PlannerJob
+--- @param earlier PathPiece
+--- @param later PathPiece
+--- @param backward boolean
+local function add_break(job, earlier, later, backward)
+    if backward then earlier, later = later, earlier end
+    table.insert(job.belt_breaks, { out = earlier, inn = later })
+end
+
+--- A belt part's pieces (in flow order): its ends are noted, and a possible
+--- break between it and the line's part before it along the curve. Breaks are
+--- settled once every line is made (`settle_breaks`).
+--- @param job PlannerJob
+--- @param item {first: PathPiece|nil, last: PathPiece|nil}
+--- @param pieces PathPiece[]
+--- @param backward boolean
+local function note_part(job, item, pieces, backward)
+    local start, stop = pieces[1], pieces[#pieces]
+    job.part_starts[piece_cell(start)] = true
+    job.part_feeds[piece_cell(stop, true)] = true
+    -- (along the curve, backward flow runs from its last piece to its first)
+    local first, last = start, stop
+    if backward then first, last = stop, start end
+    if item.last then
+        add_break(job, item.last, first, backward)
+    else
+        item.first = first
+    end
+    item.last = last
+end
+
+--- Count the breaks between belt parts with a loose end, and mark those ends: an
+--- end feeding into nothing but the start of another part, or a start nothing
+--- feeds, is loose. (Not loose: lines of a layer swapping places, a loop going round.)
+--- @param job PlannerJob
+--- @return number used
+local function settle_breaks(job)
+    local plan = job.plan
+    for _, b in ipairs(job.belt_breaks) do
+        local loose = {}
+        if not job.part_starts[piece_cell(b.out, true)] then loose[#loose + 1] = b.out end
+        if not job.part_feeds[piece_cell(b.inn)] then loose[#loose + 1] = b.inn end
+        if #loose > 0 then plan.broken = plan.broken + 1 end
+        for _, p in ipairs(loose) do table.insert(plan.broken_at, { x = p.x, y = p.y, size = 1 }) end
+    end
+    return #job.belt_breaks
+end
+
 --- The parts of a routed segment to build: cells taken by another line after the
 --- route was made are left out, splitting it; scraps a few cells long beside a
 --- long stretch of the line (left over where a loop's ends meet, or at a tight
@@ -178,7 +239,7 @@ end
 --- budgeted amount at a time: segment by segment, part by part, the part's
 --- entities in chunks. Progress is kept in the queue item.
 --- @param job PlannerJob
---- @param item {idx: integer, line: string, longest: integer|nil, gi: integer|nil, parts: PathCell[][]|nil, pi: integer|nil, pieces: table[]|nil, qi: integer|nil}
+--- @param item {idx: integer, line: string, longest: integer|nil, gi: integer|nil, parts: PathCell[][]|nil, pi: integer|nil, pieces: table[]|nil, qi: integer|nil, first: PathPiece|nil, last: PathPiece|nil}
 --- @param budget number
 --- @return number used, boolean done
 local function emit_path_line(job, item, budget)
@@ -224,6 +285,9 @@ local function emit_path_line(job, item, budget)
                     taken = not pipes and function(x, y) return job.belt_cells[cell_key(x, y)] == true end or nil,
                 })
                 plan.skipped = plan.skipped + missing
+                -- (belts: a line in more than one part may be broken between them;
+                -- same-layer lines squeezed together on a bend's inside, mostly)
+                if not pipes and #pieces > 0 then note_part(job, item, pieces, layer.flow == "backward") end
                 item.pieces, item.qi = pieces, 1
             end
         elseif item.gi <= #route then
@@ -232,7 +296,11 @@ local function emit_path_line(job, item, budget)
             item.parts, item.pi = kept_parts(job, item, segment), 1
             used = used + #segment * paths.COST.split
         else
+            -- (a loop's line also has to join up round the seam: its last part to
+            -- its first, which may be the same one)
+            if item.first and job.closed then add_break(job, item.last, item.first, layer.flow == "backward") end
             item.longest, item.gi, item.parts, item.pi = nil, nil, nil, nil
+            item.first, item.last = nil, nil
             return used, true
         end
     end
@@ -248,6 +316,7 @@ local function stage_paths(job, budget)
         job.path_queue, job.line_cells, job.line_of, job.line_layer = {}, {}, {}, {}
         job.feed_pipes, job.feed_pipe_names, job.feed_belts = {}, {}, {}
         job.belt_cells, job.locked, job.routes, job.reroutes = {}, {}, {}, {}
+        job.part_starts, job.part_feeds, job.belt_breaks = {}, {}, {}
         -- The lines, in band order; their cells are filed in below, a budgeted
         -- number per step.
         local setup = { lines = {}, li = 1, ci = 1 }
@@ -317,6 +386,8 @@ local function stage_paths(job, budget)
         end
     end
     if not job.path_queue[job.cursor] and not job.path_emits then
+        used = used + settle_breaks(job)
+        job.part_starts, job.part_feeds, job.belt_breaks = nil, nil, nil
         job.path_queue, job.line_cells, job.line_of, job.line_layer = nil, nil, nil, nil
         job.belt_cells, job.locked, job.routes, job.reroutes = nil, nil, nil, nil
         job.stage, job.cursor = "joins", 1

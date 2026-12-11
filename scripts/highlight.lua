@@ -1,4 +1,5 @@
---- Marks on the map for the entities a build leaves unpowered or unfed: a coloured
+--- Marks on the map for the entities a build leaves unpowered or unfed, and the
+--- loose ends of broken belt lines: a coloured
 --- frame and an icon on each, for this player only, in the world and on the map
 --- (unless the player turned that off: draw.render_modes). They are drawn a budgeted
 --- number per tick (jobs.lua), and fade by themselves after the player's
@@ -15,7 +16,9 @@ local draw = require("scripts.draw")
 
 local lib = {}
 
---- @alias HighlightKind "unpowered"|"unfed"
+--- @alias HighlightKind "unpowered"|"unfed"|"broken"
+
+local KINDS = { "unpowered", "unfed", "broken" }
 
 --- Work units per mark and render mode (two render objects: a frame and an icon).
 lib.COST = 4
@@ -23,11 +26,13 @@ lib.COST = 4
 local COLORS = {
     unpowered = { r = 1, g = 0.85, b = 0, a = 1 },
     unfed = { r = 1, g = 0.35, b = 0.1, a = 1 },
+    broken = { r = 1, g = 0.2, b = 0.7, a = 1 },
 }
 local ICONS = {
     unpowered = "utility/electricity_icon_unplugged",
     ammo = "utility/ammo_icon",
     fluid = "utility/fluid_icon",
+    broken = "utility/warning_icon",
 }
 
 --- @class HighlightQueue
@@ -53,7 +58,7 @@ end
 --- @param kind HighlightKind
 --- @return PlanMark[]
 local function marks(plan, kind)
-    return (kind == "unpowered" and plan.unpowered_at or plan.unfed_at) or {}
+    return plan[kind .. "_at"] or {}
 end
 
 --- Whether a kind is shown (or still being drawn).
@@ -91,7 +96,7 @@ end
 --- @param player LuaPlayer
 --- @param controller Controller
 function lib.hide_all(player, controller)
-    for _, kind in ipairs({ "unpowered", "unfed" }) do lib.hide(player, controller, kind) end
+    for _, kind in ipairs(KINDS) do lib.hide(player, controller, kind) end
     controller.work.highlight = nil
 end
 
@@ -104,7 +109,7 @@ end
 function lib.show(player, controller, plan, kinds, surface)
     local queue = controller.work.highlight
     if not queue or queue.surface ~= surface.index then
-        if queue then for _, kind in ipairs({ "unpowered", "unfed" }) do lib.hide(player, controller, kind) end end
+        if queue then for _, kind in ipairs(KINDS) do lib.hide(player, controller, kind) end end
         queue = { items = {}, cursor = 1, surface = surface.index, gen = {} }
         controller.work.highlight = queue
     end
@@ -127,8 +132,9 @@ end
 function lib.wanted(controller, plan)
     local off = controller.ui.marks_off or {}
     local kinds = {}
-    if plan.unpowered > 0 and not off.unpowered then kinds[#kinds + 1] = "unpowered" end
-    if (plan.unfed or 0) > 0 and not off.unfed then kinds[#kinds + 1] = "unfed" end
+    for _, kind in ipairs(KINDS) do
+        if (plan[kind] or 0) > 0 and not off[kind] then kinds[#kinds + 1] = kind end
+    end
     return kinds
 end
 

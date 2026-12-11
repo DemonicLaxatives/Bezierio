@@ -119,6 +119,9 @@ local function report_build(player, controller, job)
     if (plan.unfed or 0) > 0 then
         player.print({ "bezierio-message.unfed", tostring(plan.unfed) })
     end
+    if (plan.broken or 0) > 0 then
+        player.print({ "bezierio-message.broken", tostring(plan.broken) })
+    end
     -- Mark them on the map (fading after the player's highlight setting), unless
     -- the player turned them off.
     local kinds = highlight.wanted(controller, plan)
@@ -252,7 +255,8 @@ local function show_totals(player, controller, plan)
     local gaps = window.find(player, "totals_gaps")
     local unpowered = window.find(player, "totals_unpowered")
     local unfed = window.find(player, "totals_unfed")
-    if not (length and items and bends and gaps and unpowered and unfed) then return end
+    local broken = window.find(player, "totals_broken")
+    if not (length and items and bends and gaps and unpowered and unfed and broken) then return end
     local pane = window.find(player, "totals")
     if pane then pane.visible = plan ~= nil end
     -- (back from showing progress: the summary's rows, the item list only wide)
@@ -268,7 +272,7 @@ local function show_totals(player, controller, plan)
     if warning_row then warning_row.visible = true end
     if not plan then
         length.caption, items.caption, items.tooltip, length.tooltip = "", "", "", ""
-        bends.visible, gaps.visible, unpowered.visible, unfed.visible = false, false, false, false
+        bends.visible, gaps.visible, unpowered.visible, unfed.visible, broken.visible = false, false, false, false, false
         return
     end
     length.caption = { "label.totals", string.format("%.0f", plan.length) }
@@ -283,9 +287,11 @@ local function show_totals(player, controller, plan)
     unpowered.visible = plan.unpowered > 0
     unfed.caption = { "label.totals-unfed", tostring(plan.unfed or 0) }
     unfed.visible = (plan.unfed or 0) > 0
+    broken.caption = { "label.totals-broken", tostring(plan.broken or 0) }
+    broken.visible = (plan.broken or 0) > 0
     -- (a line above the warnings, when there are any)
     local line = window.find(player, "totals_line_warnings")
-    if line then line.visible = bends.visible or gaps.visible or unpowered.visible or unfed.visible end
+    if line then line.visible = bends.visible or gaps.visible or unpowered.visible or unfed.visible or broken.visible end
 end
 
 --- @param player LuaPlayer

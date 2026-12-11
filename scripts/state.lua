@@ -84,6 +84,7 @@ local lib = {}
 --- @field preview LuaRenderObject[]
 --- @field highlight_unpowered LuaRenderObject[]|nil  # marks (highlight.lua): kept when the drawing is redone
 --- @field highlight_unfed LuaRenderObject[]|nil
+--- @field highlight_broken LuaRenderObject[]|nil
 --- @field trash (LuaRenderObject[]|LuaRenderObject)[]|nil  # retired caches, destroyed a few objects per tick
 
 --- @return DrawProgress

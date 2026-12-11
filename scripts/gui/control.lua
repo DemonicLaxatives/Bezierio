@@ -88,9 +88,9 @@ function lib.add(parent, player)
     totals.add { type = "line", name = "totals_line_warnings", visible = false }
     local warnings = totals.add { type = "flow", name = "totals_warnings", direction = narrow and "vertical" or "horizontal" }
     if not narrow then warnings.style.horizontal_spacing = 12 end
-    for _, name in ipairs({ "bends", "gaps", "unpowered", "unfed" }) do
-        -- (unpowered and unfed: click to mark them on the map)
-        local clickable = name == "unpowered" or name == "unfed"
+    for _, name in ipairs({ "bends", "gaps", "unpowered", "unfed", "broken" }) do
+        -- (unpowered, unfed and broken: click to mark them on the map)
+        local clickable = name == "unpowered" or name == "unfed" or name == "broken"
         local label = warnings.add {
             type = "label",
             name = "totals_" .. name,
@@ -131,6 +131,9 @@ lib["highlight_unpowered"] = function(e) toggle_highlight(e, "unpowered") end
 
 --- @param e EventData.on_gui_click
 lib["highlight_unfed"] = function(e) toggle_highlight(e, "unfed") end
+
+--- @param e EventData.on_gui_click
+lib["highlight_broken"] = function(e) toggle_highlight(e, "broken") end
 
 --- The blueprint the player holds: from the inventory or the blueprint library, the
 --- active one in a book.
