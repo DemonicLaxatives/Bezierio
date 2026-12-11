@@ -53,4 +53,16 @@ data:extend {
     action = "spawn-item",
     item_to_spawn = "bezierio-pointer",
   },
+  -- Unbound by default (scripts/shortcuts.lua): the window's buttons, which work
+  -- with the window closed too.
+  { type = "custom-input", name = "bezierio-toggle-draw", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-toggle-preview", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-toggle-closed", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-reverse", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-clear-points", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-normal-build", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-force-build", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-super-force-build", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-next-preset", key_sequence = "", consuming = "none" },
+  { type = "custom-input", name = "bezierio-previous-preset", key_sequence = "", consuming = "none" },
 }

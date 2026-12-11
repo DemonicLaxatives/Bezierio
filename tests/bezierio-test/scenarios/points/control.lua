@@ -174,6 +174,20 @@ step("closed loop", function(player)
   check(controller().curve.closed == false, "and off")
 end)
 
+step("key bindings for the buttons", function(player)
+  local draw = controller().ui.draw_curve
+  dev("input", P, "bezierio-toggle-draw")
+  check(controller().ui.draw_curve == not draw and el(player, "draw_curve").toggled == not draw, "Draw toggled, its button follows")
+  dev("input", P, "bezierio-toggle-draw")
+  dev("input", P, "bezierio-toggle-closed")
+  check(controller().curve.closed == true and el(player, "closed_loop").toggled, "closed loop by key")
+  dev("input", P, "bezierio-toggle-closed")
+  dev("input", P, "bezierio-reverse")
+  check(controller().curve.reversed.catmull_rom == true and el(player, "reverse_points").toggled, "reversed by key")
+  dev("input", P, "bezierio-reverse")
+  check(not controller().curve.reversed.catmull_rom and not el(player, "reverse_points").toggled, "and back")
+end)
+
 step("shapes with the pointer", function(player)
   local function active() return controller().curve.handles[controller().curve.kind] end
   local function value(name) return tonumber(el(player, "param_" .. name .. "_value").text) end

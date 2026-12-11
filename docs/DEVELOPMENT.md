@@ -9,7 +9,8 @@ settings.lua             map setting: work budget per tick
 migrations/              storage upgrades, run by the game once per save (see Storage)
 prototypes/
   items.lua              bezierio-pointer: cursor-only item for placing control points
-  custom_input.lua       pointer click / shift-click / right-click / alt-wheel, Alt+Z, Confirm (E)
+  custom_input.lua       pointer click / shift-click / right-click / alt-wheel, Alt+Z, Confirm (E);
+                         unbound: the window's toggles, clear, builds, next / previous preset
   sprites.lua            GUI icons: centred build icons, reverse, narrow / widen, colour swatches
   style.lua              GUI styles: shaded lists, add-layer bars, point chips, layer window sections
 scripts/
@@ -25,6 +26,7 @@ scripts/
   unlocks.lua            which items a force has unlocked (an enabled recipe makes them), for the layer pickers
   init.lua               on_init / on_configuration_changed / players, mod-gui button
   custom_input.lua       the curve pointer in the world
+  shortcuts.lua          key bindings for the window's buttons (unbound): run their handlers, window open or not
   dev.lua                remote interface for the test scenarios (only when `bezierio-test` is active)
   debug.lua              debug.print and the Ghosts only setting (ghosts in the map editor and cheat mode, to test ghost builds); `lib.debug` should be false for releases
   vector_math.lua        2D vector helpers

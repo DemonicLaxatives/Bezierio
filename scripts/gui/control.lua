@@ -20,12 +20,13 @@ function lib.add(parent, player)
     local view = flow.add { type = "flow", name = "control_view", direction = "horizontal" }
     view.style.horizontal_spacing = 8
     view.style.vertical_align = "center"
-    for _, b in ipairs({ { "draw_curve", "button.draw-curve", ui.draw_curve }, { "preview_build", "button.preview-build", ui.preview_build } }) do
+    for _, b in ipairs({ { "draw_curve", "draw-curve", ui.draw_curve }, { "preview_build", "preview-build", ui.preview_build } }) do
         local button = view.add {
             type = "button",
             name = b[1],
             tags = { group = "control", action = b[1] },
-            caption = { b[2] },
+            caption = { "button." .. b[2] },
+            tooltip = { "tooltip." .. b[2] },
             auto_toggle = true,
             toggled = b[3],
         }

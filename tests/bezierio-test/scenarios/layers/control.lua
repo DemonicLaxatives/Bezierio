@@ -280,6 +280,10 @@ step("presets", function(player)
 
   dev("select", P, "preset_select", 1)
   check(controller().ui.preset_index == 1 and el(player, "layer_select_2"), "switched back, its layers shown")
+  dev("input", P, "bezierio-previous-preset")
+  check(controller().ui.preset_index == 2 and el(player, "preset_select").selected_index == 2, "previous preset key wraps to the last")
+  dev("input", P, "bezierio-next-preset")
+  check(controller().ui.preset_index == 1 and el(player, "preset_select").selected_index == 1, "next preset key wraps to the first")
 
   -- export, then import the string as a new preset
   dev("click", P, "preset_export")

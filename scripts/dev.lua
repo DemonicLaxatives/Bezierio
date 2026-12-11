@@ -185,6 +185,10 @@ remote.add_interface("bezierio-dev", {
         script.get_event_handler(alt and defines.events.on_player_alt_selected_area or defines.events.on_player_selected_area)(e(points[#points]))
     end,
     --- step: 1 = next point (alt + wheel down), -1 = previous
+    --- A key binding pressed (its registered handler), not over a GUI.
+    input = function(player_index, name)
+        script.get_event_handler(name)({ player_index = player_index, input_name = name, in_gui = false })
+    end,
     select_step = function(player_index, step)
         local e = { player_index = player_index, in_gui = false }
         if step > 0 then custom_input.on_select_next(e) else custom_input.on_select_previous(e) end
