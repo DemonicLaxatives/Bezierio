@@ -2,6 +2,7 @@
 --
 -- The build buttons use the game's ghost cursor art. In the cursor sprites it sits
 -- in the top-right corner of the 64px image, so take a square around it to centre it.
+---@return SpritePrototype
 local function cursor_icon(name, file, tint)
   return {
     type = "sprite",
@@ -15,7 +16,10 @@ local function cursor_icon(name, file, tint)
   }
 end
 
-data:extend {
+-- Collected in a typed list: data:extend checks a literal against every prototype
+-- type, which costs the language server seconds.
+---@type SpritePrototype[]
+local sprites = {
   {
     -- The layer list's preview toggle.
     type = "sprite",
@@ -42,29 +46,27 @@ data:extend {
 -- Colour swatches for the view settings menus: a white square tinted per colour.
 local palette = require("scripts.palette")
 for _, entry in ipairs(palette.NAMED) do
-  data:extend {
-    {
-      type = "sprite",
-      name = "bezierio-color-" .. entry.name,
-      filename = "__Bezierio__/graphics/icons/swatch.png",
-      size = 32,
-      scale = 0.5,
-      tint = entry.color,
-      flags = { "gui-icon" },
-    },
+  sprites[#sprites + 1] = {
+    type = "sprite",
+    name = "bezierio-color-" .. entry.name,
+    filename = "__Bezierio__/graphics/icons/swatch.png",
+    size = 32,
+    scale = 0.5,
+    tint = entry.color,
+    flags = { "gui-icon" },
   }
 end
 
 -- Title bar: narrow / widen the window, settings (white, black when hovered or pressed).
 for _, name in ipairs({ "narrow-white", "narrow-black", "widen-white", "widen-black", "settings-white", "settings-black" }) do
-  data:extend {
-    {
-      type = "sprite",
-      name = "bezierio-" .. name,
-      filename = "__Bezierio__/graphics/icons/" .. name .. ".png",
-      size = 32,
-      scale = 0.5,
-      flags = { "gui-icon" },
-    },
+  sprites[#sprites + 1] = {
+    type = "sprite",
+    name = "bezierio-" .. name,
+    filename = "__Bezierio__/graphics/icons/" .. name .. ".png",
+    size = 32,
+    scale = 0.5,
+    flags = { "gui-icon" },
   }
 end
+
+data:extend(sprites)

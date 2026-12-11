@@ -1130,7 +1130,11 @@ the README), as the editor does; `need-check-nil` is off (optional API returns
 the logic already guards), and the stubs' `LocalisedString` (a variadic tuple
 the server can't match `{ "key", value }` against) is filtered out by message.
 New fields on a job or class go into its `@class` (undeclared ones fail the
-check). `locale_keys.py` checks every fully written locale key exists.
+check). Give a prototype a typed local (`---@type CustomInputPrototype[]`,
+`---@type ModBoolSettingPrototype`) and pass that to `data:extend`: a literal
+there is matched against every prototype type, about a second each (the check
+took 39 s that way, 5 s typed), and the typed one catches bad values the union
+let through. `locale_keys.py` checks every fully written locale key exists.
 
 The `tests/` folder sits inside the mod folder; `.gitattributes` leaves it (and
 the other repository files) out of release zips.

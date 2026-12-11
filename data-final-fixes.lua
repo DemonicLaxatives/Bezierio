@@ -9,6 +9,7 @@ for _, kind in ipairs({ "pipe", "pipe-to-ground", "pump" }) do
     extents[name] = box and box.max_pipeline_extent or default
   end
 end
-data:extend {
-  { type = "mod-data", name = "bezierio-pipeline-extent", data = { default = default, extents = extents } },
-}
+-- Typed: a literal checked against every prototype type costs the lint seconds.
+---@type ModData
+local mod_data = { type = "mod-data", name = "bezierio-pipeline-extent", data = { default = default, extents = extents } }
+data:extend { mod_data }

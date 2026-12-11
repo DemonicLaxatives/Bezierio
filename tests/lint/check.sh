@@ -22,7 +22,9 @@ cat > "$OUT/luarc.json" <<CFG
   "diagnostics.disable": ["lowercase-global", "need-check-nil"]
 }
 CFG
-"$LUALS" --check "$REPO" --configpath "$OUT/luarc.json" --checklevel=Warning --logpath "$OUT" \
+# Workers split the files; each reloads the workspace, so past ~8 it's slower.
+THREADS="$(nproc 2>/dev/null || echo 1)"
+"$LUALS" --check "$REPO" --num_threads="$(( THREADS < 8 ? THREADS : 8 ))" --configpath "$OUT/luarc.json" --checklevel=Warning --logpath "$OUT" \
   --check_format=json --check_out_path="$OUT/check.json" > "$OUT/stdout.txt" 2>&1 || true
 python3 - "$OUT" "$REPO" <<'PY'
 import json, os, sys
