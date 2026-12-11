@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.0.0
-Date: 00.00.0000
+Version: 0.3.2
+Date: 11.12.2026
   Features:
     - Key bindings, unbound by default, for Draw, Preview, Closed loop, Reverse, Clear points, Build, Force build, Super force build and the next / previous preset. They work with the window closed; the buttons' tooltips show them.
     - Broken belt lines are reported: where lines of a belt layer squeeze into each other on a bend and one is cut in two, the summary shows the belt breaks and marks both loose ends (click the warning to show or hide them).
