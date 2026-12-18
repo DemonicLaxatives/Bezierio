@@ -278,7 +278,7 @@ end, "idle")
 
 -- With only the curve shown, a slider that scales it moves the drawn curve and its
 -- samples instead of sampling and drawing it again (jobs.lua start_move)
-local function curve_lines() return dev("storage").sprites[P].curve end
+local function curve_lines() return dev("storage").sprites[P].drawings[controller().ui.drawing].curve end
 local drawn
 step("the circle drawn", function(player)
   dev("select", P, "curve_kind", 2)

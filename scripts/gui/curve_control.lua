@@ -60,12 +60,14 @@ function lib.sync_tool(player)
 end
 
 --- The kind drop-down's items: Freehand (the last kind, so the others keep their
---- index, which is KINDS') only while the map setting allows the pencil.
+--- index, which is KINDS') only while the map setting allows the pencil, or for a
+--- drawing that is freehand already.
+--- @param curve Curve
 --- @return LocalisedString[]
-local function kind_items()
+local function kind_items(curve)
     local items = {}
     for i, kind in ipairs(curve_lib.KINDS) do
-        if kind ~= "freehand" or lib.pencil_allowed() then items[i] = { "bezierio-curve-kind." .. kind } end
+        if kind ~= "freehand" or lib.pencil_allowed() or curve.kind == kind then items[i] = { "bezierio-curve-kind." .. kind } end
     end
     return items
 end
@@ -86,7 +88,7 @@ local function show_kind(player)
     local curve = state.curve(player.index)
     local box = window.find(player, "curve_kind")
     if box then
-        box.items = kind_items()
+        box.items = kind_items(curve)
         box.selected_index = kind_index(curve)
     end
     local closed = window.find(player, "closed_loop")
@@ -96,6 +98,16 @@ local function show_kind(player)
     end
     local reverse = window.find(player, "reverse_points")
     if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
+end
+
+--- Show the selected drawing's curve (another one was selected).
+--- @param player LuaPlayer
+function lib.refresh(player)
+    show_kind(player)
+    local move = window.find(player, "move_curve")
+    if move then move.toggled = state.ui(player.index).pointer_mode == "move" end
+    lib.sync_tool(player)
+    lib.refresh_points(player)
 end
 
 --- Freehand while the map setting doesn't allow the pencil: the curve goes to the
@@ -545,7 +557,7 @@ function lib.add(parent, player)
     local kind_box = header.add {
         type = "drop-down",
         name = "curve_kind",
-        items = kind_items(),
+        items = kind_items(curve),
         selected_index = kind_index(curve),
         tooltip = { "tooltip.curve-kind" },
         tags = { group = "curve", action = "kind" },
@@ -632,7 +644,7 @@ end
 --- @return boolean ok  # (otherwise the player was told why)
 function lib.load(player, text)
     local controller = state.get(player.index)
-    local curve = controller.curve
+    local curve = state.curve(player.index)
     local ok, err = curve_lib.apply_data(curve, export_string.decode(text))
     if not ok then
         player.print({ "bezierio-message.curve-" .. (err or "not-a-curve") })

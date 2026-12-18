@@ -2,6 +2,7 @@ local state = require("scripts.state")
 local curve_lib = require("scripts.curve.curve")
 local highlight = require("scripts.highlight")
 local curve_control = require("scripts.gui.curve_control")
+local drawing_control = require("scripts.gui.drawing_control")
 local preset_control = require("scripts.gui.preset_control")
 
 local lib = {}
@@ -11,8 +12,8 @@ local lib = {}
 --- @param parent LuaGuiElement
 --- @param player LuaPlayer
 function lib.add(parent, player)
-    local ui = state.ui(player.index)
-    local narrow = ui.narrow == true
+    local d = state.drawing(player.index)
+    local narrow = state.ui(player.index).narrow == true
     local flow = parent.add { type = "frame", name = "control_flow", direction = "vertical", style = "inside_shallow_frame_with_padding" }
     flow.style.horizontally_stretchable = true
     flow.add { type = "label", caption = { "label.section-build" }, style = "caption_label" }
@@ -20,7 +21,7 @@ function lib.add(parent, player)
     local view = flow.add { type = "flow", name = "control_view", direction = "horizontal" }
     view.style.horizontal_spacing = 8
     view.style.vertical_align = "center"
-    for _, b in ipairs({ { "draw_curve", "draw-curve", ui.draw_curve }, { "preview_build", "preview-build", ui.preview_build } }) do
+    for _, b in ipairs({ { "draw_curve", "draw-curve", d.draw }, { "preview_build", "preview-build", d.preview } }) do
         local button = view.add {
             type = "button",
             name = b[1],
@@ -103,17 +104,19 @@ function lib.add(parent, player)
     end
 end
 
+--- Draw / Preview: the selected drawing's (or the next one's) toggles.
 --- @param e EventData.on_gui_click
-lib["draw_curve"] = function(e)
-    state.ui(e.player_index).draw_curve = e.element.toggled
-    state.request_redraw(e.player_index)
+--- @param key "draw"|"preview"
+local function toggle(e, key)
+    local player = game.get_player(e.player_index)
+    if player then drawing_control.set_shown(player, state.drawing(e.player_index).id, key, e.element.toggled) end
 end
 
 --- @param e EventData.on_gui_click
-lib["preview_build"] = function(e)
-    state.ui(e.player_index).preview_build = e.element.toggled
-    state.request_redraw(e.player_index)
-end
+lib["draw_curve"] = function(e) toggle(e, "draw") end
+
+--- @param e EventData.on_gui_click
+lib["preview_build"] = function(e) toggle(e, "preview") end
 
 --- Show or hide the marks for one kind of warning, from the preview's plan.
 --- @param e EventData.on_gui_click
@@ -121,7 +124,7 @@ end
 local function toggle_highlight(e, kind)
     local player = game.get_player(e.player_index)
     local controller = state.get(e.player_index)
-    local plan_job = controller.work.plan
+    local plan_job = state.drawing(e.player_index).work.plan
     if not (player and plan_job and plan_job.plan.done) then return end
     highlight.toggle(player, controller, plan_job.plan, kind)
 end
@@ -195,14 +198,14 @@ lib["blueprint_load"] = function(e)
     if curve_ok and preset_ok then player.print({ "bezierio-message.blueprint-loaded" }) end
 end
 
---- Cancel the queued command and stop the running build (what's built stays, one
+--- Cancel the waiting builds and stop the running one (what's built stays, one
 --- undo step).
 --- @param e EventData.on_gui_click
 lib["cancel_build"] = function(e)
     local player = game.get_player(e.player_index)
     local work = state.get(e.player_index).work
-    local had = work.build ~= nil or work.pending_build ~= nil
-    work.pending_build, work.build = nil, nil
+    local had = work.build ~= nil or work.builds[1] ~= nil
+    work.builds, work.build = {}, nil
     if player and had then player.print({ "bezierio-message.build-cancelled" }) end
 end
 

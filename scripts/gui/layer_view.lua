@@ -581,7 +581,7 @@ function lib.cancel(player)
     local ui = state.ui(player.index)
     local editing = ui.editing
     if not editing then return lib.accept(player) end -- (nothing to put back: just close)
-    if not editing.new and editing.revision == state.get(player.index).revision then
+    if not editing.new and editing.revision == state.drawing(player.index).revision then
         return lib.accept(player) -- (nothing changed: no need to plan again)
     end
     local layers = state.layers(player.index)
@@ -592,7 +592,7 @@ function lib.cancel(player)
         layers[editing.idx] = editing.backup
     end
     lib.accept(player)
-    state.changed(player.index)
+    state.layers_changed(player.index)
     lib.refresh(player)
 end
 
@@ -608,7 +608,7 @@ function lib.open_settings(player, idx, new)
     ui.selected_layer = idx
     ui.editing = {
         idx = idx, backup = (not new) and deep_copy(layer) or nil, new = new or nil,
-        revision = state.get(player.index).revision,
+        revision = state.drawing(player.index).revision,
     }
 
     local frame = player.gui.screen.add { type = "frame", name = lib.WINDOW, direction = "vertical" }

@@ -49,7 +49,7 @@ local function string_for(player, kind)
     local controller = state.get(player.index)
     local raw = controller.ui.export_raw == true
     if kind == "curve" then
-        return export_string.encode(curve_lib.to_data(controller.curve), raw)
+        return export_string.encode(curve_lib.to_data(state.curve(player.index)), raw)
     end
     return presets.export(controller.presets[controller.ui.preset_index], raw)
 end

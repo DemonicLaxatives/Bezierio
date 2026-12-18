@@ -28,12 +28,12 @@ end
 
 --- @param e EventData.CustomInputEvent
 function lib.on_toggle_draw(e)
-    click_toggle(e.player_index, "draw_curve", control.draw_curve, not state.ui(e.player_index).draw_curve)
+    click_toggle(e.player_index, "draw_curve", control.draw_curve, not state.drawing(e.player_index).draw)
 end
 
 --- @param e EventData.CustomInputEvent
 function lib.on_toggle_preview(e)
-    click_toggle(e.player_index, "preview_build", control.preview_build, not state.ui(e.player_index).preview_build)
+    click_toggle(e.player_index, "preview_build", control.preview_build, not state.drawing(e.player_index).preview)
 end
 
 --- Only where the window has the toggle: the spline and Freehand.

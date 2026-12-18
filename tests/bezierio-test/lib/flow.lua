@@ -116,6 +116,11 @@ function flow.open_window(player)
   check(button, "mod-gui button exists")
   dev("click", P, button)
   check(player.gui.screen.bezierio_window, "window opened")
+  -- (new drawings start with Draw on; the scenarios turn it on when they want it)
+  if not storage.draw_off then
+    storage.draw_off = true
+    dev("click", P, "draw_curve")
+  end
   -- and layer 0's settings, where a player starts picking its item
   dev("click", P, "layer_select_0")
   check(player.gui.screen.bezierio_layer_window, "layer 0 settings opened")

@@ -193,8 +193,18 @@ remote.add_interface("bezierio-dev", {
         local e = { player_index = player_index, in_gui = false }
         if step > 0 then custom_input.on_select_next(e) else custom_input.on_select_previous(e) end
     end,
+    --- The player's controller, with the selected drawing's (or the draft's) curve,
+    --- toggles, revision and work where the scenarios look for them.
     controller = function(player_index)
-        return state.get(player_index)
+        local d, view = state.drawing(player_index), {}
+        for k, v in pairs(state.get(player_index)) do view[k] = v end
+        view.curve, view.revision = d.curve, d.revision
+        view.ui = { draw_curve = d.draw, preview_build = d.preview }
+        for k, v in pairs(state.ui(player_index)) do view.ui[k] = v end
+        local waiting = state.get(player_index).work.builds[1]
+        view.work = { plan = d.work.plan, draw = d.work.draw, pending_build = waiting and waiting.mode }
+        for k, v in pairs(state.get(player_index).work) do view.work[k] = v end
+        return view
     end,
     --- The plan for the current curve and layers, computed in one go.
     plan = function(player_index)

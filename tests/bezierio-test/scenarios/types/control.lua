@@ -633,7 +633,12 @@ step("lightning rods: spacing from the range, quality included", function(player
   player.teleport({ 0, -20 }, fulgora)
   check(fulgora.can_place_entity { name = "lightning-rod", position = { 0.5, 40.5 }, force = player.force, build_check_type = defines.build_check_type.manual },
     "rods can be built on Fulgora")
-  dev("click", P, "control_points_clear")
+end)
+
+-- (a step later: the game raises on_player_changed_surface after the teleport's tick)
+step("lightning rods: a new drawing on the surface travelled to", function(player)
+  if not prototypes.entity["lightning-rod"] then return end
+  check(dev("controller", P).ui.drawing == nil, "the last surface's drawing let go of")
   dev("click", P, "pointer_button")
   dev("pointer", P, { x = -40.5, y = 0.5 })
   dev("pointer", P, { x = 40.5, y = 20.5 })

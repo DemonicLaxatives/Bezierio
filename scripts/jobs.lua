@@ -1,22 +1,33 @@
 --- Runs the heavy work (planning, drawing, building) a budgeted amount per tick.
 ---
 --- GUI and input handlers never do this work themselves: they change data and call
---- state.changed / request_redraw / request_build. Each tick, for each player:
+--- state.changed / layers_changed / request_redraw / request_build. Each tick, for
+--- each player:
 ---   0. destroy retired render objects
----   1. curve or layers changed (revision) -> with only the curve shown and it
----      moved, turned or scaled, move its samples and drawing (draw.step_move);
----      otherwise once edits have paused for a moment, drop the plan and redraw
----      from scratch; only the view changed -> redraw
----   2. draw what the planner has produced so far (capped share of the budget)
----   3. advance the planner: up to the curve samples if only the curve is shown,
----      the whole plan if the preview is on or a build is waiting for it
----   4. start a waiting build once its plan is done, and advance a running build
----   5. update the window's status and totals lines
+---   1. step drawings (step_drawing): the selected one, the one the next build waits
+---      for, then those queued (controller.queue), one after another until the
+---      budget runs out. For each:
+---      a. its curve or layers changed (revision) -> with only the curve shown and it
+---         moved, turned or scaled, move its samples and drawing (draw.step_move);
+---         otherwise once edits have paused for a moment, drop the plan and redraw
+---         from scratch; only the view changed -> redraw
+---      b. draw what the planner has produced so far (capped share of the budget)
+---      c. advance the planner: up to the curve samples if only the curve is shown,
+---         the whole plan if the preview is on or a build is waiting for it
+---   2. start the next waiting build once its plan is done, and advance a running one
+---   3. update the window's status and totals lines (the selected drawing's)
 ---
---- All job state lives in storage.controllers[i].work as plain data, so it survives
+--- The selected drawing keeps its plan (for the totals, the marks and moving it).
+--- The others drop theirs once everything they show is drawn (release), so that any
+--- number of drawings costs only their curves and render objects. Selected again,
+--- a drawing is planned again but not redrawn: the plan comes out the same, so its
+--- drawing progress still fits.
+---
+--- All job state lives in storage.controllers[i] as plain data, so it survives
 --- save/load and runs identically on every multiplayer peer. The map editor starts
 --- with ticks paused; nothing here runs until it is unpaused.
 local state = require("scripts.state")
+local drawings = require("scripts.drawings")
 local draw = require("scripts.draw")
 local planner = require("scripts.build.planner")
 local executor = require("scripts.build.executor")
@@ -49,11 +60,21 @@ function lib.budget()
 end
 
 --- @param controller Controller
+--- @param d Drawing
+--- @return boolean
+local function build_waiting(controller, d)
+    for _, waiting in ipairs(controller.work.builds) do
+        if waiting.id == d.id then return true end
+    end
+    return false
+end
+
+--- @param controller Controller
+--- @param d Drawing
 --- @return "plan"|"samples"|nil  # how far the planner needs to get
-local function plan_needed(controller)
-    local ui = controller.ui
-    if ui.preview_build or controller.work.pending_build then return "plan" end
-    if ui.draw_curve then return "samples" end
+local function plan_needed(controller, d)
+    if drawings.shown(controller, d, "preview") or build_waiting(controller, d) then return "plan" end
+    if drawings.shown(controller, d, "draw") then return "samples" end
     return nil
 end
 
@@ -62,11 +83,12 @@ end
 --- than wait for edits to pause, sample it again and draw it again. False when
 --- that doesn't apply; the curve is then planned again as usual.
 --- @param controller Controller
+--- @param d Drawing
 --- @return boolean
-local function start_move(controller)
-    local job, curve = controller.work.plan, controller.curve
-    if plan_needed(controller) ~= "samples" or not (job and job.source and job.stage == "tangents")
-        or not controller.work.draw.curve_finished or not curve_lib.is_drawable(curve) then
+local function start_move(controller, d)
+    local job, curve = d.work.plan, d.curve
+    if plan_needed(controller, d) ~= "samples" or not (job and job.source and job.stage == "tangents")
+        or not d.work.draw.curve_finished or not curve_lib.is_drawable(curve) then
         return false
     end
     local to = curve_lib.similarity(job.source, curve)
@@ -131,23 +153,26 @@ end
 --- What the blueprint carries to load the curve and preset back (as import
 --- strings), unless the player turned that off.
 --- @param player LuaPlayer
---- @param controller Controller
---- @param preset Preset
+--- @param d Drawing
 --- @return BlueprintSource|nil
-local function blueprint_source(player, controller, preset)
+local function blueprint_source(player, d)
     if not state.setting(player.index, "blueprint_source") then return nil end
     return {
-        curve = export_string.encode(curve_lib.to_data(controller.curve)),
-        preset = presets.export(preset),
+        curve = export_string.encode(curve_lib.to_data(d.curve)),
+        preset = presets.export(d.preset),
     }
 end
 
---- What's happening right now.
+--- What's happening right now: with the selected drawing, or the one the next build
+--- waits for.
 --- @param controller Controller
+--- @param selected Drawing
 --- @return LocalisedString, string, number|nil  # caption, a key to detect changes, and progress (0..1) while planning or building
-local function status_of(controller)
+local function status_of(controller, selected)
     local work = controller.work
-    local pending = work.pending_build
+    local waiting = work.builds[1]
+    local pending = waiting and waiting.mode
+    local d = (waiting and controller.nodes[waiting.id] or selected) --[[@as Drawing]]
     -- the queued command, after what's happening
     local function with_queue(caption, word)
         if not pending then return caption end
@@ -159,15 +184,16 @@ local function status_of(controller)
         local caption = { "", { "label.status-building", tostring(pct) }, " (", { "label.command-" .. running }, ")" }
         return with_queue(caption, "label.status-next"), "b" .. pct .. running .. (pending or ""), pct / 100
     end
-    local plan_job = work.plan
-    if (pending or controller.ui.preview_build) and plan_job and not plan_job.plan.done then
+    local plan_job, needed = d.work.plan, plan_needed(controller, d)
+    if needed == "plan" and plan_job and not plan_job.plan.done then
         local pct = math.floor(planner.progress(plan_job) * 100)
         return with_queue({ "label.status-planning", tostring(pct) }, "label.status-then"), "p" .. pct .. (pending or ""), pct / 100
     end
-    if work.revision ~= controller.revision and plan_needed(controller) then
+    if d.work.revision ~= d.revision and needed and curve_lib.is_drawable(d.curve) then
         return with_queue({ "label.status-planning", "0" }, "label.status-then"), "p0" .. (pending or ""), 0
     end
-    if controller.ui.preview_build and work.draw.preview_count >= draw.MAX_PREVIEW_OBJECTS then
+    local progress = selected.work.draw
+    if drawings.shown(controller, selected, "preview") and progress.preview_count >= (progress.preview_max or math.huge) then
         return { "label.status-preview-partial" }, "cap"
     end
     return "", ""
@@ -242,7 +268,7 @@ local function show_progress(player, caption, fraction)
     -- Cancel: only with a build running or queued.
     local work = state.get(player.index).work
     local cancel = window.find(player, "build_cancel")
-    if cancel then cancel.visible = work.build ~= nil or work.pending_build ~= nil end
+    if cancel then cancel.visible = work.build ~= nil or work.builds[1] ~= nil end
 end
 
 --- @param player LuaPlayer
@@ -296,10 +322,11 @@ end
 
 --- @param player LuaPlayer
 --- @param controller Controller
-local function update_window(player, controller)
+--- @param d Drawing  # the selected one
+local function update_window(player, controller, d)
     if not window.get(player) then return end
     local work = controller.work
-    local caption, key, fraction = status_of(controller)
+    local caption, key, fraction = status_of(controller, d)
     if key ~= work.status then
         work.status = key
         local label = window.find(player, "status")
@@ -317,16 +344,16 @@ local function update_window(player, controller)
     end
     -- Totals and warnings for any finished plan: the preview's, or the one a build
     -- just used (with the preview off).
-    local plan_job = work.plan
-    if plan_job and plan_job.plan.done then
-        if work.totals_revision ~= work.revision then
-            work.totals_revision = work.revision
+    local plan_job, revision = d.work.plan, d.work.revision
+    if plan_job and plan_job.plan.done and d.id then
+        if work.totals_revision ~= revision then
+            work.totals_revision = revision
             show_totals(player, controller, plan_job.plan)
         end
         -- The warnings' marks come with them, once per plan (not again when the
         -- window is rebuilt; a build that just ended has shown its own already).
-        if work.marks_revision ~= work.revision then
-            work.marks_revision = work.revision
+        if work.marks_revision ~= revision then
+            work.marks_revision = revision
             local kinds = {}
             for _, kind in ipairs(highlight.wanted(controller, plan_job.plan)) do
                 if not highlight.showing(player, controller, kind) then kinds[#kinds + 1] = kind end
@@ -336,6 +363,155 @@ local function update_window(player, controller)
     elseif work.totals_revision then
         work.totals_revision = nil
         show_totals(player, controller, nil)
+    end
+end
+
+--- Whether a drawing is waiting for edits to pause.
+--- @param d Drawing
+--- @return boolean
+local function settling(d)
+    return d.work.revision ~= d.revision and game.tick - (d.changed_tick or 0) < lib.SETTLE_TICKS
+end
+
+--- Nothing left to plan or draw for a drawing.
+--- @param controller Controller
+--- @param d Drawing
+--- @return boolean
+local function settled(controller, d)
+    if d.redraw or d.work.revision ~= d.revision or build_waiting(controller, d) then return false end
+    if d.work.plan and d.work.plan.move then return false end
+    return not curve_lib.is_drawable(d.curve) or draw.finished(controller, d)
+end
+
+--- Plan and draw a drawing, up to about `budget` units of work.
+--- @param player LuaPlayer
+--- @param controller Controller
+--- @param d Drawing
+--- @param selected boolean
+--- @param budget number
+--- @return number used
+local function step_drawing(player, controller, d, selected, budget)
+    -- (the draft has no surface yet; a drawing whose surface was deleted isn't shown or built)
+    if not (d.surface and d.surface.valid) then return 0 end
+    local work, left = d.work, budget
+    local needed = plan_needed(controller, d)
+
+    -- Moved samples only draw the curve: a plan is made from fresh ones. (A view
+    -- change redraws from the samples, so not while they're half moved either.)
+    local moving = work.plan and work.plan.move
+    if work.plan and ((work.plan.moved and needed == "plan") or (moving and d.redraw)) then
+        work.plan, moving = nil, nil
+        d.redraw = true
+    end
+    -- (a move under way finishes first; the next one, or the replan, waits for it)
+    if work.revision ~= d.revision and not moving then
+        if start_move(controller, d) then
+            work.revision = d.revision
+        elseif not settling(d) then
+            work.revision = d.revision
+            work.plan = nil
+            d.redraw = true
+            -- The totals and warnings go with the plan, and so do the marks.
+            if selected then highlight.hide_all(player, controller) end
+        end
+    end
+    if d.redraw then
+        d.redraw = nil
+        draw.reset(player, d)
+        if selected then controller.redraw_points = true end
+    end
+
+    local up_to_date = work.revision == d.revision
+    -- (an unselected one that's drawn already needs no plan)
+    if up_to_date and needed and not work.plan and (selected or not settled(controller, d)) and curve_lib.is_drawable(d.curve) then
+        state.refresh_layers(d.preset.layers)
+        work.plan = planner.new_job(d.curve, d.preset.layers)
+    end
+
+    local plan_job = work.plan
+    if plan_job and plan_job.move and left > 0 then
+        left = left - draw.step_move(player, d, plan_job, left)
+    end
+    if plan_job and up_to_date and left > 0 then
+        left = left - draw.step(player, controller, d, left * lib.DRAW_SHARE)
+        if needed and left > 0 then
+            local _, plan_used = planner.step(plan_job, left, needed == "samples" and "tangents" or nil)
+            left = left - plan_used
+        end
+    end
+    return budget - left
+end
+
+--- Everything an unselected drawing shows is drawn: drop its plan, keep the box
+--- round its curve (for clicks on it: drawings.hit).
+--- @param d Drawing
+local function release(d)
+    if d.work.plan then
+        d.box = drawings.box_of(d.work.plan.points) or d.box
+        d.work.plan = nil
+    end
+end
+
+--- Step the queued drawings, in order, until the budget runs out.
+--- @param player LuaPlayer
+--- @param controller Controller
+--- @param selected Drawing
+--- @param budget number
+--- @return number used
+local function step_queue(player, controller, selected, budget)
+    local queue, left, i = controller.queue, budget, 1
+    while queue[i] and left > 0 do
+        local d = controller.nodes[queue[i]] --[[@as Drawing|nil]]
+        local gone = not d or not (d.surface and d.surface.valid)
+        if d and d ~= selected and not gone and not settling(d) then
+            left = left - step_drawing(player, controller, d, false, left)
+        end
+        local done = gone or d == selected or settled(controller, d --[[@as Drawing]])
+        if done and d and d ~= selected and d.work.plan and d.work.plan.moved then
+            -- (its lines were put on moved samples, and the next plan's would be others: draw it afresh)
+            d.work.plan, d.redraw, done = nil, true, false
+        end
+        if done then
+            table.remove(queue, i)
+            if d then d.queued = nil end
+            if d and d ~= selected then release(d) end
+        else
+            i = i + 1
+        end
+    end
+    return budget - left
+end
+
+--- Start the next waiting build once its plan is done (the others wait for it, and
+--- it for a build already running).
+--- @param player LuaPlayer
+--- @param controller Controller
+local function start_build(player, controller)
+    local work, waiting = controller.work, controller.work.builds[1]
+    if not waiting or work.build then return end
+    local d = controller.nodes[waiting.id] --[[@as Drawing|nil]]
+    if not (d and d.surface and d.surface.valid) then -- (deleted meanwhile)
+        table.remove(work.builds, 1)
+        return
+    end
+    if d.work.revision ~= d.revision then return end
+    local plan_job = d.work.plan
+    if not curve_lib.is_drawable(d.curve) then
+        player.print({ "bezierio-message.need-two-points" })
+        table.remove(work.builds, 1)
+    elseif plan_job and plan_job.plan.done then
+        for _, idx in ipairs(plan_job.plan.unsupported) do
+            player.print({ "bezierio-message.unsupported-layer", tostring(idx) })
+        end
+        if waiting.mode == "blueprint" then
+            work.build = blueprint.new_job(player, plan_job.plan, "Bézierio: " .. d.preset.name, blueprint_source(player, d))
+        else
+            work.build = executor.new_job(player, plan_job.plan, waiting.mode --[[@as BezierioBuildMode]],
+                state.setting(player.index, "cover_tiles"), d.surface --[[@as LuaSurface]])
+        end
+        table.remove(work.builds, 1)
+        -- (an unselected drawing's plan is only the job's now)
+        state.enqueue(controller, d)
     end
 end
 
@@ -349,74 +525,19 @@ function lib.update(player, controller)
 
     budget = budget - draw.step_trash(player.index, budget * draw.TRASH_SHARE)
 
-    -- Moved samples only draw the curve: a plan is made from fresh ones. (A view
-    -- change redraws from the samples, so not while they're half moved either.)
-    local moving = work.plan and work.plan.move
-    if work.plan and ((work.plan.moved and plan_needed(controller) == "plan") or (moving and controller.redraw)) then
-        work.plan, moving = nil, nil
-        controller.redraw = true
-    end
-    -- (a move under way finishes first; the next one, or the replan, waits for it)
-    if work.revision ~= controller.revision and not moving then
-        if start_move(controller) then
-            work.revision = controller.revision
-        elseif game.tick - (controller.changed_tick or 0) >= lib.SETTLE_TICKS then
-            work.revision = controller.revision
-            work.plan = nil
-            controller.redraw = true
-            -- The totals and warnings go with the plan, and so do the marks.
-            highlight.hide_all(player, controller)
-        end
-    end
-    if controller.redraw then
-        controller.redraw, controller.redraw_points = false, nil
-        draw.reset(player, controller)
-    elseif controller.redraw_points then
+    local selected = state.drawing(player.index)
+    budget = budget - step_drawing(player, controller, selected, true, budget)
+    if controller.redraw_points then
         controller.redraw_points = nil
         draw.redraw_points(player, controller)
     end
+    local waiting = work.builds[1] and controller.nodes[work.builds[1].id] --[[@as Drawing|nil]]
+    if waiting and waiting ~= selected and budget > 0 then
+        budget = budget - step_drawing(player, controller, waiting, false, budget)
+    end
+    if budget > 0 then budget = budget - step_queue(player, controller, selected, budget) end
 
-    local settled = work.revision == controller.revision
-    local needed = plan_needed(controller)
-    if settled and needed and not work.plan and curve_lib.is_drawable(controller.curve) then
-        local layers = state.layers_of(controller)
-        state.refresh_layers(layers)
-        work.plan = planner.new_job(controller.curve, layers)
-    end
-
-    local plan_job = work.plan
-    if plan_job and plan_job.move and budget > 0 then
-        budget = budget - draw.step_move(player, work.draw, plan_job, budget)
-    end
-    if plan_job and settled and budget > 0 then
-        local used = draw.step(player, controller, plan_job, budget * lib.DRAW_SHARE)
-        budget = budget - used
-        if needed and budget > 0 then
-            local _, plan_used = planner.step(plan_job, budget, needed == "samples" and "tangents" or nil)
-            budget = budget - plan_used
-        end
-    end
-
-    -- (a command waits for a build already running)
-    if work.pending_build and settled and not work.build then
-        if not curve_lib.is_drawable(controller.curve) then
-            player.print({ "bezierio-message.need-two-points" })
-            work.pending_build = nil
-        elseif plan_job and plan_job.plan.done then
-            for _, idx in ipairs(plan_job.plan.unsupported) do
-                player.print({ "bezierio-message.unsupported-layer", tostring(idx) })
-            end
-            if work.pending_build == "blueprint" then
-                local preset = controller.presets[controller.ui.preset_index]
-                work.build = blueprint.new_job(player, plan_job.plan, "Bézierio: " .. preset.name,
-                    blueprint_source(player, controller, preset))
-            else
-                work.build = executor.new_job(player, plan_job.plan, work.pending_build --[[@as BezierioBuildMode]],
-                    state.setting(player.index, "cover_tiles"))
-            end
-            work.pending_build = nil
-        end
-    end
+    start_build(player, controller)
 
     local build = work.build
     if build and budget > 0 then
@@ -442,7 +563,7 @@ function lib.update(player, controller)
         end
     end
 
-    update_window(player, controller)
+    update_window(player, controller, selected)
 end
 
 --- Nothing left to do for this player (used by tests to wait for results).
@@ -450,23 +571,17 @@ end
 --- @param controller Controller
 --- @return boolean
 function lib.is_idle(player_index, controller)
-    local work = controller.work
-    if controller.redraw or controller.redraw_points or work.revision ~= controller.revision then return false end
-    if work.pending_build or work.build or work.book or highlight.pending(controller) then return false end
+    local work, d = controller.work, state.drawing(player_index)
+    if controller.redraw_points or work.builds[1] or work.build or work.book or highlight.pending(controller) then return false end
     local sprites = storage.sprites and storage.sprites[player_index]
     if sprites and sprites.trash and #sprites.trash > 0 then return false end
-    local needed = plan_needed(controller)
-    if not needed then return true end
-    if not work.plan then return not curve_lib.is_drawable(controller.curve) end
-    local plan_job = work.plan --[[@as PlannerJob]]
-    if plan_job.move then return false end
-    if needed == "plan" and not plan_job.plan.done then return false end
-    if needed == "samples" and plan_job.stage == "sample" then return false end
-
-    local progress = work.draw
-    if controller.ui.draw_curve and not progress.curve_finished then return false end
-    if controller.ui.preview_build and not draw.preview_complete(progress, plan_job.plan) then return false end
-    return true
+    if controller.queue[1] then return false end
+    if not (d.surface and d.surface.valid) then return true end
+    if not settled(controller, d) then return false end
+    local needed, plan_job = plan_needed(controller, d), d.work.plan
+    if not needed or not curve_lib.is_drawable(d.curve) then return true end
+    if not plan_job or plan_job.move then return false end
+    return not (needed == "plan" and not plan_job.plan.done) and not (needed == "samples" and plan_job.stage == "sample")
 end
 
 script.on_event(defines.events.on_tick, function()

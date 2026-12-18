@@ -20,7 +20,7 @@ end
 --- Layers changed: plan again and rebuild the layer column.
 --- @param player_index integer
 local function layers_changed(player_index)
-    state.changed(player_index)
+    state.layers_changed(player_index)
     local player = game.get_player(player_index)
     if player then layer_view.refresh(player) end
 end
@@ -167,7 +167,7 @@ lib["set_value"] = function(e)
         layer_view.sync_value(player, layer, field_name)
         layer_view.sync_swatches(player, layer) -- (e.g. the lamp colour preview)
     end
-    state.changed(e.player_index)
+    state.layers_changed(e.player_index)
 end
 
 --- Show or hide a layer in the build preview (only the drawing changes).
@@ -177,7 +177,7 @@ lib["toggle_preview"] = function(e)
     local layer = idx and state.layers(e.player_index)[idx]
     if not layer then return end
     if e.element.toggled then layer.preview = nil else layer.preview = false end
-    state.request_redraw(e.player_index)
+    state.request_redraw(e.player_index, state.drawing(e.player_index).preset)
 end
 
 --- Place a layer or not (not placed: it keeps its room, builds nothing).

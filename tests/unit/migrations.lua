@@ -17,7 +17,9 @@ local cleared, destroyed = 0, 0
 script = { mod_name = "Bezierio" }
 rendering = { clear = function() cleared = cleared + 1 end }
 local screen = {}
-game = { players = { { index = 1, gui = { screen = screen } } } }
+local NAUVIS = { valid = true, name = "nauvis" }
+game = { tick = 0, players = { { index = 1, gui = { screen = screen }, surface = NAUVIS } }, surfaces = { NAUVIS } }
+game.get_player = function(i) return game.players[i] end
 -- (a destroyed window is gone from the screen, as in the game)
 screen.bezierio_window = { destroy = function() destroyed = destroyed + 1; screen.bezierio_window = nil end }
 prototypes = {
@@ -58,7 +60,7 @@ local function load_save()
     check(storage.rebuild_needed == nil, "rebuilt once")
 end
 
-check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua", "the shipped migrations: " .. table.concat(FILES, " "))
+check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua 0.4.0.lua", "the shipped migrations: " .. table.concat(FILES, " "))
 
 -- When a release changes the storage layout (schema N -> N+1), add its file to
 -- migrations/ (named after that release) and a case here:
@@ -66,6 +68,14 @@ check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua", "the shipped migrations
 --   load_save()
 --   check(storage.schema_version == state.SCHEMA_VERSION and <the converted data>, "N -> N+1: ...")
 -- and the same in tests/bezierio-migration-fixture (a real save, tests/migrate-save.sh).
+
+--- A new controller as schemas up to 10 had it: one curve, its toggles in ui.
+local function single_curve(c)
+    c.curve, c.revision, c.redraw = c.draft.curve, 1, true
+    c.ui.draw_curve, c.ui.preview_build = false, false
+    c.nodes, c.next_node, c.queue, c.draft = nil, nil, nil, nil
+    return c
+end
 
 -- 0.1.x data (no schema version, old shape) is discarded
 cleared, destroyed = 0, 0
@@ -92,6 +102,7 @@ do
     } }
     storage.controllers[1].ui.preset_index = 1
     storage.controllers[1].ui.editing = { idx = 2, backup = lamp(2, "crimson") }
+    single_curve(storage.controllers[1])
     storage.schema_version = 9
     load_save()
     local layers = storage.controllers[1].presets[1].layers
@@ -106,11 +117,45 @@ do
     check(layers[0].spacing == 6 and layers[0].always_on ~= true, "9 -> 10: the rest kept, not always on")
 end
 
+-- 10 -> 11: the one curve becomes a drawing with the toggles, preset and surface it had
+do
+    storage = {}
+    state.init()
+    for i = 1, 4 do
+        local c = state.new_controller()
+        c.presets[2] = { name = "Second", layers = { [0] = c.presets[1].layers[0] } }
+        c.ui.preset_index = 2
+        storage.controllers[i] = single_curve(c)
+    end
+    local c = storage.controllers
+    c[1].curve.points = { { x = 1, y = 1 }, { x = 5, y = 1 } }
+    c[1].ui.draw_curve, c[1].ui.preview_build, c[1].ui.selected_point = true, true, 2
+    -- (the spline has points, the type shown doesn't: still a drawing, or they'd be lost)
+    c[2].curve.points, c[2].curve.kind = { { x = 1, y = 1 } }, "circle"
+    -- (a shape just begun: only its tab has the point)
+    c[4].curve.kind = "circle"
+    c[4].curve.definitions = { circle = { values = { radius = { center = { x = 3, y = 3 } } } } }
+    storage.schema_version = 10
+    load_save()
+    local d = c[1].nodes[2]
+    check(storage.schema_version == state.SCHEMA_VERSION, "10 -> 11: at the current version")
+    check(c[1].ui.drawing == 2 and c[1].nodes[1].children[1] == 2 and d.parent == 1 and c[1].next_node == 3, "10 -> 11: one drawing in the root, selected")
+    check(#d.curve.points == 2 and d.draw and d.preview and d.surface == NAUVIS and c[1].ui.selected_point == 2, "10 -> 11: its curve, toggles, surface and picked point")
+    check(d.preset == c[1].presets[2], "10 -> 11: it uses the preset that was selected")
+    check(c[1].curve == nil and c[1].revision == nil and c[1].ui.draw_curve == nil and c[1].draft == nil, "10 -> 11: the old fields gone")
+    check(d.work.plan == nil and d.queued and c[1].queue[1] == 2, "10 -> 11: planned and drawn again")
+    check(c[2].nodes[2] and not c[2].nodes[2].draw and #c[2].nodes[2].curve.points == 1, "10 -> 11: another type's points kept, Draw still off")
+    check(c[3].ui.drawing == nil and #c[3].nodes[1].children == 0 and c[3].draft.draw and state.drawing(3) == c[3].draft, "10 -> 11: an empty curve is the next drawing")
+    check(c[4].nodes[2] ~= nil, "10 -> 11: a shape just begun is a drawing")
+end
+
 -- New game: on_init, then the game runs every migration file. Nothing may change.
 storage = {}
 state.init()
 storage.controllers[4] = state.new_controller()
-storage.controllers[4].curve.points = { { x = 1, y = 1 }, { x = 2, y = 2 } }
+game.players[4] = { index = 4, gui = { screen = {} }, surface = NAUVIS }
+state.curve(4).points = { { x = 1, y = 1 }, { x = 2, y = 2 } }
+state.changed(4)
 storage.controllers[4].ui.selected_point = 2
 local before = helpers.canonical_table(storage)
 for _, name in ipairs(FILES) do dofile(helpers.repo .. "/migrations/" .. name) end
@@ -119,8 +164,8 @@ check(storage.schema_version == state.SCHEMA_VERSION, "fresh storage at the curr
 
 -- Current data keeps its contents through a configuration change
 state.on_configuration_changed()
-check(storage.controllers[4].curve.points[2].x == 2 and storage.controllers[4].ui.selected_point == 2, "current data kept")
-storage.controllers[4].curve.kind = "polygon"
+check(state.curve(4).points[2].x == 2 and storage.controllers[4].ui.selected_point == 2, "current data kept")
+state.curve(4).kind = "polygon"
 state.on_configuration_changed()
 check(storage.controllers[4].ui.selected_point == nil, "a shape's selection (a handle number before 0.2.7) dropped")
 

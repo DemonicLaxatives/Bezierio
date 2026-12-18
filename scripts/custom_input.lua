@@ -110,7 +110,7 @@ function lib.on_pointer_insert(e)
     end
     local idx = curve_lib.insert(curve, curve_lib.insertion_index(curve, position), position)
     state.ui(player.index).selected_point = idx
-    state.request_redraw(player.index)
+    state.request_point_redraw(player.index)
     curve_control.points_changed(player)
 end
 

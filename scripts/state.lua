@@ -13,13 +13,14 @@ local registry = require("scripts.layers.registry")
 local curve_lib = require("scripts.curve.curve")
 local palette = require("scripts.palette")
 local presets_lib = require("scripts.presets")
+local drawings = require("scripts.drawings")
 
 local lib = {}
 
 --- @class InterfaceState
---- @field preset_index integer
---- @field draw_curve boolean
---- @field preview_build boolean
+--- @field preset_index integer          # the selected preset: always the selected drawing's (or the draft's)
+--- @field drawing integer|nil           # the selected drawing (nil: the draft)
+--- @field node integer|nil              # the drawing manager's marked row: a drawing or folder (nil: the root)
 --- @field selected_point integer|nil   # control point the pointer moves (until right-click)
 --- @field selected_layer integer        # layer shown in the detail pane
 --- @field preset_mode "rename"|nil  # the preset bar shows the rename box (window only)
@@ -41,63 +42,42 @@ local lib = {}
 --- @field layers table<integer, Layer>   # layer index (… -1, 0, 1 …) -> layer
 --- @field hidden true|nil                 # left out of the main window's drop-down (preset manager)
 
---- @class DrawProgress
---- @field curve_cursor integer           # next curve sample to draw
---- @field curve_last integer|nil         # the sample the last drawn curve segment ends at
---- @field curve_from integer[]            # each drawn curve line (sprites.curve): the samples it joins
---- @field curve_to integer[]
---- @field curve_finished boolean
---- @field preview_tiles integer          # planned tiles drawn so far
---- @field preview_entities integer
---- @field preview_warnings integer
---- @field preview_count integer
---- @field tile_runs table<integer, PreviewRun>|nil    # drawn runs of cells by the cells at their ends, while drawing (draw.lua)
---- @field entity_runs table<integer, PreviewRun>|nil
-
---- @class Work
---- @field revision integer               # controller.revision the jobs belong to
---- @field plan PlannerJob|nil
---- @field draw DrawProgress
---- @field pending_build BezierioBuildMode|"blueprint"|nil    # build requested, waiting for the plan
+--- @class Work  # a player's jobs (a drawing's own plan and progress: drawings.lua, DrawingWork)
+--- @field builds {id: integer, mode: BezierioBuildMode|"blueprint"}[]  # builds requested, waiting for their drawing's plan and the builds before them
 --- @field build BuildJob|BlueprintJob|nil
 --- @field status string|nil              # last status line shown (to update only on change)
---- @field totals_revision integer|nil    # revision whose totals are shown
---- @field marks_revision integer|nil     # revision whose warning marks were shown by default
+--- @field totals_revision integer|nil    # the selected drawing's revision whose totals are shown
+--- @field marks_revision integer|nil     # ... whose warning marks were shown by default
 --- @field highlight HighlightQueue|nil    # unpowered / unfed marks being drawn (highlight.lua)
 --- @field book PresetBookJob|nil         # presets being put in a blueprint book (preset_book.lua)
 
 --- @class Controller
 --- @field ui InterfaceState
---- @field curve Curve
+--- @field nodes table<integer, DrawingNode>  # the drawings and their folders, by id (drawings.lua)
+--- @field next_node integer
+--- @field draft Drawing|nil             # with no drawing selected: the next one, until its curve has a point
+--- @field queue integer[]                # unselected drawings with something left to plan or draw (jobs.lua)
 --- @field presets Preset[]
---- @field view ViewSettings             # how this player's drawing looks
---- @field revision integer               # bumped whenever the curve or layers change
---- @field changed_tick integer|nil        # tick of the last change (planning waits a moment)
---- @field redraw boolean                 # view settings changed; redraw from scratch
---- @field redraw_points boolean|nil       # only the point markers changed (selection)
+--- @field view ViewSettings             # how this player's drawings look
+--- @field redraw_points boolean|nil       # the point markers changed
 --- @field work Work
 --- @field settings PlayerSettings|nil   # (missing fields: SETTING_DEFAULTS)
 
---- @class SpriteCache
+--- @class DrawingSprites
 --- @field curve LuaRenderObject[]
---- @field control_points LuaRenderObject[]
 --- @field preview LuaRenderObject[]
+
+--- @class SpriteCache
+--- @field drawings table<integer, DrawingSprites>  # by drawing id
+--- @field control_points LuaRenderObject[]         # the selected drawing's
 --- @field highlight_unpowered LuaRenderObject[]|nil  # marks (highlight.lua): kept when the drawing is redone
 --- @field highlight_unfed LuaRenderObject[]|nil
 --- @field highlight_broken LuaRenderObject[]|nil
 --- @field trash (LuaRenderObject[]|LuaRenderObject)[]|nil  # retired caches, destroyed a few objects per tick
 
---- @return DrawProgress
-function lib.new_draw_progress()
-    return {
-        curve_cursor = 1, curve_last = nil, curve_finished = false, curve_from = {}, curve_to = {},
-        preview_tiles = 0, preview_entities = 0, preview_warnings = 0, preview_count = 0,
-    }
-end
-
 --- @return Work
 function lib.new_work()
-    return { revision = 0, plan = nil, draw = lib.new_draw_progress(), pending_build = nil, build = nil }
+    return { builds = {}, build = nil }
 end
 
 --- New players get the built-in presets after "Default" (the test mod turns
@@ -114,15 +94,15 @@ function lib.new_controller()
             presets[#presets + 1] = preset
         end
     end
-    return {
-        ui = { preset_index = 1, draw_curve = false, preview_build = false, selected_point = nil, selected_layer = 0 },
-        curve = curve_lib.new(),
+    local controller = {
+        ui = { preset_index = 1, selected_point = nil, selected_layer = 0 },
         view = lib.default_view(),
         presets = presets,
-        revision = 1,
-        redraw = true,
+        draft = drawings.new(presets[1]),
         work = lib.new_work(),
     }
+    drawings.init(controller)
+    return controller
 end
 
 --- Per-player settings besides the view (the settings window; they were per-user
@@ -182,7 +162,7 @@ end
 --- The game doesn't raise on_configuration_changed when it only applied
 --- migrations (2.1.24, mod version unchanged), so `rebuild_needed` makes the next
 --- access do what on_configuration_changed does (lib.ensure_rebuilt).
-lib.SCHEMA_VERSION = 10
+lib.SCHEMA_VERSION = 11
 
 --- Bézierio's windows (the main one, settings, a layer's settings, import / export, preset manager).
 local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window" }
@@ -212,6 +192,26 @@ local function reset()
     storage.schema_version = lib.SCHEMA_VERSION
 end
 
+--- Let the tick loop plan and draw a drawing (the selected one it looks at anyway).
+--- @param controller Controller
+--- @param d Drawing
+local function enqueue(controller, d)
+    if not d.id or d.queued then return end
+    d.queued = true
+    table.insert(controller.queue, d.id)
+end
+lib.enqueue = enqueue
+
+--- A drawing's curve or layers changed: plan it again (once edits pause) and redraw it.
+--- @param controller Controller
+--- @param d Drawing
+local function bump(controller, d)
+    d.revision = d.revision + 1
+    d.changed_tick = game and game.tick or 0
+    d.box = nil
+    enqueue(controller, d)
+end
+
 --- New game, or the mod was added to a save (script.on_init).
 function lib.init()
     reset()
@@ -234,12 +234,18 @@ function lib.on_configuration_changed()
     for _, controller in pairs(storage.controllers) do
         for _, preset in pairs(controller.presets) do lib.refresh_layers(preset.layers) end
         controller.work = lib.new_work()
-        controller.redraw = true
-        controller.redraw_points = nil
+        controller.redraw_points = true
+        controller.queue = {}
+        local function rebuild(d)
+            d.work, d.queued = drawings.new_work(), nil
+            bump(controller, d)
+        end
+        drawings.each(controller, rebuild)
+        if controller.draft then rebuild(controller.draft) end
         -- (a shape's selection was a handle before 0.2.7, now a tab's step; the
         -- spline's is still its point)
-        if controller.ui and not curve_lib.is_spline(controller.curve) then controller.ui.selected_point = nil end
-        controller.revision = (controller.revision or 0) + 1
+        local d = controller.nodes[controller.ui.drawing] or controller.draft
+        if d and not curve_lib.is_spline(d.curve) then controller.ui.selected_point = nil end
         controller.view = controller.view or {}
         for key, value in pairs(palette.VIEW_DEFAULTS) do
             if controller.view[key] == nil then controller.view[key] = value end
@@ -294,10 +300,24 @@ function lib.view(player_index)
     return lib.get(player_index).view
 end
 
+--- The drawing the window, the pointer and the builds act on: the selected one,
+--- or the draft.
+--- @param player_index integer
+--- @return Drawing
+function lib.drawing(player_index)
+    local controller = lib.get(player_index)
+    local ui = controller.ui
+    local d = ui.drawing and controller.nodes[ui.drawing]
+    if d then return d --[[@as Drawing]] end
+    ui.drawing = nil
+    if not controller.draft then controller.draft = drawings.new(controller.presets[ui.preset_index]) end
+    return controller.draft
+end
+
 --- @param player_index integer
 --- @return Curve
 function lib.curve(player_index)
-    return lib.get(player_index).curve
+    return lib.drawing(player_index).curve
 end
 
 --- @param controller Controller
@@ -318,24 +338,57 @@ function lib.sprites(player_index)
     lib.ensure_rebuilt()
     local sprites = storage.sprites[player_index]
     if not sprites then
-        sprites = { curve = {}, control_points = {}, preview = {} }
+        sprites = { drawings = {}, control_points = {} }
         storage.sprites[player_index] = sprites
     end
     return sprites
 end
 
---- The curve or the layers changed: plan again (in the tick loop).
 --- @param player_index integer
-function lib.changed(player_index)
-    local controller = lib.get(player_index)
-    controller.revision = controller.revision + 1
-    controller.changed_tick = game and game.tick or 0
+--- @param id integer
+--- @return DrawingSprites
+function lib.drawing_sprites(player_index, id)
+    local all = lib.sprites(player_index).drawings
+    if not all[id] then all[id] = { curve = {}, preview = {} } end
+    return all[id]
 end
 
---- Only the view changed (toggles): redraw from the current plan.
+--- The selected drawing's curve changed, or another preset was selected (which is
+--- the drawing's from now on): plan it again (in the tick loop). The draft joins
+--- the tree once its curve has a point.
 --- @param player_index integer
-function lib.request_redraw(player_index)
-    lib.get(player_index).redraw = true
+--- @return boolean adopted  # the draft did
+function lib.changed(player_index)
+    local controller, d = lib.get(player_index), lib.drawing(player_index)
+    d.preset = controller.presets[controller.ui.preset_index]
+    local adopted = d == controller.draft and drawings.started(d.curve)
+    if adopted then drawings.adopt(controller, game.get_player(player_index).surface) end
+    bump(controller, d)
+    return adopted
+end
+
+--- The selected preset's layers changed: plan every drawing using it again.
+--- @param player_index integer
+function lib.layers_changed(player_index)
+    local controller, selected = lib.get(player_index), lib.drawing(player_index)
+    local preset = controller.presets[controller.ui.preset_index]
+    if not selected.id then bump(controller, selected) end
+    drawings.each(controller, function(d)
+        if d.preset == preset then bump(controller, d) end
+    end)
+end
+
+--- Only the view changed: redraw every drawing (those using a preset, given one).
+--- @param player_index integer
+--- @param preset Preset|nil
+function lib.request_redraw(player_index, preset)
+    local controller = lib.get(player_index)
+    controller.redraw_points = true
+    drawings.each(controller, function(d)
+        if preset and d.preset ~= preset then return end
+        d.redraw = true
+        enqueue(controller, d)
+    end)
 end
 
 --- Only the point markers changed (e.g. the selection): redraw just those.
@@ -344,11 +397,20 @@ function lib.request_point_redraw(player_index)
     lib.get(player_index).redraw_points = true
 end
 
---- Build once the plan for the current curve and layers is ready.
+--- Build the selected drawing once its plan is ready, after the builds asked for
+--- before. Asked for again while it waits, the new mode replaces the old one.
 --- @param player_index integer
 --- @param mode BezierioBuildMode|"blueprint"
 function lib.request_build(player_index, mode)
-    lib.get(player_index).work.pending_build = mode
+    local id, builds = lib.drawing(player_index).id, lib.get(player_index).work.builds
+    if not id then return end
+    for _, waiting in ipairs(builds) do
+        if waiting.id == id then
+            waiting.mode = mode
+            return
+        end
+    end
+    table.insert(builds, { id = id, mode = mode })
 end
 
 --- Every item a layer can be (the layer type picker offers the ones the player's
@@ -370,16 +432,21 @@ function lib.item_filter()
     return { { filter = "name", name = lib.layer_items() } }
 end
 
---- @param player_index integer
-function lib.remove_player(player_index)
-    local sprites = storage.sprites[player_index]
-    if sprites then
-        for _, cache in pairs(sprites) do
-            for _, obj in pairs(cache) do
-                if obj.valid then obj.destroy() end
-            end
+--- Destroy every render object in a (nested) table.
+--- @param cache table
+local function destroy_all(cache)
+    for _, obj in pairs(cache) do
+        if type(obj) == "table" then
+            destroy_all(obj)
+        elseif obj.valid then
+            obj.destroy()
         end
     end
+end
+
+--- @param player_index integer
+function lib.remove_player(player_index)
+    destroy_all(storage.sprites[player_index] or {})
     storage.sprites[player_index] = nil
     storage.controllers[player_index] = nil
 end

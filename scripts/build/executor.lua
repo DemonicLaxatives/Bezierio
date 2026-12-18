@@ -93,12 +93,13 @@ end
 --- @param plan BuildPlan  # must be done
 --- @param mode BezierioBuildMode
 --- @param cover_tiles string[]|nil  # the player's cover items, in order (none: each tile's default)
+--- @param surface LuaSurface
 --- @return BuildJob
-function lib.new_job(player, plan, mode, cover_tiles)
+function lib.new_job(player, plan, mode, cover_tiles, surface)
     local chain_keys = wires.chain_keys(plan)
     return {
         player_index = player.index,
-        surface = player.surface,
+        surface = surface,
         force = player.force --[[@as LuaForce]],
         mode = mode,
         output = lib.builds_instantly(player) and "instant" or "ghost",

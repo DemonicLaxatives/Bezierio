@@ -8,12 +8,23 @@
 ---@diagnostic disable-next-line: param-type-mismatch
 local function dev(fn, ...) return remote.call("bezierio-dev", fn, ...) end
 
--- Storage as 0.1.x left it (no schema_version; the curve projector building).
--- Add the layout of a schema N here when a release migrates N -> N+1, and check
--- its conversion in verify().
+-- Storage as schema 10 (0.3.2) left it: one curve per player. When a release
+-- migrates N -> N+1, put the layout of schema N here and check its conversion in
+-- verify() (tests/unit/migrations.lua covers the older ones).
 local OLD = {
-  controllers = { [1] = { foo = 1 } },
-  curve_projectors = { [1] = { unit_number = 1 } },
+  schema_version = 10,
+  sprites = {},
+  controllers = {
+    [1] = {
+      ui = { preset_index = 1, selected_layer = 0, draw_curve = true, preview_build = true },
+      view = {},
+      presets = { { name = "Default", layers = { [0] = { type = "empty", name = "", idx = 0, offset = 0 } } } },
+      curve = { kind = "catmull_rom", closed = false, points = { { x = 1, y = 2 }, { x = 30, y = 4 } } },
+      work = {},
+      revision = 3,
+      redraw = true,
+    },
+  },
 }
 
 script.on_init(function()
@@ -26,8 +37,12 @@ local function verify(when)
   local problems = {}
   local function check(cond, msg) if not cond then table.insert(problems, msg) end end
   check(s.schema_version == dev("schema_version"), "schema " .. tostring(s.schema_version))
-  check(s.curve_projectors == nil, "0.1 tables removed")
-  check(s.controllers and s.controllers[1] == nil or (s.controllers[1] and s.controllers[1].foo == nil), "0.1 controllers discarded")
+  local c = s.controllers[1]
+  local d = c and c.nodes and c.nodes[2]
+  check(d and d.id == c.ui.drawing and #d.curve.points == 2, "the curve is a drawing, selected")
+  check(d and d.draw and d.preview and c.ui.draw_curve == nil and c.curve == nil, "its toggles moved")
+  check(d and d.surface == game.surfaces[1] and d.preset.name == "Default", "on the first surface (there is no player), with its preset")
+  check(d and d.work and d.work.draw, "its work made anew")
   check(s.rebuild_needed == nil, "rebuilt")
   if #problems == 0 then
     log("MIGRATION PASS (" .. when .. ")")

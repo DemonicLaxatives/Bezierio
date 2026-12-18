@@ -1,11 +1,13 @@
---- All rendering: control points, the curve, and the build preview. The points
---- and the curve go on the map too (draw.render_modes), larger by view.map_scale.
+--- All rendering: the drawings' curves and build previews, and the selected one's
+--- control points. The points and the curves go on the map too (draw.render_modes),
+--- larger by view.map_scale. Everything is drawn on the drawing's own surface.
 ---
 --- Drawing follows the planner job (see jobs.lua): curve segments are drawn as
 --- samples appear and the preview fills in as placements are found, a budgeted
 --- amount per tick.
 local vect = require("scripts.vector_math")
 local state = require("scripts.state")
+local drawings = require("scripts.drawings")
 local palette = require("scripts.palette")
 local curve_lib = require("scripts.curve.curve")
 local tabs = require("scripts.curve.tabs")
@@ -13,8 +15,9 @@ local cell_key = require("scripts.build.plan.common").cell_key
 
 local lib = {}
 
---- Don't flood the renderer when previewing huge builds. Straight runs of
---- neighbouring cells share one rectangle, so this is rarely reached.
+--- Don't flood the renderer: at most this many objects in a player's previews
+--- together. Straight runs of neighbouring cells share one rectangle, so it takes
+--- huge builds, or hundreds of drawings, to reach it.
 lib.MAX_PREVIEW_OBJECTS = 50000
 
 --- Curve segments are at least this long (samples are denser than needed for drawing).
@@ -78,22 +81,32 @@ end
 --- of at most this many cells.
 lib.ARROW_RUN = 8
 
---- Retire render objects: whole caches go into the trash as they are (no walk
---- over them here) and are destroyed a budgeted number per tick by
---- `lib.step_trash`, so clearing a big preview doesn't cost one long tick. They
---- stay visible until then.
+--- Retire render objects: a whole cache goes into the trash as it is (no walk
+--- over it here) and is destroyed a budgeted number per tick by `lib.step_trash`,
+--- so clearing a big preview doesn't cost one long tick. They stay visible until
+--- then.
 --- @param player LuaPlayer
---- @param key string|nil  # a SpriteCache key; nil clears the drawing (not highlights)
-function lib.delete_sprites(player, key)
+--- @param key string      # a SpriteCache key, or with an id, a DrawingSprites key
+--- @param id integer|nil  # a drawing's
+function lib.delete_sprites(player, key, id)
     local sprites = state.sprites(player.index)
-    sprites.trash = sprites.trash or {}
-    for cache_key, cache in pairs(sprites) do
-        local highlight = string.sub(cache_key, 1, 10) == "highlight_"
-        if cache_key ~= "trash" and (key == cache_key or (key == nil and not highlight)) then
-            if #cache > 0 then table.insert(sprites.trash, cache) end
-            sprites[cache_key] = {}
-        end
+    local holder = (id and sprites.drawings[id] or not id and sprites) --[[@as table]]
+    local cache = holder and holder[key]
+    if not cache then return end
+    if #cache > 0 then
+        sprites.trash = sprites.trash or {}
+        table.insert(sprites.trash, cache)
     end
+    holder[key] = {}
+end
+
+--- Retire everything drawn for a drawing (it was deleted).
+--- @param player LuaPlayer
+--- @param id integer
+function lib.forget(player, id)
+    lib.delete_sprites(player, "curve", id)
+    lib.delete_sprites(player, "preview", id)
+    state.sprites(player.index).drawings[id] = nil
 end
 
 --- The trash may take at most this share of a tick's budget, so the next drawing
@@ -129,8 +142,9 @@ function lib.step_trash(player_index, budget)
 end
 
 --- @param player LuaPlayer
-local function base_params(player)
-    return { surface = player.surface, players = { player.index }, visible = true }
+--- @param surface LuaSurface
+local function base_params(player, surface)
+    return { surface = surface, players = { player.index }, visible = true }
 end
 
 --- The strokes drawn with the pencil, while the freehand points are still the
@@ -157,8 +171,10 @@ end
 --- so is the centre the move puts where you click.
 --- @param player LuaPlayer
 --- @param controller Controller
-local function draw_control_points(player, controller)
-    local curve, view = controller.curve, controller.view
+--- @param d Drawing
+local function draw_control_points(player, controller, d)
+    local curve, view = d.curve, controller.view
+    local surface = d.surface --[[@as LuaSurface]]
     local selected = controller.ui.selected_point
     local point_color = palette.named(view.point_color)
     local selected_color = palette.named(view.selected_color)
@@ -168,16 +184,16 @@ local function draw_control_points(player, controller)
     --- @param params table
     local function add(draw_fn, params) lib.draw_each_mode(modes, map_scale, sprites, draw_fn, params) end
 
-    local circle = base_params(player)
+    local circle = base_params(player, surface)
     circle.radius = 0.5
     circle.width = 10
     circle.filled = false
 
-    local label = base_params(player)
+    local label = base_params(player, surface)
     label.color = { r = 1, g = 1, b = 1, a = 1 }
     label.scale = 3
 
-    local line = base_params(player)
+    local line = base_params(player, surface)
     line.color = palette.named(view.order_color)
     line.width = 2
     line.dash_length = 0.5
@@ -199,7 +215,7 @@ local function draw_control_points(player, controller)
     else
         local strokes = state.setting(player.index, "keep_stroke") and lib.live_trail(controller.ui, curve)
         if strokes then
-            local trail = base_params(player)
+            local trail = base_params(player, surface)
             trail.color, trail.width = lib.TRAIL.color, lib.TRAIL.width
             for _, stroke in ipairs(strokes) do
                 for i = 2, #stroke do
@@ -229,7 +245,7 @@ local function draw_control_points(player, controller)
 
     local center = controller.ui.pointer_mode == "move" and curve_lib.center(curve)
     if center then
-        local marker = base_params(player)
+        local marker = base_params(player, surface)
         marker.target = center
         marker.radius = 0.8
         marker.filled = true
@@ -238,34 +254,67 @@ local function draw_control_points(player, controller)
     end
 end
 
---- Start over: clear everything and draw what doesn't depend on the planner.
+--- Start over: clear a drawing's curve and preview.
 --- @param player LuaPlayer
---- @param controller Controller
-function lib.reset(player, controller)
-    lib.delete_sprites(player)
-    controller.work.draw = state.new_draw_progress()
-    if controller.ui.draw_curve then draw_control_points(player, controller) end
+--- @param d Drawing
+function lib.reset(player, d)
+    lib.delete_sprites(player, "curve", d.id)
+    lib.delete_sprites(player, "preview", d.id)
+    d.work.draw = drawings.new_progress()
 end
 
---- Redraw only the point markers (the selection changed).
+--- Take a drawing's curve or preview off; the other one stays.
+--- @param player LuaPlayer
+--- @param d Drawing
+--- @param key "draw"|"preview"
+local function hide(player, d, key)
+    lib.delete_sprites(player, key == "draw" and "curve" or "preview", d.id)
+    local progress, fresh = d.work.draw, drawings.new_progress()
+    local prefix = key == "draw" and "curve_" or "preview_"
+    for field in pairs(progress) do
+        if field:sub(1, #prefix) == prefix then progress[field] = fresh[field] end
+    end
+    if key == "preview" then progress.tile_runs, progress.entity_runs = nil, nil end
+end
+
+--- A Draw or Preview toggle changed (a drawing's, or a folder's with those in it),
+--- or a node moved to another folder: hide what's no longer shown, and draw (in the
+--- tick loop) what is.
+--- @param player LuaPlayer
+--- @param controller Controller
+--- @param id integer|nil  # the node (nil: the draft, nothing drawn yet)
+function lib.sync_shown(player, controller, id)
+    if not id then return end
+    drawings.each(controller, function(d)
+        local sprites = state.sprites(player.index).drawings[d.id]
+        for key, cache in pairs({ draw = "curve", preview = "preview" }) do
+            if not drawings.shown(controller, d, key) and sprites and #sprites[cache] > 0 then hide(player, d, key) end
+        end
+        state.enqueue(controller, d)
+    end, id)
+    controller.redraw_points = true
+end
+
+--- Redraw the selected drawing's point markers.
 --- @param player LuaPlayer
 --- @param controller Controller
 function lib.redraw_points(player, controller)
     lib.delete_sprites(player, "control_points")
-    if controller.ui.draw_curve then draw_control_points(player, controller) end
+    local d = state.drawing(player.index)
+    if d.surface and d.surface.valid and drawings.shown(controller, d, "draw") then draw_control_points(player, controller, d) end
 end
 
 --- @param player LuaPlayer
 --- @param view ViewSettings
---- @param progress DrawProgress
+--- @param d Drawing
 --- @param points Vector[]
 --- @param sampling_done boolean
 --- @param budget number
---- @return number used, boolean caught_up
-local function step_curve(player, view, progress, points, sampling_done, budget)
-    local used = 0
-    local sprites = state.sprites(player.index).curve
-    local line = base_params(player)
+--- @return number used
+local function step_curve(player, view, d, points, sampling_done, budget)
+    local used, progress = 0, d.work.draw
+    local sprites = state.drawing_sprites(player.index, d.id).curve
+    local line = base_params(player, d.surface)
     line.color = palette.named(view.curve_color)
     line.width = view.curve_width
     local modes = lib.render_modes(player.index)
@@ -296,17 +345,18 @@ local function step_curve(player, view, progress, points, sampling_done, budget)
         if last and p and (points[last].x ~= p.x or points[last].y ~= p.y) then draw_segment(last, #points) end
         progress.curve_finished = true
     end
-    return used, progress.curve_finished
+    return used
 end
 
 --- Move a planner job's samples by job.move (a slider's move, turn or scale; see
 --- jobs.lua), then put the drawn curve's lines back on them, up to the budget.
 --- @param player LuaPlayer
---- @param progress DrawProgress  # the curve's, drawn from these samples
---- @param job PlannerJob
+--- @param d Drawing
+--- @param job PlannerJob  # its plan, the samples its curve was drawn from
 --- @param budget number
 --- @return number used
-function lib.step_move(player, progress, job, budget)
+function lib.step_move(player, d, job, budget)
+    local progress = d.work.draw
     local move, points, used = job.move --[[@as CurveMove]], job.points, 0
     local by = move.by
     while move.point <= #points and used < budget do
@@ -314,7 +364,7 @@ function lib.step_move(player, progress, job, budget)
         move.point = move.point + 1
         used = used + lib.COST.move_point
     end
-    local lines = state.sprites(player.index).curve
+    local lines = state.drawing_sprites(player.index, d.id).curve
     while move.point > #points and move.line <= #lines and used < budget do
         local line = lines[move.line]
         -- (from the samples, not the lines' own ends: those are rounded to 1/256, and would drift)
@@ -437,18 +487,19 @@ end
 
 --- An arrow (a filled triangle) at `center` pointing in `direction` (0..15).
 --- @param player LuaPlayer
+--- @param surface LuaSurface
 --- @param sprites LuaRenderObject[]
 --- @param center Vector
 --- @param direction integer
 --- @param scale number
 --- @param alpha number
-local function draw_arrow(player, sprites, center, direction, scale, alpha)
+local function draw_arrow(player, surface, sprites, center, direction, scale, alpha)
     local a = direction / 16 * 2 * math.pi
     local d = { x = math.sin(a), y = -math.cos(a) }
     local p = { x = -d.y, y = d.x }
     local tip = { x = center.x + d.x * 0.35 * scale, y = center.y + d.y * 0.35 * scale }
     local back = { x = center.x - d.x * 0.25 * scale, y = center.y - d.y * 0.25 * scale }
-    local params = base_params(player)
+    local params = base_params(player, surface)
     params.color = { r = 0, g = 0, b = 0, a = alpha }
     params.vertices = {
         tip,
@@ -469,23 +520,26 @@ end
 
 --- @param player LuaPlayer
 --- @param view ViewSettings
---- @param progress DrawProgress
+--- @param d Drawing
 --- @param plan BuildPlan
---- @param hidden table<integer, boolean>  # layers not drawn
 --- @param budget number
---- @return number used, boolean caught_up
-local function step_preview(player, view, progress, plan, hidden, budget)
-    local used = 0
-    local sprites = state.sprites(player.index).preview
+--- @return number used
+local function step_preview(player, view, d, plan, budget)
+    local used, progress, surface = 0, d.work.draw, d.surface --[[@as LuaSurface]]
+    local hidden = {} -- layers not drawn
+    for idx, layer in pairs(d.preset.layers) do
+        if layer.preview == false then hidden[idx] = true end
+    end
+    local sprites = state.drawing_sprites(player.index, d.id).preview
     local entity_alpha = view.preview_opacity / 100
     local tile_alpha = entity_alpha / 2
-    local rect = base_params(player)
+    local rect = base_params(player, surface)
     rect.filled = true
     rect.draw_on_ground = true
     local arrow -- an entity's direction, drawn on top of its rectangle
     local runs, run -- a 1x1 cell's new rectangle starts a run (see lengthen)
 
-    while used < budget and progress.preview_count < lib.MAX_PREVIEW_OBJECTS do
+    while used < budget and progress.preview_count < progress.preview_max do
         if progress.preview_tiles < #plan.tiles then
             local tile = plan.tiles[progress.preview_tiles + 1]
             progress.preview_tiles = progress.preview_tiles + 1
@@ -503,7 +557,7 @@ local function step_preview(player, view, progress, plan, hidden, budget)
         elseif plan.done and (progress.preview_warnings or 0) < #plan.warnings then
             -- Tight bends: drawn once the plan is complete (the list grows while planning).
             progress.preview_warnings = (progress.preview_warnings or 0) + 1
-            local circle = base_params(player)
+            local circle = base_params(player, surface)
             circle.color = palette.named(view.warning_color, 0.8)
             circle.radius = 0.6
             circle.width = 3
@@ -547,7 +601,7 @@ local function step_preview(player, view, progress, plan, hidden, budget)
                 goto continue
             elseif entity.track then
                 -- Rails: a line along the piece.
-                local line = base_params(player)
+                local line = base_params(player, surface)
                 line.color = palette.layer_color(entity.layer, math.min(1, entity_alpha + 0.3))
                 line.width = 6
                 line.from, line.to = entity.track.from, entity.track.to
@@ -575,7 +629,7 @@ local function step_preview(player, view, progress, plan, hidden, budget)
             runs, run = nil, nil
         end
         if arrow then
-            draw_arrow(player, sprites, arrow.center, arrow.direction, arrow.scale, math.min(1, entity_alpha + 0.4))
+            draw_arrow(player, surface, sprites, arrow.center, arrow.direction, arrow.scale, math.min(1, entity_alpha + 0.4))
             progress.preview_count = progress.preview_count + 1
             used = used + lib.COST.arrow
             arrow = nil
@@ -584,45 +638,56 @@ local function step_preview(player, view, progress, plan, hidden, budget)
         used = used + lib.COST.rectangle
         ::continue::
     end
-    local caught_up = plan.done and lib.preview_complete(progress, plan)
-    -- (the runs are only for lengthening: not kept in the save once all is drawn)
-    if caught_up then progress.tile_runs, progress.entity_runs = nil, nil end
-    return used, caught_up
+    if plan.done and (progress.preview_count >= progress.preview_max
+        or (progress.preview_tiles >= #plan.tiles and progress.preview_entities >= #plan.entities
+            and (progress.preview_warnings or 0) >= #plan.warnings)) then
+        progress.preview_finished = true
+        -- (the runs are only for lengthening: not kept in the save once all is drawn)
+        progress.tile_runs, progress.entity_runs = nil, nil
+    end
+    return used
 end
 
---- Everything in the plan has been drawn (or the cap was reached).
---- @param progress DrawProgress
---- @param plan BuildPlan
+--- Whether everything a drawing shows is drawn (or the preview's cap was reached).
+--- @param controller Controller
+--- @param d Drawing
 --- @return boolean
-function lib.preview_complete(progress, plan)
-    return progress.preview_count >= lib.MAX_PREVIEW_OBJECTS
-        or (progress.preview_tiles >= #plan.tiles and progress.preview_entities >= #plan.entities
-            and (progress.preview_warnings or 0) >= #plan.warnings)
+function lib.finished(controller, d)
+    local progress = d.work.draw
+    return (progress.curve_finished or not drawings.shown(controller, d, "draw"))
+        and (progress.preview_finished or not drawings.shown(controller, d, "preview")) == true
+end
+
+--- How many objects a drawing's preview may have: what the other previews leave.
+--- shortcut: set when its preview starts, so one cut short doesn't grow when others are hidden; redraw it then if players run into it.
+--- @param controller Controller
+--- @param d Drawing
+--- @return integer
+local function preview_room(controller, d)
+    local room = lib.MAX_PREVIEW_OBJECTS
+    drawings.each(controller, function(other)
+        if other ~= d then room = room - other.work.draw.preview_count end
+    end)
+    return math.max(0, room)
 end
 
 --- Draw whatever the planner has produced since last time.
 --- @param player LuaPlayer
 --- @param controller Controller
---- @param plan_job PlannerJob|nil
+--- @param d Drawing
 --- @param budget number
---- @return number used, boolean caught_up
-function lib.step(player, controller, plan_job, budget)
-    local ui, progress = controller.ui, controller.work.draw
-    if not plan_job then return 0, true end
-    local used, caught_up = 0, true
-    if ui.draw_curve then
-        local u, done = step_curve(player, controller.view, progress, plan_job.points, plan_job.stage ~= "sample", budget)
-        used, caught_up = used + u, caught_up and done
+--- @return number used
+function lib.step(player, controller, d, budget)
+    local job, progress, used = d.work.plan, d.work.draw, 0
+    if not job then return 0 end
+    if not progress.curve_finished and drawings.shown(controller, d, "draw") then
+        used = step_curve(player, controller.view, d, job.points, job.stage ~= "sample", budget)
     end
-    if ui.preview_build then
-        local hidden = {}
-        for idx, layer in pairs(state.layers_of(controller)) do
-            if layer.preview == false then hidden[idx] = true end
-        end
-        local u, done = step_preview(player, controller.view, progress, plan_job.plan, hidden, budget - used)
-        used, caught_up = used + u, caught_up and done
+    if not progress.preview_finished and drawings.shown(controller, d, "preview") then
+        progress.preview_max = progress.preview_max or preview_room(controller, d)
+        used = used + step_preview(player, controller.view, d, job.plan, budget - used)
     end
-    return used, caught_up
+    return used
 end
 
 return lib
