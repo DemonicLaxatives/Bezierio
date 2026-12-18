@@ -1,5 +1,6 @@
 local state = require("scripts.state")
 local curve_lib = require("scripts.curve.curve")
+local drawings = require("scripts.drawings")
 local highlight = require("scripts.highlight")
 local curve_control = require("scripts.gui.curve_control")
 local drawing_control = require("scripts.gui.drawing_control")
@@ -161,8 +162,9 @@ local function held_blueprint(player)
     return nil
 end
 
---- Load the curve and preset a Bézierio blueprint carries (see jobs.lua): they are
---- tags on its first entity. A preset book's blueprint (preset_book.lua) carries
+--- Load the curve and preset a Bézierio blueprint carries (see jobs.lua), as a new
+--- drawing (into the selected one while that's blank): they are tags on its first
+--- entity. A preset book's blueprint (preset_book.lua) carries
 --- only a preset: that's added, the curve left alone.
 --- @param e EventData.on_gui_click
 lib["blueprint_load"] = function(e)
@@ -192,6 +194,7 @@ lib["blueprint_load"] = function(e)
         if preset_control.load(player, source.preset) then player.print({ "bezierio-message.blueprint-loaded-preset" }) end
         return
     end
+    if drawings.started(state.curve(player.index)) then drawing_control.select(player, nil) end
     local curve_ok = curve_control.load(player, source.curve)
     local preset_ok = preset_control.load(player, source.preset)
     state.changed(player.index)

@@ -403,8 +403,10 @@ step("preset manager: select, reorder, hide, rename, copy, delete", function(pla
   dev("select", P, "preset_select", 3)
   check(controller().ui.preset_index == 4, "the drop-down's third entry is the fourth preset")
   dev("click", P, "preset_manager_visible_4")
-  check(names() == "Default,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 2
-    and el(player, "preset_select").selected_index == 2, "hiding the selected one selects the nearest shown one")
+  check(names() == "Default,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 4
+    and dropdown() == "Default,early-game wall,railway" and el(player, "preset_select").selected_index == 3, "the selected one hidden: still selected (its drawing uses it), and listed")
+  dev("select", P, "preset_select", 2)
+  check(controller().ui.preset_index == 2 and dropdown() == "Default,early-game wall", "another selected: not listed any more")
   dev("click", P, "preset_manager_visible_1")
   check(not el(player, "preset_manager_visible_2").enabled, "the last shown one can't be hidden")
   dev("click", P, "preset_manager_visible_1")

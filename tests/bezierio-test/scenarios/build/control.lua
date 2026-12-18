@@ -346,7 +346,7 @@ step("blueprint in the cursor, snaps onto the plan", function(player)
   check(preset_data and preset_data.format == "bezierio-preset" and #preset_data.layers > 1, "preset carried in the blueprint")
   check(stack.blueprint_description:find("Bézierio", 1, true), "a note in the description")
   flow.clear_build(s)
-  -- Load them back: the curve replaced, the preset added and selected.
+  -- Load them back: a new drawing, the preset added and selected.
   storage.points = #controller().curve.points
   storage.preset_count = #controller().presets
   check(curve_data and curve_data.handles == nil, "only the active curve type carried")
@@ -357,12 +357,10 @@ step("blueprint in the cursor, snaps onto the plan", function(player)
   el(player, "curve_import_text").text = '{"format":"bezierio-curve","version":1,"kind":"circle","handles":{"circle":[{"x":1,"y":1},{"x":4,"y":1}]}}'
   dev("click", P, "curve_import_confirm")
   check(controller().curve.kind == "circle" and #controller().curve.handles.circle == 2 and #controller().curve.points == 0, "a circle imported")
+  local circle = controller().ui.drawing
   dev("click", P, "blueprint_load")
   check(#controller().curve.points == storage.points and controller().curve.kind == "catmull_rom", "curve loaded from the blueprint, its type active")
-  check(#controller().curve.handles.circle == 2, "the other type's points kept")
-  dev("select", P, "curve_kind", 2)
-  dev("click", P, "control_points_clear")
-  dev("select", P, "curve_kind", 1)
+  check(controller().ui.drawing ~= circle and #controller().nodes[circle].curve.handles.circle == 2, "as a new drawing, the circle left alone")
   check(#controller().presets == storage.preset_count + 1 and controller().ui.preset_index == storage.preset_count + 1, "preset added and selected")
   dev("click", P, "preset_delete")
   -- ... also from inside a blueprint book
@@ -372,8 +370,10 @@ step("blueprint in the cursor, snaps onto the plan", function(player)
   player.cursor_stack.set_stack(scratch[1])
   scratch.destroy()
   dev("click", P, "control_points_clear")
+  local blank = controller().ui.drawing
   dev("click", P, "blueprint_load")
   check(#controller().curve.points == storage.points and #controller().presets == storage.preset_count + 1, "loaded from the book's blueprint")
+  check(controller().ui.drawing == blank, "into the selected drawing, as it's blank")
   dev("click", P, "preset_delete")
   player.clear_cursor()
   dev("click", P, "blueprint_load")

@@ -168,16 +168,26 @@ function lib.shown(controller, node, key)
     return true
 end
 
---- How many drawings use a preset, leaving out the selected one.
+--- The presets drawings other than the selected one use.
 --- @param controller Controller
---- @param preset Preset
---- @return integer
-function lib.other_users(controller, preset)
-    local n = 0
+--- @return table<Preset, true>
+function lib.used_presets(controller)
+    local used = {}
     lib.each(controller, function(d)
-        if d.preset == preset and d.id ~= controller.ui.drawing then n = n + 1 end
+        if d.id ~= controller.ui.drawing then used[d.preset] = true end
     end)
-    return n
+    return used
+end
+
+--- Why a preset can't be deleted: it's the last one, or another drawing uses it
+--- (the selected drawing gets the preset selected next). Nil if it can.
+--- @param controller Controller
+--- @param index integer
+--- @param used table<Preset, true>|nil  # lib.used_presets, when asking about several
+--- @return "last"|"used"|nil
+function lib.keeps_preset(controller, index, used)
+    if #controller.presets <= 1 then return "last" end
+    return (used or lib.used_presets(controller))[controller.presets[index]] and "used" or nil
 end
 
 --- The folder new drawings and folders go in: the one marked in the manager, or

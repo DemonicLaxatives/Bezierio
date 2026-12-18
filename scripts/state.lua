@@ -27,6 +27,7 @@ local lib = {}
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
 --- @field stroke {start: Vector, points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way, from start (custom_input.lua)
 --- @field drag {idx: integer, from: Vector, start: Vector}|nil  # a point (or tab step) dragged with the pencil: where it was, where the drag started (custom_input.lua)
+--- @field consumed Vector|nil           # where the last press selected another drawing: a pencil drag from there does nothing (custom_input.lua)
 --- @field trail {strokes: Vector[][], for_points: Vector[]}|nil  # the strokes drawn, kept on show while the freehand points are still for_points (draw.live_trail)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open

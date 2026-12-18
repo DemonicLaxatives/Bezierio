@@ -16,6 +16,11 @@
 --- In move mode (the move button), left click moves the curve's centre there and
 --- right click leaves move mode.
 ---
+--- Another drawing's curve under a left click is selected, when the click isn't on
+--- an own point, isn't where the picked point goes, and isn't the next step of a
+--- shape begun; shift + click never selects. A right click with nothing to unpick
+--- or remove lets go of the drawing: the next click starts a new one.
+---
 --- The pencil, a selection tool, is the pointer while the map setting allows it
 --- (bezierio-pencil) and the player hasn't chosen the pointer (curve_control.tool).
 --- Its clicks are the pointer's; a drag (alt-select too) that starts on a point,
@@ -23,7 +28,9 @@
 --- once the drag pauses), Esc puts it back. Freehand always has the pencil: drag
 --- to draw, the stroke replaces the drawing (simplified, curve.set_stroke); an
 --- alt-select drag (shift by default) adds it to the end of the drawing instead.
---- There its clicks only count in move mode. The engine sends the drag's cursor
+--- There its clicks only select another drawing or let go of this one (and count in
+--- move mode). A drag starting where a press selected a drawing does nothing. The
+--- engine sends the drag's cursor
 --- positions "best effort" (they may be dropped); the release always comes.
 local vect = require("scripts.vector_math")
 local curve_lib = require("scripts.curve.curve")
@@ -31,6 +38,8 @@ local tabs = require("scripts.curve.tabs")
 local curve_control = require("scripts.gui.curve_control")
 local state = require("scripts.state")
 local draw = require("scripts.draw")
+local drawings = require("scripts.drawings")
+local drawing_control = require("scripts.gui.drawing_control")
 
 local lib = {}
 
@@ -50,11 +59,42 @@ end
 local function pointer_player(e)
     local player = game.get_player(e.player_index)
     if not player or on_gui(e) or not curve_control.holds_pointer(player) then return nil end
-    if curve_control.holds_pencil(player) and state.curve(player.index).kind == "freehand"
-        and state.ui(player.index).pointer_mode ~= "move" then
-        return nil
-    end
     return player
+end
+
+--- Whether the pencil draws strokes now (Freehand): its clicks don't touch the points.
+--- @param player LuaPlayer
+--- @return boolean
+local function sketches(player)
+    return curve_control.holds_pencil(player) and state.curve(player.index).kind == "freehand"
+        and state.ui(player.index).pointer_mode ~= "move"
+end
+
+--- Drop the stroke being drawn (ui.stroke) and its trail.
+--- @param ui table
+--- @return Vector[]|nil points
+local function end_stroke(ui)
+    local stroke = ui.stroke
+    ui.stroke = nil
+    if not stroke then return nil end
+    for _, line in ipairs(stroke.lines) do if line.valid then line.destroy() end end
+    return stroke.points
+end
+
+--- Select the other drawing whose curve is under a click. The press is used up
+--- (ui.consumed): a drag from there, the mouse moved a little while clicking, must
+--- not draw a stroke over the drawing just selected, or move its points.
+--- @param player LuaPlayer
+--- @param position Vector
+--- @return boolean selected
+local function pick_drawing(player, position)
+    local d = drawings.hit(state.get(player.index), player.surface, position, lib.PICK_RADIUS)
+    if not d then return false end
+    local ui = state.ui(player.index)
+    end_stroke(ui) -- (its drag came before the press)
+    ui.consumed = { x = position.x, y = position.y }
+    drawing_control.select(player, d.id)
+    return true
 end
 
 --- @param e EventData.CustomInputEvent
@@ -64,6 +104,11 @@ function lib.on_pointer(e)
 
     local ui, curve = state.ui(player.index), state.curve(player.index)
     local position = e.cursor_position --[[@as Vector]]
+    ui.consumed = nil
+    if sketches(player) then
+        pick_drawing(player, position)
+        return
+    end
     if ui.pointer_mode == "move" then
         curve_lib.move_to(curve, position)
         state.request_point_redraw(player.index)
@@ -80,6 +125,8 @@ function lib.on_pointer(e)
             return
         end
         local step = ui.selected_point or tabs.next_step(curve)
+        -- (a shape begun asks for its next step first; one not begun doesn't)
+        if not ui.selected_point and not (step and ui.drawing) and pick_drawing(player, position) then return end
         if not (step and tabs.click(curve, step, position)) then return end
         state.request_point_redraw(player.index)
         curve_control.points_changed(player)
@@ -91,8 +138,8 @@ function lib.on_pointer(e)
     elseif ui.selected_point and curve_lib.active(curve)[ui.selected_point] then
         curve_lib.set_point(curve, ui.selected_point, position)
         curve_control.points_changed(player)
-    else
-        if not curve_lib.append(curve, position) then return end
+    elseif not pick_drawing(player, position) then
+        curve_lib.append(curve, position)
         curve_control.points_changed(player)
     end
 end
@@ -104,6 +151,8 @@ function lib.on_pointer_insert(e)
 
     local curve = state.curve(player.index)
     local position = e.cursor_position --[[@as Vector]]
+    state.ui(player.index).consumed = nil
+    if sketches(player) then return end
     if state.ui(player.index).pointer_mode == "move" or not curve_lib.is_spline(curve) then
         lib.on_pointer(e)
         return
@@ -132,22 +181,21 @@ function lib.on_pointer_remove(e)
     if tabs.active(curve) then
         -- (a definition's tab: the step under the cursor is unset, asked for again)
         local near = tabs.near(curve, e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
-        if near then
-            tabs.unset(curve, near)
-            state.request_point_redraw(player.index)
-            curve_control.points_changed(player)
-        end
+        if not near then return drawing_control.select(player, nil) end
+        tabs.unset(curve, near)
+        state.request_point_redraw(player.index)
+        curve_control.points_changed(player)
         return
     end
-    local near = curve_lib.point_near(curve, e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
-    if near then curve_control.remove_point(player, near) end
+    local near = not sketches(player) and curve_lib.point_near(curve, e.cursor_position --[[@as Vector]], lib.PICK_RADIUS)
+    if near then curve_control.remove_point(player, near) else drawing_control.select(player, nil) end
 end
 
 --- @param e EventData.CustomInputEvent
 --- @param step integer  # +1 next, -1 previous
 local function cycle(e, step)
     local player = pointer_player(e)
-    if not player then return end
+    if not player or sketches(player) then return end
     local selected = state.ui(player.index).selected_point
     local curve = state.curve(player.index)
     local def = tabs.active(curve)
@@ -176,7 +224,8 @@ end
 
 --- The player's ui (ui.stroke: the stroke being drawn; ui.drag: the point being
 --- dragged), if this is a pencil drag (select or alt-select) outside move mode,
---- the map setting allows the pencil and it is in hand (not put away since).
+--- the map setting allows the pencil, it is in hand (not put away since) and the
+--- press it started with wasn't used up (pick_drawing).
 --- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
 --- @return table|nil ui
 local function pencil_ui(e)
@@ -187,6 +236,7 @@ local function pencil_ui(e)
     if not (player and curve_control.holds_pencil(player)) then return nil end
     local ui = state.ui(e.player_index)
     if ui.pointer_mode == "move" then return nil end
+    if ui.consumed and vect.distance(ui.consumed, e.position --[[@as Vector]]) <= lib.PICK_RADIUS then return nil end
     return ui
 end
 
@@ -199,17 +249,6 @@ end
 local function same_drag(t, e)
     local start = t and t.start -- (nil too: a stroke saved by 0.3.0, before strokes had one)
     return start ~= nil and start.x == e.position.x and start.y == e.position.y
-end
-
---- Drop the stroke and its trail.
---- @param ui table
---- @return Vector[]|nil points
-local function end_stroke(ui)
-    local stroke = ui.stroke
-    ui.stroke = nil
-    if not stroke then return nil end
-    for _, line in ipairs(stroke.lines) do if line.valid then line.destroy() end end
-    return stroke.points
 end
 
 --- The stroke this event belongs to: the one under way, or (another drag's

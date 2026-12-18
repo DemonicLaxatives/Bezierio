@@ -2,10 +2,10 @@
 --- live (controller.presets[ui.preset_index]).
 ---
 --- A preset can be hidden from the main window's drop-down (`hidden`, the preset
---- manager's eye). The selected preset is never hidden, and at least one preset
---- is always shown: hiding the selected one selects the nearest shown one, the
---- last shown one can't be hidden, and a delete that leaves none shown shows the
---- one it selects. Export data leaves `hidden` out (it's about the list, not the
+--- manager's eye). The selected one stays selected (a drawing uses it) and is
+--- listed until another is. At least one preset is always shown: the last shown
+--- one can't be hidden, and a delete that leaves none shown shows the one it
+--- selects. Export data leaves `hidden` out (it's about the list, not the
 --- preset), so imports are shown.
 ---
 --- Export strings hold the layers as plain data: per layer the item, quality,
@@ -94,6 +94,18 @@ function lib.visible(controller)
     return out
 end
 
+--- Indices of the presets in the drop-down: the shown ones, and the selected one
+--- though it's hidden.
+--- @param controller Controller
+--- @return integer[]
+function lib.listed(controller)
+    local out = {}
+    for i, preset in ipairs(controller.presets) do
+        if not preset.hidden or i == controller.ui.preset_index then out[#out + 1] = i end
+    end
+    return out
+end
+
 --- The shown preset nearest `index`: itself, else the ones before it, else after.
 --- @param presets Preset[]
 --- @param index integer
@@ -117,26 +129,17 @@ function lib.can_hide(controller, index)
     return preset ~= nil and not preset.hidden and #lib.visible(controller) > 1
 end
 
---- Hide a preset from the drop-down, or show it again. Hiding the selected one
---- selects the nearest shown one.
+--- Hide a preset from the drop-down, or show it again.
 --- @param controller Controller
 --- @param index integer
 --- @param hidden boolean
---- @return boolean changed, boolean switched  # switched: another preset is selected
+--- @return boolean changed
 function lib.set_hidden(controller, index, hidden)
-    local presets = controller.presets
-    local preset = presets[index]
-    if not preset then return false, false end
-    if not hidden then
-        if not preset.hidden then return false, false end
-        preset.hidden = nil
-        return true, false
-    end
-    if not lib.can_hide(controller, index) then return false, false end
-    preset.hidden = true
-    if controller.ui.preset_index ~= index then return true, false end
-    controller.ui.preset_index = nearest_visible(presets, index) --[[@as integer]]
-    return true, true
+    local preset = controller.presets[index]
+    if not preset or (preset.hidden == true) == hidden then return false end
+    if hidden and not lib.can_hide(controller, index) then return false end
+    preset.hidden = hidden or nil
+    return true
 end
 
 --- Move a preset up (-1) or down (1) the list; the selection stays with it.

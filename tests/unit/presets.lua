@@ -68,16 +68,16 @@ c.presets[2].layers[0].radius = 7
 check(c.presets[1].layers[0].radius == 1, "the copy is independent")
 
 c = list("A", "B", "C")
-check(select(2, presets.set_hidden(c, 2, true)) == false and names(c) == "A,B*,C" and c.ui.preset_index == 1, "hide another: no switch")
-check(table.concat(presets.visible(c), ",") == "1,3", "visible indices")
+check(presets.set_hidden(c, 2, true) and names(c) == "A,B*,C" and c.ui.preset_index == 1, "hide another")
+check(not presets.set_hidden(c, 2, true) and not presets.set_hidden(c, 1, false), "nothing to change")
+check(table.concat(presets.visible(c), ",") == "1,3" and table.concat(presets.listed(c), ",") == "1,3", "visible indices")
 check(not presets.select(c, 2) and c.ui.preset_index == 1, "a hidden preset can't be selected")
-local changed, switched = presets.set_hidden(c, 1, true)
-check(changed and switched and c.ui.preset_index == 3 and names(c) == "A*,B*,C", "hide the selected: the nearest shown one after it")
+check(presets.set_hidden(c, 1, true) and c.ui.preset_index == 1 and names(c) == "A*,B*,C", "hide the selected: it stays selected (its drawing uses it)")
+check(table.concat(presets.visible(c), ",") == "3" and table.concat(presets.listed(c), ",") == "1,3", "... and listed")
 check(not presets.can_hide(c, 3) and not presets.set_hidden(c, 3, true) and names(c) == "A*,B*,C", "the last shown one can't be hidden")
 check(presets.set_hidden(c, 2, false) and names(c) == "A*,B,C", "shown again")
-changed, switched = presets.set_hidden(c, 3, true)
-check(switched and c.ui.preset_index == 2, "hide the selected: the nearest shown one before it first")
-check(presets.copy(c, 1) and names(c) == "A*,A 2,B,C*" and c.ui.preset_index == 3, "a copy of a hidden preset is shown")
+check(presets.select(c, 3) and table.concat(presets.listed(c), ",") == "2,3", "another selected: a hidden one isn't listed any more")
+check(presets.copy(c, 1) and names(c) == "A*,A 2,B,C" and c.ui.preset_index == 4, "a copy of a hidden preset is shown")
 
 c = list("A", "B", "C", "D")
 c.presets[3].hidden, c.ui.preset_index = true, 4

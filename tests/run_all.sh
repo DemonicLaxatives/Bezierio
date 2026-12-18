@@ -23,7 +23,7 @@ run() {
 }
 
 echo "== game"
-for s in smoke points layers build types paths feeds rails; do run "$s" "$DIR/run.sh" "$s"; done
+for s in smoke points drawings layers build types paths feeds rails; do run "$s" "$DIR/run.sh" "$s"; done
 run "build (space-age, quality, elevated-rails)" "$DIR/run.sh" build space-age quality elevated-rails
 run "types (space-age, quality, elevated-rails)" "$DIR/run.sh" types space-age quality elevated-rails
 run "rails (space-age, quality, elevated-rails)" "$DIR/run.sh" rails space-age quality elevated-rails

@@ -54,7 +54,7 @@ end
 --- @param step integer
 local function step_preset(e, step)
     local controller = state.get(e.player_index)
-    local shown = presets.visible(controller)
+    local shown = presets.listed(controller)
     local at = 1
     for k, index in ipairs(shown) do
         if index == controller.ui.preset_index then at = k end

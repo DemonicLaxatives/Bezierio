@@ -2,9 +2,11 @@
 --- delete, export and import layer stacks, and the preset manager window's
 --- actions (gui/preset_manager.lua builds it): select, reorder, hide, rename,
 --- copy and delete any preset, every shown preset to a blueprint book and presets
---- back from one. The drop-down lists the shown presets only. The export window
+--- back from one. The drop-down lists the shown presets (and the selected one). A
+--- preset another drawing uses can't be deleted. The export window
 --- also makes a blueprint of the preset, like the book's; the import button imports
 --- straight away while the player holds such a blueprint (or book).
+local drawings = require("scripts.drawings")
 local presets = require("scripts.presets")
 local preset_book = require("scripts.preset_book")
 local preset_manager = require("scripts.gui.preset_manager")
@@ -59,7 +61,7 @@ local function fill_bar(frame, player)
         field.select_all()
     else
         local names, selected = {}, 0
-        for k, i in ipairs(presets.visible(controller)) do
+        for k, i in ipairs(presets.listed(controller)) do
             names[k] = controller.presets[i].name
             if i == ui.preset_index then selected = k end
         end
@@ -83,8 +85,8 @@ local function fill_bar(frame, player)
     tool_button(bar, "preset_rename", "utility/rename_icon", "preset-rename", "toggle_rename",
         { auto_toggle = true, toggled = mode == "rename" })
     tool_button(bar, "preset_copy", "utility/copy", "preset-copy", "copy")
-    tool_button(bar, "preset_delete", "utility/trash", #controller.presets > 1 and "preset-delete" or "preset-delete-last",
-        "delete", { enabled = #controller.presets > 1 })
+    local kept = drawings.keeps_preset(controller, ui.preset_index)
+    tool_button(bar, "preset_delete", "utility/trash", "preset-delete" .. (kept and "-" .. kept or ""), "delete", { enabled = kept == nil })
     -- (export / import: the import / export window; pressed while it shows them)
     local open = string_window.get(player)
     local open_mode = open and open.tags.kind == "preset" and open.tags.mode
@@ -139,7 +141,7 @@ end
 lib["switch"] = function(e)
     local player = game.get_player(e.player_index)
     local controller = state.get(e.player_index)
-    local index = presets.visible(controller)[e.element.selected_index]
+    local index = presets.listed(controller)[e.element.selected_index]
     if player and index and presets.select(controller, index) then
         preset_changed(player)
     end
@@ -213,8 +215,9 @@ end
 
 --- @param e EventData.on_gui_click
 lib["delete"] = function(e)
-    local player = game.get_player(e.player_index)
-    if player and presets.delete(state.get(e.player_index)) then preset_changed(player) end
+    local player, controller = game.get_player(e.player_index), state.get(e.player_index)
+    if not player or drawings.keeps_preset(controller, controller.ui.preset_index) then return end
+    if presets.delete(controller) then preset_changed(player) end
 end
 
 --- Add a preset from an export string and select it.
@@ -303,8 +306,8 @@ lib["manager_visible"] = function(e)
     local controller = state.get(e.player_index)
     local idx = e.element.tags.idx --[[@as integer]]
     local preset = controller.presets[idx]
-    local _, switched = presets.set_hidden(controller, idx, not (preset and preset.hidden))
-    if switched then preset_changed(player) else lib.refresh(player) end
+    presets.set_hidden(controller, idx, not (preset and preset.hidden))
+    lib.refresh(player)
 end
 
 --- Preset manager: the rename button shows a name field in its row (again: hides it).
@@ -347,8 +350,8 @@ lib["manager_delete"] = function(e)
     local player = game.get_player(e.player_index)
     if not player then return end
     local controller = state.get(e.player_index)
-    local before = controller.presets[controller.ui.preset_index]
-    if not presets.delete(controller, e.element.tags.idx --[[@as integer]]) then return end
+    local before, idx = controller.presets[controller.ui.preset_index], e.element.tags.idx --[[@as integer]]
+    if drawings.keeps_preset(controller, idx) or not presets.delete(controller, idx) then return end
     controller.ui.manager_rename = nil
     if controller.presets[controller.ui.preset_index] ~= before then preset_changed(player) else lib.refresh(player) end
 end

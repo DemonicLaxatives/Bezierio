@@ -9,6 +9,7 @@
 --- preset_manager_name_<i> while renaming), preset_manager_up_<i>, _down_<i>,
 --- _visible_<i>, _rename_<i>, _copy_<i>, _delete_<i>; preset_manager_new,
 --- preset_book_export, preset_book_import.
+local drawings = require("scripts.drawings")
 local presets = require("scripts.presets")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
@@ -57,6 +58,7 @@ local function fill_list(pane, player)
     local ui = controller.ui
     local list = controller.presets
     local full = #list >= presets.MAX_PRESETS
+    local used = drawings.used_presets(controller)
     local grid = pane.add { type = "table", name = "preset_manager_table", column_count = 7, style = "bezierio_striped_table" }
     grid.style.vertical_align = "center"
     grid.style.horizontally_stretchable = true
@@ -104,8 +106,9 @@ local function fill_list(pane, player)
             { auto_toggle = true, toggled = ui.manager_rename == i })
         tool(grid, "preset_manager_copy_" .. i, "utility/copy", { full and "tooltip.preset-copy-full" or "tooltip.preset-copy" },
             "manager_copy", i, { enabled = not full })
-        tool(grid, "preset_manager_delete_" .. i, "utility/trash", { #list > 1 and "tooltip.preset-delete" or "tooltip.preset-delete-last" },
-            "manager_delete", i, { enabled = #list > 1 })
+        local kept = drawings.keeps_preset(controller, i, used)
+        tool(grid, "preset_manager_delete_" .. i, "utility/trash", { "tooltip.preset-delete" .. (kept and "-" .. kept or "") },
+            "manager_delete", i, { enabled = kept == nil })
     end
 end
 
