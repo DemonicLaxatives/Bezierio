@@ -2,6 +2,9 @@
 --- letting go of it, the Draw and Preview toggles of any drawing or folder, and the
 --- drawing manager's actions (group = "drawing"; gui/drawing_manager.lua builds it).
 local drawings = require("scripts.drawings")
+local export_string = require("scripts.export_string")
+local presets = require("scripts.presets")
+local preset_book = require("scripts.preset_book")
 local draw = require("scripts.draw")
 local highlight = require("scripts.highlight")
 local state = require("scripts.state")
@@ -116,6 +119,9 @@ end)
 action("mark", function(player, controller, id)
     local node = controller.nodes[id]
     drawings.mark(controller, id)
+    -- (the string shown for another row)
+    local open = string_window.get(player)
+    if open and open.tags.kind == "drawing" then string_window.close_window(player) end
     if not node.children and (node --[[@as Drawing]]).surface == player.surface then lib.select(player, id) end
     drawing_manager.sync(player)
 end)
@@ -199,6 +205,48 @@ action("delete", function(player, controller, id)
     for _, gone in ipairs(drawings.delete(controller, id) or {}) do draw.forget(player, gone) end
     preset_control.refresh(player) -- (its preset may be deleted now)
     drawing_manager.refresh(player)
+end)
+
+-- Export and import: the marked row with everything in it, into the marked folder ------
+
+action("toggle_export", function(player) string_window.toggle(player, "drawing", "export") end)
+action("toggle_import", function(player) string_window.toggle(player, "drawing", "import") end)
+
+--- Add the drawings in export data, on the player's surface.
+--- @param player LuaPlayer
+--- @param controller Controller
+--- @param data any
+--- @return boolean ok  # (otherwise the player was told why)
+local function load(player, controller, data)
+    local ids, result = drawings.from_data(controller, data, player.surface, presets.make_layer)
+    if not ids then
+        player.print({ "bezierio-message.drawing-" .. result })
+        return false
+    end
+    if #result > 0 then
+        player.print({ "bezierio-message.preset-missing-items", table.concat(result --[[@as string[] ]], ", ") })
+    end
+    local count = 0
+    for _, id in ipairs(ids) do count = count + drawings.count(controller, id) end
+    added(player, controller, ids)
+    player.print({ "bezierio-message.drawing-imported", count })
+    return true
+end
+
+--- The import window's button: the pasted string.
+action("import", function(player, controller)
+    local box = window.find(player, "drawing_import_text")
+    if box and load(player, controller, export_string.decode(box.text)) then string_window.close_window(player) end
+end)
+
+--- A blueprint book, in the cursor once it's made (jobs.lua: work.book).
+action("export_book", function(_, controller, id)
+    preset_book.start(controller, preset_book.new_drawings_job(controller, id))
+end)
+
+action("import_book", function(player, controller)
+    local data, err = preset_book.read_drawings(player)
+    if data then load(player, controller, data) else player.print({ "bezierio-message." .. err }) end
 end)
 
 return lib

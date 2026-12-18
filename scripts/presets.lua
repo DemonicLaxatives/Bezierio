@@ -316,7 +316,7 @@ end
 --- A layer for an item as the GUI picker makes it, or nil if the item is gone or
 --- doesn't place anything Bézierio can build.
 --- @type LayerMaker
-local function make_layer(idx, item, quality)
+function lib.make_layer(idx, item, quality)
     local prototype = prototypes.item[item]
     if not prototype or not (prototype.place_result or prototype.place_as_tile_result) then return nil end
     if not prototypes.quality[quality] then quality = "normal" end
@@ -332,7 +332,7 @@ function lib.builtin()
     local out = {}
     for _, text in ipairs(builtin_strings) do
         local json = helpers.decode_string(text)
-        local preset = json and lib.from_data(helpers.json_to_table(json), make_layer)
+        local preset = json and lib.from_data(helpers.json_to_table(json), lib.make_layer)
         if preset then out[#out + 1] = preset end
     end
     return out
@@ -344,7 +344,7 @@ end
 --- @return boolean ok, string[]|string missing_or_error  # error: a locale key suffix
 function lib.import(controller, text)
     if #controller.presets >= lib.MAX_PRESETS then return false, "too-many" end
-    local preset, missing = lib.from_data(export_string.decode(text), make_layer)
+    local preset, missing = lib.from_data(export_string.decode(text), lib.make_layer)
     if not preset then return false, missing end
     preset.name = lib.unique_name(controller.presets, preset.name)
     table.insert(controller.presets, preset)

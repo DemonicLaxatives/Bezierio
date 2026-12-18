@@ -239,6 +239,8 @@ function lib.on_configuration_changed()
     storage.item_filter = nil -- (kept in storage before schema 9; now derived on use)
     for _, controller in pairs(storage.controllers) do
         for _, preset in pairs(controller.presets) do lib.refresh_layers(preset.layers) end
+        local book = controller.work and controller.work.book
+        if book and book.items and book.items.valid then book.items.destroy() end -- (blueprints made for it)
         controller.work = lib.new_work()
         controller.redraw_points = true
         controller.queue = {}

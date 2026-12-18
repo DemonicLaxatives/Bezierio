@@ -190,7 +190,7 @@ lib["export_blueprint"] = function(e)
     local controller = state.get(e.player_index)
     -- (a book export still being made shares work.book: let it finish)
     if controller.work.book and not controller.work.book.single then return end
-    controller.work.book = preset_book.new_job(controller, true)
+    preset_book.start(controller, preset_book.new_job(controller, true))
 end
 
 --- @param e EventData.on_gui_confirmed
@@ -242,7 +242,7 @@ end
 --- @param e EventData.on_gui_click
 lib["export_book"] = function(e)
     local controller = state.get(e.player_index)
-    controller.work.book = preset_book.new_job(controller)
+    preset_book.start(controller, preset_book.new_job(controller))
 end
 
 --- Say how adding the held book's (or blueprint's) presets went.

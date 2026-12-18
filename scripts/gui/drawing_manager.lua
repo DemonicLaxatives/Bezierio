@@ -11,7 +11,9 @@
 --- drawing_arrow_<id> (folders) and drawing_label_<id> (or drawing_name_<id> while
 --- renaming), drawing_draw_<id>, drawing_preview_<id>; drawing_new,
 --- drawing_new_folder, drawing_up, drawing_down, drawing_rename, drawing_copy,
---- drawing_delete, drawing_delete_confirm (the question).
+--- drawing_delete, drawing_export, drawing_import (strings: string_window.lua),
+--- drawing_book_export, drawing_book_import (preset_book.lua),
+--- drawing_delete_confirm (the question).
 local drawings = require("scripts.drawings")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
@@ -148,6 +150,10 @@ local function show_buttons(player, controller)
         local button = window.find(player, "drawing_" .. name)
         if button then button.enabled = movable end
     end
+    for _, name in ipairs({ "drawing_export", "drawing_book_export" }) do
+        local button = window.find(player, name)
+        if button then button.enabled = movable or #controller.nodes[drawings.ROOT].children > 0 end
+    end
     local rename = window.find(player, "drawing_rename")
     if rename then rename.toggled = ui.drawing_rename ~= nil end
     local question = window.find(player, "drawing_delete_confirm")
@@ -252,6 +258,19 @@ function lib.open(player)
     tool(bottom, "drawing_rename", "utility/rename_icon", { "tooltip.drawing-rename" }, { action = "toggle_rename" }, { auto_toggle = true })
     tool(bottom, "drawing_copy", "utility/copy", { "tooltip.drawing-copy" }, { action = "copy" })
     tool(bottom, "drawing_delete", "utility/trash", { "tooltip.drawing-delete" }, { action = "delete" })
+    bottom.add({ type = "empty-widget" }).style.horizontally_stretchable = true
+    tool(bottom, "drawing_export", "utility/export", { "tooltip.drawing-export" }, { action = "toggle_export" }, { auto_toggle = true })
+    tool(bottom, "drawing_import", "utility/import", { "tooltip.drawing-import" }, { action = "toggle_import" }, { auto_toggle = true })
+
+    local books = content.add { type = "flow", direction = "horizontal" }
+    books.style.top_margin = 4
+    for _, io in ipairs({ "export", "import" }) do
+        local button = books.add {
+            type = "button", name = "drawing_book_" .. io, caption = { "button.drawing-book-" .. io },
+            tooltip = { "tooltip.drawing-book-" .. io }, tags = { group = "drawing", action = io .. "_book" },
+        }
+        button.style.horizontally_stretchable = true
+    end
 
     -- (to the right of the main window, where the preset manager isn't)
     local main, scale = window.get(player), player.display_scale

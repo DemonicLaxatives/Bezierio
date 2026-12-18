@@ -516,7 +516,7 @@ function lib.from_data(controller, data, surface, make_layer)
     local found, added, missing, seen = {}, {}, {}, {}
     for i, entry in ipairs(type(data.presets) == "table" and data.presets or {}) do
         local preset, absent = presets_lib.from_data(entry, make_layer)
-        if not preset then return nil, absent end
+        if not preset then return nil, absent == "unknown-version" and absent or "not-drawings" end
         for _, name in ipairs(absent --[[@as string[] ]]) do
             if not seen[name] then seen[name], missing[#missing + 1] = true, name end
         end

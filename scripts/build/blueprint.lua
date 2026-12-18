@@ -12,8 +12,8 @@
 --- on an even tile and its size even (up to a tile more each way).
 ---
 --- `step_collect` runs the stages before writing (for data not meant for the
---- cursor), and `fill` writes the result into any blueprint item (the preset
---- book: preset_book.lua).
+--- cursor), and `fill` writes the result into any blueprint item (the preset and
+--- drawing books: preset_book.lua).
 local wires = require("scripts.build.wires")
 local insert_plan = require("scripts.build.insert_plan")
 
@@ -225,7 +225,7 @@ end
 
 --- Write collected data into a blueprint item (the cursor's, a book's, ...).
 --- @param stack LuaItemStack
---- @param job BlueprintJob|PresetBookSlice  # collected (stage "write" or later); snapping needs a job's size and origin
+--- @param job BlueprintJob  # collected (stage "write" or later)
 --- @param snap boolean  # absolute snapping onto where the plan lies
 function lib.fill(stack, job, snap)
     stack.set_blueprint_entities(job.entities, false)

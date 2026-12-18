@@ -1,5 +1,5 @@
---- The import / export window (group = "strings"): a curve or preset string to
---- copy, or a box to paste one into. One at a time: opening another replaces it.
+--- The import / export window (group = "strings"): a curve, preset or drawings
+--- string to copy, or a box to paste one into. One at a time: opening another replaces it.
 --- It becomes the opened GUI, so Esc closes it; the main window stays usable.
 ---
 --- Exports are encoded strings, or plain JSON with the string_raw checkbox (kept
@@ -10,8 +10,10 @@
 ---
 --- Element names: curve_string / preset_string and string_raw (export),
 --- curve_import_text / preset_import_text and curve_import_confirm /
---- preset_import_confirm (import, run by the curve and preset groups).
+--- preset_import_confirm (import, run by the curve and preset groups); for the
+--- drawings, drawing_... (the drawing manager's marked row, with everything in it).
 local curve_lib = require("scripts.curve.curve")
+local drawings = require("scripts.drawings")
 local export_string = require("scripts.export_string")
 local presets = require("scripts.presets")
 local state = require("scripts.state")
@@ -21,7 +23,7 @@ local lib = {}
 
 lib.NAME = "bezierio_string_window"
 
---- @alias StringKind "curve"|"preset"
+--- @alias StringKind "curve"|"preset"|"drawing"
 --- @alias StringMode "export"|"import"
 
 --- @param player LuaPlayer
@@ -35,7 +37,7 @@ end
 local function sync_buttons(player)
     local frame = lib.get(player)
     local open = frame and frame.tags.kind .. "_" .. frame.tags.mode
-    for _, name in ipairs({ "curve_export", "curve_import", "preset_export", "preset_import" }) do
+    for _, name in ipairs({ "curve_export", "curve_import", "preset_export", "preset_import", "drawing_export", "drawing_import" }) do
         local button = window.find(player, name)
         if button then button.toggled = name == open end
     end
@@ -50,6 +52,9 @@ local function string_for(player, kind)
     local raw = controller.ui.export_raw == true
     if kind == "curve" then
         return export_string.encode(curve_lib.to_data(state.curve(player.index)), raw)
+    end
+    if kind == "drawing" then
+        return export_string.encode(drawings.to_data(controller, controller.ui.node or drawings.ROOT), raw)
     end
     return presets.export(controller.presets[controller.ui.preset_index], raw)
 end

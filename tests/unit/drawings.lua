@@ -250,7 +250,7 @@ do
     refused(function(d) d.nodes = {} end, "not-drawings", "nothing in it")
     refused(function(d) d.nodes = { 5 } end, "not-drawings", "a node that's a number")
     refused(function(d) d.presets = nil end, "not-drawings", "no presets")
-    refused(function(d) d.presets[1] = { format = "x" } end, "not-a-preset", "a broken preset")
+    refused(function(d) d.presets[1] = { format = "x" } end, "not-drawings", "a broken preset")
     refused(function(d) d.nodes[2].preset = 9 end, "not-drawings", "a preset that isn't there")
     refused(function(d) d.nodes[2].curve = nil end, "not-drawings", "no curve")
     refused(function(d) d.nodes[2].curve.version = 99 end, "unknown-version", "a curve of a later version")

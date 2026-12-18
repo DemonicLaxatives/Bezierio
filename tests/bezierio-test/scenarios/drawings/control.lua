@@ -422,4 +422,110 @@ step("... no objects left", function()
   for _, o in pairs(storage.old) do check(not o.valid, "destroyed") end
 end)
 
+-- Import and export --------------------------------------------------------------------
+
+step("export a folder as a string, and back in", function(player)
+  dev("click", P, "drawing_manager_button")
+  dev("click", P, "drawing_label_" .. storage.folder)
+  dev("click", P, "drawing_export")
+  local text = el(player, "drawing_string").text
+  local data = helpers.json_to_table(helpers.decode_string(text) --[[@as string]])
+  check(data and data.format == "bezierio-drawings" and data.nodes[1].name == "North" and #data.nodes[1].children == 2 and #data.presets == 1,
+    "the folder, its drawings and their preset")
+  dev("click", P, "drawing_label_1")
+  check(not player.gui.screen.bezierio_string_window, "another row marked: the string closed")
+  dev("click", P, "drawing_import")
+  el(player, "drawing_import_text").text = "nonsense"
+  dev("click", P, "drawing_import_confirm")
+  check(player.gui.screen.bezierio_string_window, "nonsense: still open")
+  local presets = #controller().presets
+  el(player, "drawing_import_text").text = text
+  dev("click", P, "drawing_import_confirm")
+  local f = node(ui().node)
+  check(not player.gui.screen.bezierio_string_window and f.name == "North 2" and f.parent == 1 and #f.children == 2, "imported, marked")
+  check(#controller().presets == presets and node(f.children[1]).preset.name == "Preset", "with the preset the player has")
+  storage.imported = f.id
+end, "idle")
+
+step("... drawn, then exported to a blueprint book", function(player)
+  local inside = node(storage.imported).children
+  local curve, preview = drawn(inside[1])
+  check(curve > 0 and preview > 0, "drawn like the original")
+  -- a folder in it with a drawing that lays only tiles, one that builds nothing, one not begun
+  dev("click", P, "drawing_new_folder")
+  dev("set_text", P, "drawing_name_" .. ui().node, "Inner")
+  dev("click", P, "pointer_button")
+  dev("click", P, "drawing_new")
+  dev("select", P, "curve_kind", 1)
+  dev("click", P, "preset_new")
+  dev("click", P, "layer_select_0")
+  dev("set_elem", P, "layer_type", { name = "stone-brick", quality = "normal" })
+  dev("click", P, "layer_ok")
+  line(-60, 33, -40, 33)
+  storage.path = ui().drawing
+  dev("click", P, "drawing_new")
+  dev("click", P, "preset_new")
+  line(-60, 44, -40, 44)
+  dev("click", P, "drawing_label_" .. storage.imported)
+  dev("click", P, "drawing_book_export")
+  check(controller().work.book, "made over the next ticks")
+end, "idle")
+
+step("... folders as books in it, blueprints of all they build", function(player)
+  local book = player.cursor_stack
+  check(book.valid_for_read and book.is_blueprint_book and book.label == "North 2", "in the cursor, named after the folder")
+  local inv = book.get_inventory(defines.inventory.item_main) --[[@as LuaInventory]]
+  local out = {}
+  for i = 1, #inv do if inv[i].valid_for_read then out[#out + 1] = inv[i] end end
+  check(#out == 3 and out[1].is_blueprint and out[1].label == "Drawing 2" and out[2].label == "Far wall" and out[3].is_blueprint_book and out[3].label == "Inner", "two blueprints and a book")
+  local bp = out[1]
+  check(bp.blueprint_absolute_snapping and bp.get_blueprint_entity_count() > 5, "everything it builds, snapping onto where it is")
+  local nested = out[3].get_inventory(defines.inventory.item_main) --[[@as LuaInventory]]
+  check(nested[1].valid_for_read and (#nested == 1 or not nested[2].valid_for_read), "what builds nothing left out")
+  check(#nested[1].get_blueprint_tiles() > 10 and nested[1].get_blueprint_entity_tag(1, "bezierio").curve, "tiles, a carrier for the curve")
+  check(controller().work.book == nil, "done")
+  -- and back in, at the top
+  dev("click", P, "drawing_label_1")
+  local presets = #controller().presets
+  dev("click", P, "drawing_book_import")
+  local f = node(ui().node)
+  check(f.name == "North 2 2" and f.parent == 1 and #f.children == 3 and #controller().presets == presets, "the folder again, no new presets")
+  local inner = node(f.children[3])
+  check(inner.name == "Inner" and #inner.children == 1 and node(inner.children[1]).preset.layers[0].type == "tile", "the folder in it, its drawing")
+  local a, b = node(node(storage.imported).children[1]).curve, node(f.children[1]).curve
+  check(serpent.line(a.points) == serpent.line(b.points) and node(f.children[1]).surface == player.surface, "the same curve, here")
+  storage.back = f.id
+end, "idle")
+
+step("... everything, and a single drawing", function(player)
+  player.clear_cursor()
+  dev("click", P, "drawing_label_" .. storage.back)
+  dev("click", P, "drawing_delete")
+  dev("click", P, "drawing_delete")
+  dev("click", P, "drawing_label_" .. storage.first)
+  dev("click", P, "drawing_book_export")
+end, "idle")
+
+step("... come back without a folder of their own", function(player)
+  check(player.cursor_stack.label == "Bézierio drawings", "one drawing: a book for no folder")
+  local count = #node(1).children
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_book_import")
+  check(#node(1).children == count + 1 and ui().drawing and node(ui().drawing).name == "Drawing 1 2", "imported beside the others, selected")
+  dev("click", P, "drawing_delete")
+  dev("click", P, "drawing_book_export")
+end, "idle")
+
+step("... nothing held, or nothing in it", function(player)
+  local count = #node(1).children
+  dev("click", P, "drawing_book_import")
+  check(#node(1).children == 2 * count, "all of them: " .. #node(1).children .. ", " .. count .. " before")
+  player.clear_cursor()
+  dev("click", P, "drawing_book_import")
+  player.cursor_stack.set_stack { name = "blueprint", count = 1 }
+  dev("click", P, "drawing_book_import")
+  check(#node(1).children == 2 * count, "nothing to import")
+  player.clear_cursor()
+end, "idle")
+
 flow.run("drawings")
