@@ -1,12 +1,14 @@
---- The curve panel (group = "curve"): pointer button, curve kind (spline or one of
---- the shapes), closed-loop toggle, reverse, move, clear, and the spline's point
---- list or the shape's definition tabs.
+--- The curve panel (group = "curve"): the selected drawing's name and the drawing
+--- manager's button, pointer button, curve kind (spline or one of the shapes),
+--- closed-loop toggle, reverse, move, clear, and the spline's point list or the
+--- shape's definition tabs.
 local curve_lib = require("scripts.curve.curve")
 local definitions = require("scripts.curve.definitions")
 local tabs = require("scripts.curve.tabs")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local string_window = require("scripts.gui.string_window")
+local drawing_manager = require("scripts.gui.drawing_manager")
 local export_string = require("scripts.export_string")
 
 local lib = {}
@@ -100,9 +102,20 @@ local function show_kind(player)
     if reverse then reverse.toggled = curve_lib.is_reversed(curve) end
 end
 
+--- Show the selected drawing's name (none: the next one, not named yet).
+--- @param player LuaPlayer
+function lib.show_name(player)
+    local label = window.find(player, "drawing_name")
+    if not label then return end
+    local d = state.drawing(player.index)
+    label.caption = d.id and d.name or { "label.drawing-none" }
+    label.style.font_color = d.id and { 1, 1, 1 } or { 0.55, 0.55, 0.55 }
+end
+
 --- Show the selected drawing's curve (another one was selected).
 --- @param player LuaPlayer
 function lib.refresh(player)
+    lib.show_name(player)
     show_kind(player)
     local move = window.find(player, "move_curve")
     if move then move.toggled = state.ui(player.index).pointer_mode == "move" end
@@ -532,7 +545,24 @@ function lib.add(parent, player)
     frame.style.horizontally_stretchable = true
 
     local title = frame.add { type = "flow", name = "curve_title", direction = "horizontal" }
+    title.style.vertical_align = "center"
+    title.style.horizontal_spacing = 8
     title.add { type = "label", caption = { "label.section-curve" }, style = "caption_label" }
+    local name = title.add { type = "label", name = "drawing_name", tooltip = { "tooltip.drawing-selected" } }
+    name.style.horizontally_stretchable = true
+    name.style.horizontally_squashable = true
+    if not narrow then
+        title.add {
+            type = "sprite-button",
+            name = "drawing_manager_button",
+            sprite = "utility/list_view",
+            tooltip = { "tooltip.drawing-manager" },
+            tags = { group = "drawing", action = "toggle_manager" },
+            auto_toggle = true,
+            toggled = drawing_manager.get(player) ~= nil,
+            style = "tool_button",
+        }
+    end
 
     -- Tools: one row, or two in the narrow window (curve export / import only wide).
     local header = frame.add { type = "flow", name = "curve_header", direction = "horizontal" }
@@ -620,6 +650,7 @@ function lib.add(parent, player)
     local area = frame.add { type = "flow", name = "definition_area", direction = "vertical" }
     area.style.horizontally_stretchable = true
     fill_area(area, player.index)
+    lib.show_name(player)
     return frame
 end
 
@@ -683,11 +714,21 @@ function lib.sync_pointer_button(player)
     if button then button.toggled = lib.holds_pointer(player) end
 end
 
+--- The curve changed: plan again. A new drawing, joined to the tree by its first
+--- point, is shown in the window and the drawing manager.
+--- @param player LuaPlayer
+local function changed(player)
+    if not state.changed(player.index) then return end
+    lib.show_name(player)
+    drawing_manager.refresh(player)
+    drawing_manager.sync(player)
+end
+
 --- The curve changed: plan again and show the new point list.
 --- @param player LuaPlayer
 function lib.points_changed(player)
     lib.sync_tool(player) -- (the kind may have changed: a pick, an import)
-    state.changed(player.index)
+    changed(player)
     lib.refresh_points(player)
 end
 
@@ -747,7 +788,7 @@ lib["set_param"] = function(e)
         tabs.set(curve, name, tonumber(element.text))
     end
     state.request_point_redraw(e.player_index)
-    state.changed(e.player_index)
+    changed(player)
     if slider then
         sync_definition(player, slider)
     else
@@ -818,6 +859,7 @@ lib["kind"] = function(e)
     show_kind(player)
     state.request_point_redraw(e.player_index)
     lib.points_changed(player)
+    drawing_manager.refresh(player) -- (its row says the kind)
 end
 
 --- The map setting allowing the pencil changed: Freehand leaves (the curve goes to

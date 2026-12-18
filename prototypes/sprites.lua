@@ -34,6 +34,15 @@ local sprites = {
   cursor_icon("bezierio-force-build", "cursor-ghost.png", { r = 1, g = 0.85, b = 0.3 }),
   cursor_icon("bezierio-super-force-build", "cursor-super-force-ghost.png"),
   {
+    -- The drawing manager's new folder button.
+    type = "sprite",
+    name = "bezierio-new-folder",
+    filename = "__Bezierio__/graphics/icons/new-folder.png",
+    size = 32,
+    scale = 0.5,
+    flags = { "gui-icon" },
+  },
+  {
     type = "sprite",
     name = "bezierio-reverse",
     filename = "__Bezierio__/graphics/icons/reverse.png",

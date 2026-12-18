@@ -1,5 +1,5 @@
 --- Finding things in Bézierio's windows (the main window, the settings window, the
---- layer settings window, the import / export window, the preset manager). Element names are unique across them, so code (and
+--- layer settings window, the import / export window, the preset and drawing managers). Element names are unique across them, so code (and
 --- tests) can find elements by name regardless of layout.
 local lib = {}
 
@@ -23,7 +23,7 @@ end
 lib.find_in = find_in
 
 --- The windows, searched in this order.
-lib.WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window" }
+lib.WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window", "bezierio_drawing_window" }
 
 --- Elements found before, per player (not saved: names are unique, so a valid
 --- element of that name is the one; results never depend on this).

@@ -11,6 +11,7 @@ local view_settings = require("scripts.gui.view_settings")
 local preset_control = require("scripts.gui.preset_control")
 local string_window = require("scripts.gui.string_window")
 local preset_manager = require("scripts.gui.preset_manager")
+local drawing_manager = require("scripts.gui.drawing_manager")
 local state = require("scripts.state")
 
 local lib = {}
@@ -115,6 +116,7 @@ local function rebuild(player)
     view_settings.close_window(player)
     string_window.close_window(player)
     preset_manager.close_window(player)
+    drawing_manager.close_window(player)
     local window = player.gui.screen.bezierio_window
     local location = window and window.location
     if window then window.destroy() end
@@ -129,6 +131,7 @@ lib["close"] = function(e)
         view_settings.close_window(player)
         string_window.close_window(player)
         preset_manager.close_window(player)
+        drawing_manager.close_window(player)
         player.gui.screen.bezierio_window.destroy()
     end
 end

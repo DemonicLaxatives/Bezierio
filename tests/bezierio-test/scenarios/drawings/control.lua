@@ -212,4 +212,144 @@ step("... the drawing stays in the list", function(player)
   dev("click", P, "settings_button")
 end, "idle")
 
+-- The manager ------------------------------------------------------------------------
+
+--- The manager's rows, top to bottom: names set in by level, * the marked one,
+--- ! the selected one.
+local function rows(player)
+  local out = {}
+  for _, child in pairs(el(player, "drawing_manager_table").children) do
+    local id = child.name:match("^drawing_row_(%d+)$")
+    local label = id and child["drawing_label_" .. id]
+    if label then
+      local level = math.floor(child.style.left_padding / 14)
+      out[#out + 1] = string.rep(">", level) .. (type(label.caption) == "table" and "All" or label.caption)
+        .. (label.toggled and "*" or "") .. (tonumber(id) == ui().drawing and "!" or "")
+    end
+  end
+  return (table.concat(out, " "):gsub("Drawing ", "D"))
+end
+local function shows(player, want, what)
+  local got = rows(player)
+  check(got == want, what .. ": " .. got .. " (not " .. want .. ")")
+end
+
+step("manager: a row per drawing, a click selects", function(player)
+  dev("click", P, "settings_button")
+  check(not player.gui.screen.bezierio_drawing_window, "closed at first")
+  dev("click", P, "drawing_manager_button")
+  check(player.gui.screen.bezierio_drawing_window and el(player, "drawing_manager_button").toggled, "open")
+  shows(player, "All >>D1 >>D2 >>D3 >>D4 >>D5 >>D6 >>D7*", "every drawing")
+  dev("click", P, "drawing_label_" .. storage.first)
+  check(ui().drawing == storage.first and layers()[0].name == "stone-wall", "a row clicked: selected")
+  shows(player, "All >>D1*! >>D2 >>D3 >>D4 >>D5 >>D6 >>D7", "marked")
+  check(el(player, "drawing_name").caption == "Drawing 1", "named in the main window")
+  dev("click", P, "drawing_label_" .. storage.away)
+  check(ui().drawing == storage.first and ui().node == storage.away, "one whose surface is gone is only marked")
+  dev("click", P, "pointer_button")
+  dev("pointer", P, { x = 30, y = 20 })
+  shows(player, "All >>D1 >>D2*! >>D3 >>D4 >>D5 >>D6 >>D7", "selected in the world: its row marked")
+end, "idle")
+
+step("manager: folders, moving and renaming", function(player)
+  dev("click", P, "drawing_new_folder")
+  local f = ui().node
+  check(el(player, "drawing_name_" .. f) and ui().drawing == storage.second, "a new folder, its name to be typed")
+  dev("set_text", P, "drawing_name_" .. f, "North")
+  shows(player, "All >>D1 >>D2! >>D3 >>D4 >>D5 >>D6 >>D7 >North*", "named")
+  storage.folder = f
+  for _ = 1, 5 do dev("click", P, "drawing_up") end
+  shows(player, "All >>D1 >>D2! >North* >>D3 >>D4 >>D5 >>D6 >>D7", "moved up")
+  dev("click", P, "drawing_label_" .. storage.second)
+  dev("click", P, "drawing_down")
+  shows(player, "All >>D1 >North >>>D2*! >>D3 >>D4 >>D5 >>D6 >>D7", "down into the folder")
+  dev("click", P, "drawing_new")
+  check(ui().drawing == nil and ui().node == storage.second and el(player, "drawing_name").caption[1] == "label.drawing-none", "new: let go of, the folder still marked by it")
+  line(-40, -50, 40, -50)
+  storage.eighth = ui().drawing
+  shows(player, "All >>D1 >North >>>D2 >>>D8*! >>D3 >>D4 >>D5 >>D6 >>D7", "the new one in the folder")
+  dev("click", P, "drawing_rename")
+  dev("set_text", P, "drawing_name_" .. storage.eighth, "Far wall")
+  check(el(player, "drawing_name").caption == "Far wall", "renamed, in the main window too")
+  dev("click", P, "drawing_arrow_" .. f)
+  shows(player, "All >>D1 >North* >>D3 >>D4 >>D5 >>D6 >>D7", "folded: the folder marked")
+  dev("pointer_remove", P, { x = 90, y = 90 })
+  dev("pointer", P, { x = 30, y = 20 })
+  shows(player, "All >>D1 >North >>>D2*! >>>Far wall >>D3 >>D4 >>D5 >>D6 >>D7", "one in it selected in the world: unfolded")
+end, "idle")
+
+step("manager: a folder's toggles hide what's in it", function(player)
+  local curve, preview = drawn(storage.second)
+  check(curve > 0 and preview > 0, "shown")
+  storage.shown = { curve, preview }
+  dev("click", P, "drawing_preview_" .. storage.folder)
+end, "idle")
+
+step("... its previews", function(player)
+  local curve, preview = drawn(storage.second)
+  check(curve == storage.shown[1] and preview == 0 and node(storage.second).preview, "the preview gone, the curve not, its own toggle still on")
+  check(select(2, drawn(storage.eighth)) == 0 and select(2, drawn(storage.first)) > 0, "the other's in it too, not the ones outside")
+  dev("click", P, "drawing_preview_" .. storage.folder)
+  dev("click", P, "drawing_draw_1")
+end, "idle")
+
+step("... and all curves", function(player)
+  local curve, preview = drawn(storage.second)
+  check(curve == 0 and preview == storage.shown[2], "the preview back, every curve hidden")
+  check(drawn(storage.first) == 0, "the first's too")
+  dev("pointer_remove", P, { x = 90, y = 90 })
+  dev("click", P, "drawing_draw_1")
+end, "idle")
+
+step("... and back; the main window's toggles are the selected one's", function(player)
+  check(drawn(storage.second) == storage.shown[1], "shown again")
+  dev("click", P, "drawing_label_" .. storage.second)
+  dev("click", P, "preview_build")
+  check(not el(player, "drawing_preview_" .. storage.second).toggled, "its row follows the main window")
+  dev("click", P, "drawing_preview_" .. storage.second)
+  check(el(player, "preview_build").toggled, "and the other way round")
+end, "idle")
+
+step("manager: copies", function(player)
+  dev("click", P, "drawing_label_" .. storage.away)
+  dev("click", P, "drawing_copy")
+  local copy = node(ui().drawing)
+  check(copy and copy.name == "Drawing 7 2" and copy.surface == player.surface and #copy.curve.points == 2, "one from a deleted surface, here and selected")
+  dev("click", P, "drawing_delete")
+  check(ui().drawing == nil and node(copy.id) == nil and ui().node == 1, "a drawing is deleted at once")
+  dev("click", P, "drawing_label_" .. storage.folder)
+  dev("click", P, "drawing_copy")
+  shows(player, "All >>D1 >North >>>D2 >>>Far wall >North 2* >>>D2 >>>Far wall >>D3 >>D4 >>D5 >>D6 >>D7", "a folder with all in it")
+  storage.copied = ui().node
+end, "idle")
+
+step("manager: deleting a folder asks first", function(player)
+  local inside = node(storage.copied).children[1]
+  check(drawn(inside) > 0, "the copies are drawn")
+  dev("click", P, "drawing_label_" .. inside)
+  dev("click", P, "drawing_label_" .. storage.copied)
+  dev("click", P, "drawing_delete")
+  check(node(storage.copied) and el(player, "drawing_delete_confirm").visible and tostring(el(player, "drawing_delete_confirm").caption[2]) == "2", "asked: 2 drawings")
+  dev("click", P, "drawing_label_" .. storage.copied)
+  check(not el(player, "drawing_delete_confirm").visible, "anything else takes it back")
+  dev("click", P, "drawing_delete")
+  dev("click", P, "drawing_delete")
+  check(node(storage.copied) == nil and node(inside) == nil and ui().drawing == nil, "deleted on the second click, and let go of")
+  check(dev("storage").sprites[P].drawings[inside] == nil, "its picture too")
+  check(not el(player, "drawing_delete").enabled, "nothing to do to the top row")
+end, "idle")
+
+step("a preset in use can't be deleted", function(player)
+  dev("click", P, "drawing_label_" .. storage.first)
+  dev("click", P, "preset_manager_button")
+  check(not el(player, "preset_manager_delete_2").enabled and el(player, "preset_manager_delete_2").tooltip[1] == "tooltip.preset-delete-used", "other drawings use it")
+  dev("click", P, "preset_manager_new")
+  check(node(storage.first).preset.name == "Preset 2" and el(player, "preset_manager_delete_3").enabled, "one only the selected drawing uses can be")
+  dev("click", P, "preset_manager_delete_3")
+  check(node(storage.first).preset.name == "Preset", "the drawing gets the one selected next")
+  dev("click", P, "preset_manager_button")
+  dev("click", P, "main_close_button")
+  check(not player.gui.screen.bezierio_drawing_window, "the manager closes with the main window")
+end)
+
 flow.run("drawings")

@@ -34,6 +34,8 @@ local lib = {}
 --- @field editing {idx: integer, backup: Layer|nil, new: boolean|nil, revision: integer|nil, locked: table<integer, true>|nil}|nil  # layer settings window open (backup: to cancel to; revision: when it opened; locked: main window and preset manager elements greyed out, window.lock_main)
 --- @field reopen_main boolean|nil      # make the main window the opened GUI next tick (window.focus_main)
 --- @field manager_rename integer|nil    # the preset manager row showing a name field
+--- @field drawing_rename integer|nil   # the drawing manager row showing a name field
+--- @field drawing_delete integer|nil   # the folder whose delete button asks for a second click
 --- @field export_raw boolean|nil       # the import / export window shows plain JSON, not the encoded string
 --- @field picking boolean|nil          # an item picker's popup may be open (interactions.on_confirm_gui)
 --- @field marks_off table<HighlightKind, true>|nil  # warning marks the player clicked off (shown by default)
@@ -165,8 +167,8 @@ end
 --- access do what on_configuration_changed does (lib.ensure_rebuilt).
 lib.SCHEMA_VERSION = 11
 
---- Bézierio's windows (the main one, settings, a layer's settings, import / export, preset manager).
-local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window" }
+--- Bézierio's windows (the main one, settings, a layer's settings, import / export, preset and drawing managers).
+local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window", "bezierio_drawing_window" }
 
 --- Close every Bézierio window of every player: after a mod change they may be
 --- built by older code (other names, tags), and a layer edit can't be cancelled

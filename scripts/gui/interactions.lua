@@ -11,6 +11,7 @@ lib["curve"]   = require("scripts.gui.curve_control")
 lib["layer"]   = require("scripts.gui.layer_control")
 lib["view"]    = require("scripts.gui.view_settings")
 lib["preset"]  = require("scripts.gui.preset_control")
+lib["drawing"] = require("scripts.gui.drawing_control")
 lib["strings"] = require("scripts.gui.string_window")
 
 local layer_view = require("scripts.gui.layer_view")
