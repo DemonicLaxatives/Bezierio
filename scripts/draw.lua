@@ -22,6 +22,9 @@ lib.MAX_PREVIEW_OBJECTS = 50000
 
 --- Curve segments are at least this long (samples are denser than needed for drawing).
 lib.CURVE_SEGMENT = 0.5
+--- ... and go on while the curve runs (nearly) straight, up to this long, as long as
+--- it stays within this many tiles of them: many drawings have mostly straight curves.
+lib.STRAIGHT_SEGMENT, lib.STRAIGHT_TOLERANCE = 8, 0.02
 
 --- How a pencil stroke's trail looks, while drawing and kept on show after.
 lib.TRAIL = { color = { 1, 0.5, 0 }, width = 2 }
@@ -304,6 +307,19 @@ function lib.redraw_points(player, controller)
     if d.surface and d.surface.valid and drawings.shown(controller, d, "draw") then draw_control_points(player, controller, d) end
 end
 
+--- Whether a curve has left the line from sample a to sample c (b: the one before c)
+--- by more than the tolerance: on a bend of chord L that turns by t from its
+--- chord to its end, it's about L*t/4 off in the middle.
+--- @param a Vector
+--- @param b Vector
+--- @param c Vector
+--- @return boolean
+local function bends(a, b, c)
+    local x, y = c.x - b.x, c.y - b.y
+    local off = math.abs((c.x - a.x) * y - (c.y - a.y) * x)
+    return off > 4 * lib.STRAIGHT_TOLERANCE * math.sqrt(x * x + y * y)
+end
+
 --- @param player LuaPlayer
 --- @param view ViewSettings
 --- @param d Drawing
@@ -332,9 +348,10 @@ local function step_curve(player, view, d, points, sampling_done, budget)
     while progress.curve_cursor <= #points and used < budget do
         local i = progress.curve_cursor
         local last = progress.curve_last
+        local length = last and vect.distance(points[last], points[i])
         if not last then
             progress.curve_last = i
-        elseif vect.distance(points[last], points[i]) >= lib.CURVE_SEGMENT then
+        elseif length >= lib.STRAIGHT_SEGMENT or length >= lib.CURVE_SEGMENT and bends(points[last], points[i - 1], points[i]) then
             draw_segment(last, i)
             progress.curve_last = i
         end

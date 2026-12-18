@@ -163,6 +163,7 @@ local function show_buttons(player, controller)
 end
 
 --- Rebuild the list (the tree changed); nothing while the window is closed.
+--- shortcut: all rows at once, 30-80 ms with 1,000 of them showing (bench-drawings); add and remove single rows if players keep that many unfolded.
 --- @param player LuaPlayer
 function lib.refresh(player)
     local frame = lib.get(player)
