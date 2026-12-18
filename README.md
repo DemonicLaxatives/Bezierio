@@ -40,12 +40,13 @@ enable it. The `tests/` folder and the repository files (`docs/`, `mod-portal/`,
 
 ```sh
 tests/unit/run_all.sh          # unit tests: plain Lua 5.4, no game needed
-tests/run.sh <scenario> [mods] # one game scenario headless (smoke, points, layers,
-                               # build, types, paths, feeds, rails; mods: space-age
+tests/run.sh <scenario> [mods] # one game scenario headless (smoke, points, drawings,
+                               # layers, build, types, paths, feeds, rails; mods: space-age
                                # quality elevated-rails)
 tests/run_all.sh               # everything: unit tests, every scenario (some also
                                # with the DLC), the save migration test
-tests/run.sh bench             # timing (BENCH lines in the log)
+tests/run.sh bench             # timing (BENCH lines in the log); bench-drawings: with
+                               # 1,000 drawings
 tests/lint/check.sh            # type check with the Lua language server and the API stubs
 python3 tests/lint/locale_keys.py   # every locale key the code names exists
 uv run pytest tests/lint                     # the lint scripts' tests

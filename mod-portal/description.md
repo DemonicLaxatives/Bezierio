@@ -37,6 +37,10 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - sine-wave
     - freehand: just draw it with the pencil
     - each shape set up step by step from the numbers you know: centre and radius, three points on an arc, two foci, ...
+- **As many drawings as you like**, all on the map at once:
+    - each with its own curve, layer preset, and toggles to show the curve and the preview;
+    - click one to select it, and use the icons beside it to preview and build;
+    - keep them in folders, and hide or share a whole folder in one go.
 - **Layers** side by side along the curve, each with its own item and settings:
     - walls and floor tiles, in a checkerboard if you like;
     - electric poles, wired red and green, or placed smartly so everything in the build gets power;
@@ -44,7 +48,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - radars, solar panels, accumulators, roboports, lightning rods, lamps, land mines;
     - belts and pipes as continuous lines, with undergrounds and pumps;
     - rails following the curve as best they can, with signals; elevated rails supported.
-- **Presets:** save layer stacks, and share them (or curves) as strings or plain JSON. A preset manager to sort, rename and hide them, and to share a whole collection as a blueprint book.
+- **Presets:** save layer stacks, and share them (or curves, or drawings) as strings or plain JSON. A preset manager to sort, rename and hide them, and to share a whole collection as a blueprint book. Drawings that use the same preset all change with it.
 - **Builds** like the game's: Build, Force build and Super force build. One build order is just one undo step.
 - **Blueprints** that snap onto the preview and remember the curve and preset they were made from.
 - Calculations, planning and building are all spread over many ticks, so the game keeps running smoothly.
@@ -61,9 +65,15 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - click a point to select it, then click elsewhere to move it there;
     - Shift + click near the curve to insert a point;
     - Alt + mouse wheel selects the next or previous point;
-    - right-click deselects, or removes the point under the cursor.
+    - right-click deselects, or removes the point under the cursor;
+    - right-click on empty ground lets go of the drawing, and your next click starts a new one;
+    - click another drawing's curve to select it.
 
     The drop-down next to the pointer picks the curve type. A shape (circle, ellipse, arc, rectangle, polygon, spiral, wave) has tabs for the ways to define it; the window asks for one step at a time, which you click on the map or type in, and you can go back to any step to change it. The pointer is a pencil: besides clicking, you can drag a control point to move it (or choose the plain pointer in the settings). With **Freehand**, drag to draw, and hold Shift while dragging to add to the end of what you drew. The host can turn the pencil off for everyone (map setting Curve pencil); Freehand goes with it. The circular arrows close the loop, ⇄ reverses the direction (the layers swap sides), and the point list lets you type coordinates. Export and import share a curve as a string.
+
+    While you hold the pointer, the icons beside the drawing do what the window's buttons do: Draw, Preview, the three builds and Generate blueprint.
+
+    The list button beside the drawing's name opens the **drawing manager**: all your drawings, in folders. There you can show, hide, move, rename, copy and delete them, and export or import them as a string or a blueprint book. A drawing stays on the surface you drew it on; a copy goes to the surface you're on.
 
 3. **Toggle Draw** to see the curve and its points.
 
@@ -85,9 +95,9 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - **Build** places ghosts wherever nothing is in the way;
     - **Force build** also marks trees, rocks and cliffs in the way for deconstruction, and lays landfill (on water), foundation (on lava) and so on where the ground can't take what's planned;
     - **Super force build** also marks for deconstruction your own buildings that are in the way;
-    - **Generate blueprint** puts the build in your cursor, snapping onto the preview. **Load from generated blueprint** gets the curve and preset back from it.
+    - **Generate blueprint** puts the build in your cursor, snapping onto the preview. **Load from generated blueprint** makes a new drawing with the curve and preset from it.
 
-    In the map editor or cheat mode, the build is real straight away. While it plans or builds, the summary shows the progress; its ✕ cancels it.
+    In the map editor or cheat mode, the build is real straight away. While it plans or builds, the summary shows the progress; its ✕ cancels it. You can press Build for several drawings; they're built one after another.
 
 Planning, preview and building take a moment for big curves; *Work per tick* in the map settings trades speed against smoothness.
 
@@ -98,7 +108,7 @@ Some build mistakes will crop up, not everything gets a warning, so some manual 
 - Parallel belts in the same layer can collide with one another.
 - Turrets don't always get properly fed; in most cases there should be a warning on that.
 - Not everything scales well, so bigger/complex build jobs will still tank the UPS.
-- Self intersecting curves are not handled.
+- Self intersecting curves are not handled, and neither are drawings that cross each other.
 
 ## AI disclosure
 Claude opus 5.5 was heavily used in the development. If it's any consolation, the project was started in late 2023 by hand, touched here and there over the years, so there is some human written base to it all. But ultimately my ambition outgrew the scope I was able to manage in a LUA project, so I stopped working on it for over a year. That didn't end the dream of having this tool, so despite knowing how the community felt about AI work, I had to make it work.

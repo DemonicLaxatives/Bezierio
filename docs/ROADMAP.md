@@ -16,14 +16,19 @@ Everything is per player and in `storage`, but nothing has run two players at on
 yet. A manual session (a host and a second client, or two clients on a local
 headless server), checking:
 
-- **Isolation:** each player's window, curve, layers, presets, settings, preview and
-  marks are their own; one player's edits don't redraw or replan the other's.
+- **Isolation:** each player's window, drawings, folders, presets, settings, previews
+  and marks are their own; one player's edits don't redraw or replan the other's, and
+  a click never selects the other's drawing. Neither sees the other's widgets.
 - **Working at once:** both plan and preview big curves together (the work budget is
   per player: watch the update time); both build together, also over each other's
   spots; each build is one undo item in its own player's undo stack.
+- **Many drawings:** both with a few hundred drawings, some on another surface;
+  one deletes a surface (or a platform) the other has drawings on.
+- **Clicks with lag:** selecting a drawing by clicking it with the pencil never draws
+  a stroke or moves a point (a press and its drag arrive as separate events).
 - **Joining and leaving:** a player joining mid-build sees none of the other's
   drawings; a player leaving mid-build stops their build cleanly; rejoining finds
-  their curve and presets.
+  their drawings and presets.
 - **Permissions:** a player whose group can't build gets the message; the other
   still builds.
 - **Desyncs:** part of the session with the game's consistency checks on (jobs are
@@ -34,6 +39,13 @@ player can reproduce it.
 
 ## Known limits
 
+- Drawings that cross don't know about each other: the one built second meets the
+  first as it meets any other building. Nothing warns about it beforehand.
+- The drawing manager builds all its rows at once: 30 to 80 ms whenever the tree
+  changes with 1,000 of them showing.
+- A preview cut short by the object limit doesn't grow when other previews are
+  hidden, only when it's drawn again.
+- Deleting a drawing can't be undone.
 - Ghosts revived by an instant build (cheat mode, map editor) aren't in the build's
   undo item: `LuaEntity.revive` takes no undo index.
 - Planning: `paths.pieces` and `join_corners` work on one whole line part or

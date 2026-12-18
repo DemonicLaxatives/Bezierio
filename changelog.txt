@@ -1,4 +1,21 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.0.0
+Date: 00.00.0000
+  Features:
+    - Any number of drawings at once, each with its own curve, layer preset, and Draw and Preview toggles. Click a drawing's curve with the pointer to select it; the window, the pointer and the builds act on the selected one. Right-click on empty ground lets go of it, and the next click starts a new drawing.
+    - Drawing manager window, opened with the list button beside the drawing's name: every drawing, in folders inside folders, to select, show, hide, move, rename, copy and delete. Switching a folder off hides everything in it.
+    - Icons beside the selected drawing while you hold the pointer: Draw, Preview, Build, Force build, Super force build and Generate blueprint. Click them with the pointer.
+    - Drawings can be exported and imported, one, a folder or all of them: as a string with the presets they use, or as a blueprint book with a blueprint of everything each drawing builds, every folder a book in the book.
+    - Builds wait in line: Build can be pressed for several drawings, one after another.
+  Changes:
+    - A drawing stays on the surface it was drawn on. Going to another surface lets go of it.
+    - Editing a preset changes every drawing that uses it, and a preset another drawing uses can't be deleted.
+    - Hiding the selected preset in the preset manager no longer switches to another one.
+    - Load from generated blueprint makes a new drawing instead of replacing the curve.
+    - The preview's limit of 50000 objects counts all of a player's previews together.
+  Optimizations:
+    - Curves are drawn with longer lines where they run straight: far fewer render objects.
+---------------------------------------------------------------------------------------------------
 Version: 0.3.2
 Date: 11.12.2026
   Features:
