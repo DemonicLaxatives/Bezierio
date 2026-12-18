@@ -16,6 +16,7 @@ local jobs = require("scripts.jobs")
 local layer_view = require("scripts.gui.layer_view")
 local presets = require("scripts.presets")
 local rails = require("scripts.build.rails")
+local widgets = require("scripts.widgets")
 
 -- (the scenarios count presets: test players start with "Default" only)
 state.with_builtin_presets = false
@@ -192,6 +193,10 @@ remote.add_interface("bezierio-dev", {
     select_step = function(player_index, step)
         local e = { player_index = player_index, in_gui = false }
         if step > 0 then custom_input.on_select_next(e) else custom_input.on_select_previous(e) end
+    end,
+    --- Where a widget (widgets.lua) is in the world; nil: not shown.
+    widget = function(player_index, name)
+        return widgets.position(game.get_player(player_index) --[[@as LuaPlayer]], name)
     end,
     --- The player's controller, with the selected drawing's (or the draft's) curve,
     --- toggles, revision and work where the scenarios look for them.

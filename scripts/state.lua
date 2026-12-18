@@ -27,7 +27,8 @@ local lib = {}
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
 --- @field stroke {start: Vector, points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way, from start (custom_input.lua)
 --- @field drag {idx: integer, from: Vector, start: Vector}|nil  # a point (or tab step) dragged with the pencil: where it was, where the drag started (custom_input.lua)
---- @field consumed Vector|nil           # where the last press selected another drawing: a pencil drag from there does nothing (custom_input.lua)
+--- @field widget {x: number, y: number, vertical: boolean}|nil  # where the selected drawing's widgets go, and whether its curve runs up or down there (widgets.lua)
+--- @field consumed Vector|nil           # where the last press was on a widget or selected another drawing: a pencil drag from there does nothing (custom_input.lua)
 --- @field trail {strokes: Vector[][], for_points: Vector[]}|nil  # the strokes drawn, kept on show while the freehand points are still for_points (draw.live_trail)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open
@@ -52,6 +53,7 @@ local lib = {}
 --- @field totals_revision integer|nil    # the selected drawing's revision whose totals are shown
 --- @field marks_revision integer|nil     # ... whose warning marks were shown by default
 --- @field highlight HighlightQueue|nil    # unpowered / unfed marks being drawn (highlight.lua)
+--- @field widget WidgetState|nil         # the widgets beside the selected drawing (widgets.lua)
 --- @field book PresetBookJob|nil         # presets being put in a blueprint book (preset_book.lua)
 
 --- @class Controller
@@ -73,6 +75,7 @@ local lib = {}
 --- @class SpriteCache
 --- @field drawings table<integer, DrawingSprites>  # by drawing id
 --- @field control_points LuaRenderObject[]         # the selected drawing's
+--- @field widget LuaRenderObject[]|nil              # ... and its widgets (widgets.lua)
 --- @field highlight_unpowered LuaRenderObject[]|nil  # marks (highlight.lua): kept when the drawing is redone
 --- @field highlight_unfed LuaRenderObject[]|nil
 --- @field highlight_broken LuaRenderObject[]|nil

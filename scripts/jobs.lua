@@ -15,7 +15,8 @@
 ---      c. advance the planner: up to the curve samples if only the curve is shown,
 ---         the whole plan if the preview is on or a build is waiting for it
 ---   2. start the next waiting build once its plan is done, and advance a running one
----   3. update the window's status and totals lines (the selected drawing's)
+---   3. update the window's status and totals lines and the widgets (the selected
+---      drawing's)
 ---
 --- The selected drawing keeps its plan (for the totals, the marks and moving it).
 --- The others drop theirs once everything they show is drawn (release), so that any
@@ -38,6 +39,7 @@ local window = require("scripts.gui.window")
 local highlight = require("scripts.highlight")
 local presets = require("scripts.presets")
 local preset_book = require("scripts.preset_book")
+local widgets = require("scripts.widgets")
 
 local lib = {}
 
@@ -530,6 +532,7 @@ function lib.update(player, controller)
     if controller.redraw_points then
         controller.redraw_points = nil
         draw.redraw_points(player, controller)
+        if work.widget then work.widget.raised = nil end -- (the points were just drawn over them)
     end
     local waiting = work.builds[1] and controller.nodes[work.builds[1].id] --[[@as Drawing|nil]]
     if waiting and waiting ~= selected and budget > 0 then
@@ -564,6 +567,7 @@ function lib.update(player, controller)
     end
 
     update_window(player, controller, selected)
+    widgets.update(player, controller)
 end
 
 --- Nothing left to do for this player (used by tests to wait for results).

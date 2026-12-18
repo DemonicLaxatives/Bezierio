@@ -18,7 +18,8 @@
 ---
 --- Another drawing's curve under a left click is selected, when the click isn't on
 --- an own point, isn't where the picked point goes, and isn't the next step of a
---- shape begun; shift + click never selects. A right click with nothing to unpick
+--- shape begun; shift + click never selects. A click on the widgets beside the
+--- drawing (widgets.lua) comes before all of that. A right click with nothing to unpick
 --- or remove lets go of the drawing: the next click starts a new one.
 ---
 --- The pencil, a selection tool, is the pointer while the map setting allows it
@@ -40,6 +41,7 @@ local state = require("scripts.state")
 local draw = require("scripts.draw")
 local drawings = require("scripts.drawings")
 local drawing_control = require("scripts.gui.drawing_control")
+local widgets = require("scripts.widgets")
 
 local lib = {}
 
@@ -81,39 +83,51 @@ local function end_stroke(ui)
     return stroke.points
 end
 
---- Select the other drawing whose curve is under a click. The press is used up
---- (ui.consumed): a drag from there, the mouse moved a little while clicking, must
---- not draw a stroke over the drawing just selected, or move its points.
+--- A press is used up (ui.consumed): a drag from there, the mouse moved a little
+--- while clicking, must not draw a stroke over the drawing, or move its points.
+--- @param player LuaPlayer
+--- @param position Vector
+local function consume(player, position)
+    local ui = state.ui(player.index)
+    end_stroke(ui) -- (its drag came before the press)
+    ui.consumed = { x = position.x, y = position.y }
+end
+
+--- A new press: on the widgets, it presses the one under it.
+--- @param player LuaPlayer
+--- @param position Vector
+--- @return boolean used_up
+local function press_widget(player, position)
+    state.ui(player.index).consumed = nil
+    if not widgets.click(player, position, true) then return false end
+    consume(player, position)
+    return true
+end
+
+--- Select the other drawing whose curve is under a click.
 --- @param player LuaPlayer
 --- @param position Vector
 --- @return boolean selected
 local function pick_drawing(player, position)
     local d = drawings.hit(state.get(player.index), player.surface, position, lib.PICK_RADIUS)
     if not d then return false end
-    local ui = state.ui(player.index)
-    end_stroke(ui) -- (its drag came before the press)
-    ui.consumed = { x = position.x, y = position.y }
+    consume(player, position)
     drawing_control.select(player, d.id)
     return true
 end
 
---- @param e EventData.CustomInputEvent
-function lib.on_pointer(e)
-    local player = pointer_player(e)
-    if not player then return end
-
+--- Left click, not on a widget.
+--- @param player LuaPlayer
+--- @param position Vector
+--- @return boolean done  # it did something
+local function click(player, position)
     local ui, curve = state.ui(player.index), state.curve(player.index)
-    local position = e.cursor_position --[[@as Vector]]
-    ui.consumed = nil
-    if sketches(player) then
-        pick_drawing(player, position)
-        return
-    end
+    if sketches(player) then return pick_drawing(player, position) end
     if ui.pointer_mode == "move" then
         curve_lib.move_to(curve, position)
         state.request_point_redraw(player.index)
         curve_control.points_changed(player)
-        return
+        return true
     end
     if tabs.active(curve) then
         -- A definition's tab: the step picked is set (and stays picked), else the
@@ -122,15 +136,15 @@ function lib.on_pointer(e)
         local near = tabs.near(curve, position, lib.PICK_RADIUS)
         if near and near ~= ui.selected_point and (ui.selected_point or not tabs.next_step(curve)) then
             curve_control.select_point(player, near)
-            return
+            return true
         end
         local step = ui.selected_point or tabs.next_step(curve)
         -- (a shape begun asks for its next step first; one not begun doesn't)
-        if not ui.selected_point and not (step and ui.drawing) and pick_drawing(player, position) then return end
-        if not (step and tabs.click(curve, step, position)) then return end
+        if not ui.selected_point and not (step and ui.drawing) and pick_drawing(player, position) then return true end
+        if not (step and tabs.click(curve, step, position)) then return false end
         state.request_point_redraw(player.index)
         curve_control.points_changed(player)
-        return
+        return true
     end
     local near = curve_lib.point_near(curve, position, lib.PICK_RADIUS)
     if near then
@@ -142,6 +156,16 @@ function lib.on_pointer(e)
         curve_lib.append(curve, position)
         curve_control.points_changed(player)
     end
+    return true
+end
+
+--- @param e EventData.CustomInputEvent
+function lib.on_pointer(e)
+    local player = pointer_player(e)
+    if not player then return end
+    local position = e.cursor_position --[[@as Vector]]
+    if press_widget(player, position) then return end
+    if click(player, position) then curve_control.place_widgets(player, position) end
 end
 
 --- @param e EventData.CustomInputEvent
@@ -151,8 +175,7 @@ function lib.on_pointer_insert(e)
 
     local curve = state.curve(player.index)
     local position = e.cursor_position --[[@as Vector]]
-    state.ui(player.index).consumed = nil
-    if sketches(player) then return end
+    if press_widget(player, position) or sketches(player) then return end
     if state.ui(player.index).pointer_mode == "move" or not curve_lib.is_spline(curve) then
         lib.on_pointer(e)
         return
@@ -161,12 +184,13 @@ function lib.on_pointer_insert(e)
     state.ui(player.index).selected_point = idx
     state.request_point_redraw(player.index)
     curve_control.points_changed(player)
+    curve_control.place_widgets(player, position)
 end
 
 --- @param e EventData.CustomInputEvent
 function lib.on_pointer_remove(e)
     local player = pointer_player(e)
-    if not player then return end
+    if not player or widgets.click(player, e.cursor_position --[[@as Vector]]) then return end
 
     local ui = state.ui(player.index)
     if ui.pointer_mode == "move" then
@@ -349,6 +373,7 @@ function lib.on_stroke_end(e)
         if ui.drag then
             ui.drag = nil
             curve_control.points_changed(player)
+            curve_control.place_widgets(player, e.cursor_position --[[@as Vector]])
         end
         return
     end
@@ -370,6 +395,7 @@ function lib.on_stroke_end(e)
     ui.selected_point = nil
     state.request_point_redraw(player.index)
     curve_control.points_changed(player)
+    curve_control.place_widgets(player)
 end
 
 --- Cancelled (Esc): the stroke is dropped, a dragged point goes back; only this

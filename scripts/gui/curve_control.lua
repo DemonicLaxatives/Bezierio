@@ -2,6 +2,7 @@
 --- manager's button, pointer button, curve kind (spline or one of the shapes),
 --- closed-loop toggle, reverse, move, clear, and the spline's point list or the
 --- shape's definition tabs.
+local vect = require("scripts.vector_math")
 local curve_lib = require("scripts.curve.curve")
 local definitions = require("scripts.curve.definitions")
 local tabs = require("scripts.curve.tabs")
@@ -59,6 +60,25 @@ function lib.sync_tool(player)
     if lib.holds_pointer(player) and player.cursor_stack.name ~= name then
         player.cursor_stack.set_stack { name = name, count = 1 }
     end
+end
+
+--- Put the widgets (widgets.lua) by a position on the selected drawing, or by the
+--- end of its curve.
+--- @param player LuaPlayer
+--- @param position Vector|nil
+function lib.place_widgets(player, position)
+    local curve, ui = state.curve(player.index), state.ui(player.index)
+    local samples = curve_lib.is_drawable(curve) and curve_lib.samples(curve, 2) or {}
+    ui.widget = nil
+    if not samples[2] then return end
+    local at = position or samples[#samples]
+    local near, near_d = 1, math.huge
+    for i, p in ipairs(samples) do
+        local d = vect.distance(p, at)
+        if d < near_d then near, near_d = i, d end
+    end
+    local a, b = samples[math.max(near - 1, 1)], samples[math.min(near + 1, #samples)]
+    ui.widget = { x = at.x, y = at.y, vertical = math.abs(b.y - a.y) > math.abs(b.x - a.x) }
 end
 
 --- The kind drop-down's items: Freehand (the last kind, so the others keep their
@@ -546,6 +566,8 @@ function lib.add(parent, player)
 
     local title = frame.add { type = "flow", name = "curve_title", direction = "horizontal" }
     title.style.vertical_align = "center"
+    title.style.horizontally_stretchable = true
+    title.style.bottom_margin = narrow and 0 or 4
     title.style.horizontal_spacing = 8
     title.add { type = "label", caption = { "label.section-curve" }, style = "caption_label" }
     local name = title.add { type = "label", name = "drawing_name", tooltip = { "tooltip.drawing-selected" } }
@@ -685,6 +707,7 @@ function lib.load(player, text)
     controller.ui.selected_point = nil
     string_window.close_window(player)
     show_kind(player)
+    lib.place_widgets(player)
     state.request_point_redraw(player.index)
     lib.points_changed(player)
     return true
@@ -857,6 +880,7 @@ lib["kind"] = function(e)
     curve.kind = kind
     state.ui(e.player_index).selected_point = nil
     show_kind(player)
+    lib.place_widgets(player)
     state.request_point_redraw(e.player_index)
     lib.points_changed(player)
     drawing_manager.refresh(player) -- (its row says the kind)

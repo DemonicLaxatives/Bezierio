@@ -54,6 +54,7 @@ function lib.select(player, id)
     highlight.hide_all(player, controller)
     -- (the revisions are the last drawing's: show this one's totals and marks)
     controller.work.totals_revision, controller.work.marks_revision = controller.work.totals_revision and -1, nil
+    curve_control.place_widgets(player)
     state.request_point_redraw(player.index)
     curve_control.refresh(player)
     preset_control.refresh(player)

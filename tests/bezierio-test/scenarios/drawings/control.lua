@@ -352,4 +352,74 @@ step("a preset in use can't be deleted", function(player)
   check(not player.gui.screen.bezierio_drawing_window, "the manager closes with the main window")
 end)
 
+-- The widgets ------------------------------------------------------------------------
+
+step("widgets: beside the selected drawing", function(player)
+  check(ui().drawing and dev("widget", P, "draw"), "shown with the pointer in hand")
+  player.clear_cursor()
+end, 2)
+
+step("... not without the pointer", function(player)
+  check(not dev("widget", P, "draw"), "hidden with the hand empty")
+  flow.open_window(player)
+  dev("click", P, "layer_ok")
+  dev("click", P, "pointer_button")
+  let_go()
+  player.zoom = 1
+  dev("pointer", P, { x = -10, y = -90 })
+end)
+
+step("... above a curve going sideways", function(player)
+  check(not dev("widget", P, "draw"), "none with one point")
+  dev("pointer", P, { x = 10, y = -90 })
+end, "idle")
+
+step("... clicked", function(player)
+  local first, last = dev("widget", P, "draw"), dev("widget", P, "blueprint")
+  check(first and last.x > first.x and first.y < -91 and math.abs((first.x + last.x) / 2 - 10) < 0.01, "in a row above the last click")
+  local points, id = #controller().curve.points, ui().drawing
+  storage.preview = node(id).preview
+  dev("pointer", P, dev("widget", P, "preview"))
+  check(node(id).preview == not storage.preview and el(player, "preview_build").toggled == node(id).preview, "Preview toggled, the window's button too")
+  check(#controller().curve.points == points and ui().drawing == id, "and nothing else")
+  dev("pointer_remove", P, dev("widget", P, "preview"))
+  check(ui().drawing == id, "a right click on them does nothing")
+  if not node(id).preview then dev("pointer", P, dev("widget", P, "preview")) end
+  dev("pointer", P, dev("widget", P, "forced"))
+  check(controller().work.builds[1].mode == "forced", "a build asked for")
+end, "idle")
+
+step("... the same size on screen at any zoom", function(player)
+  local s = dev("storage").sprites[P].widget
+  check(#s == 2 * (1 + 2 * 6), "a panel, six buttons and icons, in the world and on the map: " .. #s)
+  local function width() return dev("widget", P, "blueprint").x - dev("widget", P, "draw").x end
+  storage.width = width()
+  player.zoom = 0.5
+end, 3)
+
+step("... zoomed out: twice as wide in the world", function(player)
+  local width = dev("widget", P, "blueprint").x - dev("widget", P, "draw").x
+  check(math.abs(width - 2 * storage.width) < 0.01, width .. " tiles, " .. storage.width .. " before")
+  player.zoom = 1
+  local id = ui().drawing
+  dev("pointer", P, { x = 10, y = -90 }) -- (its last point)
+  dev("pointer_remove", P, { x = 90, y = 0 })
+  dev("pointer", P, { x = 10, y = -75 })
+  dev("pointer", P, { x = 10, y = -60 })
+  check(ui().drawing == id, "the curve turned down")
+end, "idle")
+
+step("... left of a curve going down; gone with the pointer", function(player)
+  local first, last = dev("widget", P, "draw"), dev("widget", P, "blueprint")
+  check(last.x < 10 and math.abs(first.y + 60) < 0.01, "left of the last click")
+  storage.old = {}
+  for i, o in pairs(dev("storage").sprites[P].widget) do storage.old[i] = o end
+  dev("click", P, "pointer_button")
+end, 2)
+
+step("... no objects left", function()
+  check(not dev("widget", P, "draw") and dev("storage").sprites[P].widget == nil, "hidden")
+  for _, o in pairs(storage.old) do check(not o.valid, "destroyed") end
+end)
+
 flow.run("drawings")
