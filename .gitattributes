@@ -3,6 +3,7 @@ tests/ export-ignore
 docs/ export-ignore
 mod-portal/ export-ignore
 .github/ export-ignore
+.claude/ export-ignore
 .vscode/ export-ignore
 python_scripts/ export-ignore
 CLAUDE.md export-ignore
