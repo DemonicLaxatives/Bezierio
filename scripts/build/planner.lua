@@ -277,6 +277,72 @@ function lib.progress(job)
     return 0.8 + 0.2 * ((job.spaced_cursor - 1) + within) / spaced
 end
 
+--- How far a layer's pattern goes before it repeats, in tiles: what's placed looks
+--- the same moved by this. Nil: it never does (scattered mines).
+--- @param layer Layer
+--- @return integer|nil
+local function period(layer)
+    if layer.type == "straight-rail" then return 2 end -- (the rail grid)
+    if layer.type == "land-mine" then return layer.pattern == "grid" and (layer.mine_spacing or 3) or nil end
+    return math.max(1, 2 * math.abs(layer.checkerboard or 0))
+end
+
+--- Whether a plan with these layers, moved by (x, y), is what planning there gives.
+--- @param layers table<integer, Layer>
+--- @param x number
+--- @param y number
+--- @return boolean
+function lib.can_shift(layers, x, y)
+    if x == 0 and y == 0 then return true end
+    for _, layer in pairs(layers) do
+        local tiles = period(layer)
+        if not tiles or x % tiles ~= 0 or y % tiles ~= 0 then return false end
+    end
+    return true
+end
+
+--- Work units per item moved by lib.shift.
+lib.SHIFT_COST = 0.1
+
+--- @class PlanShift
+--- @field x integer
+--- @field y integer
+--- @field list integer|nil  # which of the plan's lists it's at
+--- @field at integer|nil    # ... and the last item moved in it
+
+--- Move a finished job's samples and plan by (move.x, move.y), up to `budget`; call
+--- it until it's done. See lib.can_shift.
+--- @param job PlannerJob
+--- @param move PlanShift
+--- @param budget number
+--- @return boolean done, number used
+function lib.shift(job, move, budget)
+    local plan, x, y, used = job.plan, move.x, move.y, 0
+    local lists = { job.points, plan.tiles, plan.entities, plan.warnings, plan.unpowered_at, plan.unfed_at, plan.broken_at }
+    move.list, move.at = move.list or 1, move.at or 0
+    while lists[move.list] and used < budget do
+        move.at = move.at + 1
+        local list = lists[move.list]
+        local item = list[move.at]
+        if not item then
+            move.list, move.at = move.list + 1, 0
+        elseif item.position then
+            -- (new tables: some may be shared)
+            item.position = { x = item.position.x + x, y = item.position.y + y }
+            local track = item.track
+            if track then
+                item.track = { from = { x = track.from.x + x, y = track.from.y + y }, to = { x = track.to.x + x, y = track.to.y + y } }
+            end
+        elseif list == job.points then
+            list[move.at] = { x = item.x + x, y = item.y + y }
+        else
+            item.x, item.y = item.x + x, item.y + y
+        end
+        used = used + lib.SHIFT_COST
+    end
+    return lists[move.list] == nil, used
+end
+
 --- Plan in one go (tests, debugging).
 --- @param curve Curve
 --- @param layers table<integer, Layer>

@@ -118,11 +118,7 @@ remote.add_interface("bezierio-dev", {
     end,
     --- Add the built-in presets to this player's, as a new player gets them.
     add_builtin_presets = function(player_index)
-        local list = state.get(player_index).presets
-        for _, preset in ipairs(presets.builtin()) do
-            preset.name = presets.unique_name(list, preset.name)
-            list[#list + 1] = preset
-        end
+        for _, preset in ipairs(presets.builtin()) do presets.add(state.get(player_index), preset) end
         local player = game.get_player(player_index)
         if player then interactions["preset"].refresh(player) end
     end,

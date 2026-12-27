@@ -1,4 +1,4 @@
---- Every shown preset in one blueprint book, and presets back from such a book
+--- Presets in a blueprint book, their folders as books in it, and back
 --- (the preset manager's buttons); or the selected preset as a single blueprint
 --- like the book's (the preset export window's button). And drawings in a book,
 --- their folders as books in it, and back (the drawing manager's). Game-only.
@@ -18,8 +18,8 @@
 --- (books in books too), or a single blueprint, generated ones included; from the
 --- inventory or the blueprint library. The preset bar's import button imports
 --- straight away when what's held carries a preset (lib.import finds none:
---- the import window instead). Drawings are read into the same data as their export
---- strings hold (lib.read_drawings, drawings.from_data).
+--- the import window instead). Both are read into the same data as their export
+--- strings hold (read; presets.import_data, drawings.from_data).
 local util = require("__core__/lualib/util")
 local blueprint = require("scripts.build.blueprint")
 local curve_lib = require("scripts.curve.curve")
@@ -47,8 +47,6 @@ lib.DRAWING_NOTE =
 --- How many entities of a blueprint are looked at for the tag (the first one
 --- carries it; a few more in case the blueprint was edited).
 lib.TAG_SEARCH = 20
---- How deep books in books are opened.
-lib.MAX_DEPTH = 10
 --- The entity that carries the tag in a tiles-only slice.
 lib.CARRIER = "constant-combinator"
 
@@ -132,22 +130,40 @@ local function job_of(entries, tree)
     return { kind = "preset_book", entries = entries, tree = tree, cursor = 1, made = 0, left_out = {} }
 end
 
---- A job exporting every shown preset (not hidden from the drop-down) to a book,
---- or with `single`, the selected preset to a blueprint.
+--- A job exporting a node of the presets' tree to a book: everything in it that's
+--- shown, or a preset itself.
 --- @param controller Controller
---- @param single boolean|nil
+--- @param id integer
 --- @return PresetBookJob
-function lib.new_job(controller, single)
+function lib.new_job(controller, id)
     local entries = {}
-    if single then
-        entries[1] = entry(controller.presets[controller.ui.preset_index])
-    else
-        for _, i in ipairs(presets.visible(controller)) do entries[#entries + 1] = entry(controller.presets[i]) end
+    --- @param node PresetNode
+    --- @return PresetBookNode|nil
+    local function tree_of(node)
+        if not node.children then
+            entries[#entries + 1] = entry(node --[[@as Preset]])
+            return { entry = #entries }
+        end
+        local children = {}
+        for _, child in ipairs(node.children) do
+            local inner = controller.preset_nodes[child]
+            if not inner.hidden then children[#children + 1] = tree_of(inner) end
+        end
+        return (children[1] or node.id == id) and { label = node.name, children = children } or nil
     end
-    local children = {}
-    for i in ipairs(entries) do children[i] = { entry = i } end
-    local job = job_of(entries, { label = lib.BOOK_LABEL, children = children })
-    job.single = single or nil
+    local node = controller.preset_nodes[id]
+    local tree = tree_of(node) --[[@as PresetBookNode]]
+    if not tree.children then tree = { children = { tree } } end
+    if id == presets.ROOT or not node.children then tree.label = lib.BOOK_LABEL end
+    return job_of(entries, tree)
+end
+
+--- A job exporting the selected preset to a blueprint.
+--- @param controller Controller
+--- @return PresetBookJob
+function lib.new_single_job(controller)
+    local job = job_of({ entry(presets.selected(controller)) }, { children = { { entry = 1 } } })
+    job.single = true
     return job
 end
 
@@ -248,6 +264,14 @@ function lib.step(job, budget)
     return job.cursor > #job.entries, used
 end
 
+--- Share of the work done, 0..1, for progress display.
+--- @param job PresetBookJob
+--- @return number
+function lib.progress(job)
+    local within = job.collect and 0.8 or job.plan and 0.8 * planner.progress(job.plan) or 0
+    return (job.cursor - 1 + within) / math.max(1, #job.entries)
+end
+
 --- A single preset's blueprint into the player's cursor.
 --- @param player LuaPlayer
 --- @param job PresetBookJob
@@ -346,20 +370,6 @@ local function contents_of(item)
     return out
 end
 
---- The blueprints in an item or library record: itself, or a book's, in order.
---- @param item LuaItemStack|LuaRecord
---- @param out (LuaItemStack|LuaRecord)[]
---- @param depth integer
-local function blueprints_in(item, out, depth)
-    if depth > lib.MAX_DEPTH then return end
-    local contents = contents_of(item)
-    if contents == "blueprint" then
-        out[#out + 1] = item
-    else
-        for _, inner in ipairs(contents or {} --[[@as table]]) do blueprints_in(inner, out, depth + 1) end
-    end
-end
-
 --- What the player holds: a blueprint or book in the cursor, or one from the
 --- blueprint library.
 --- @param player LuaPlayer
@@ -372,88 +382,58 @@ local function held(player)
     return nil
 end
 
---- @class PresetBookImport
---- @field imported integer
---- @field missing string[]   # items the imported presets use that this game doesn't have
---- @field error string|nil   # an error key suffix: nothing held, no presets in it, or the first refusal
---- @field full boolean|nil   # stopped at the preset limit
-
---- Add every preset the held book or blueprint carries (the last one added is
---- selected).
+--- What the held book or blueprint carries, as the nodes of export data: books in it
+--- are folders, and so is the book itself if it was a folder's.
 --- @param player LuaPlayer
---- @return PresetBookImport
-function lib.import(player)
-    local result = { imported = 0, missing = {} }
+--- @param label string  # of a book that stands for no folder
+--- @param leaf fun(tag: {preset: string, curve: any}, name: string|nil): table|nil  # a blueprint's node
+--- @return table[]|nil nodes, "none"|"no-data"|nil err
+local function read(player, label, leaf)
     local item = held(player)
-    if not item then
-        result.error = "preset-book-none"
-        return result
-    end
-    local list = {}
-    blueprints_in(item, list, 0)
-    if #list == 0 then
-        result.error = "preset-book-none"
-        return result
-    end
-    local controller = state.get(player.index)
-    local seen_missing = {}
-    local found = false
-    for _, bp in ipairs(list) do
-        local tag = source_tag(bp)
-        if tag then
-            found = true
-            local ok, info = presets.import(controller, tag.preset)
-            if ok then
-                result.imported = result.imported + 1
-                for _, name in ipairs(info --[[@as string[] ]]) do
-                    if not seen_missing[name] then
-                        seen_missing[name] = true
-                        result.missing[#result.missing + 1] = name
-                    end
-                end
-            elseif info == "too-many" then
-                result.full = true
-                break
-            elseif not result.error then
-                result.error = "preset-" .. info
-            end
-        end
-    end
-    if not found then result.error = "preset-book-no-data" end
-    return result
-end
-
---- The drawings the held book or blueprint carries, as export data (drawings.lua):
---- books in it are folders, and so is the book itself if it was a folder's.
---- @param player LuaPlayer
---- @return table|nil data, string|nil err  # an error key suffix
-function lib.read_drawings(player)
-    local item = held(player)
-    local contents = item and contents_of(item)
-    if not (item and contents) then return nil, "drawing-book-none" end
-    local list, index = {}, {}
+    if not (item and contents_of(item)) then return nil, "none" end
     --- @return table|nil node
     local function node_of(inner, depth)
         local inside = contents_of(inner)
         if not inside or depth > drawings.MAX_DEPTH then return nil end
-        if inside ~= "blueprint" then
-            local children = {}
-            for _, child in ipairs(inside --[[@as table]]) do children[#children + 1] = node_of(child, depth + 1) end
-            return children[1] and { name = inner.label, children = children } or nil
+        if inside == "blueprint" then
+            local tag = source_tag(inner)
+            return tag and leaf(tag, inner.label)
         end
-        local tag = source_tag(inner)
-        local curve = tag and type(tag.curve) == "string" and export_string.decode(tag.curve)
-        if not (tag and curve) then return nil end
+        local children = {}
+        for _, child in ipairs(inside --[[@as table]]) do children[#children + 1] = node_of(child, depth + 1) end
+        return children[1] and { name = inner.label, children = children } or nil
+    end
+    local top = node_of(item, 1)
+    if not top then return nil, "no-data" end
+    return top.children and (top.name or "") == label and top.children or { top }
+end
+
+--- Add every preset the held book or blueprint carries, books in it as folders.
+--- @param player LuaPlayer
+--- @return PresetImport  # (error preset-book-none, -no-data: nothing held, no presets in it)
+function lib.import(player)
+    local nodes, err = read(player, lib.BOOK_LABEL, function(tag) return (export_string.decode(tag.preset) or {}) --[[@as table]] end)
+    if not nodes then return { imported = 0, missing = {}, error = "preset-book-" .. err } end
+    return presets.import_data(state.get(player.index), { format = presets.TREE_FORMAT, version = presets.TREE_VERSION, nodes = nodes },
+        presets.make_layer)
+end
+
+--- The drawings the held book or blueprint carries, as export data (drawings.lua).
+--- @param player LuaPlayer
+--- @return table|nil data, string|nil err  # an error key suffix
+function lib.read_drawings(player)
+    local list, index = {}, {}
+    local nodes, err = read(player, lib.DRAWINGS_LABEL, function(tag, name)
+        local curve = type(tag.curve) == "string" and export_string.decode(tag.curve)
+        if not curve then return nil end
         if not index[tag.preset] then
             list[#list + 1] = export_string.decode(tag.preset) or {}
             index[tag.preset] = #list
         end
-        return { name = inner.label, curve = curve, preset = index[tag.preset] }
-    end
-    local top = node_of(item, 1)
-    if not top then return nil, "drawing-book-no-data" end
-    local unpacked = top.children and (top.name or "") == lib.DRAWINGS_LABEL
-    return { format = drawings.FORMAT, version = drawings.VERSION, presets = list, nodes = unpacked and top.children or { top } }
+        return { name = name, curve = curve, preset = index[tag.preset] }
+    end)
+    if not nodes then return nil, "drawing-book-" .. err end
+    return { format = drawings.FORMAT, version = drawings.VERSION, presets = list, nodes = nodes }
 end
 
 return lib

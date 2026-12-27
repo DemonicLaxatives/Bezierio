@@ -1,8 +1,7 @@
 --- The preset bar above the layer list (group = "preset"): switch, rename, copy,
 --- delete, export and import layer stacks, and the preset manager window's
---- actions (gui/preset_manager.lua builds it): select, reorder, hide, rename,
---- copy and delete any preset, every shown preset to a blueprint book and presets
---- back from one. The drop-down lists the shown presets (and the selected one). A
+--- actions (gui/preset_manager.lua builds it), on its marked row: a preset, or a
+--- folder with everything in it. The drop-down lists the shown presets (and the selected one). A
 --- preset another drawing uses can't be deleted. The export window
 --- also makes a blueprint of the preset, like the book's; the import button imports
 --- straight away while the player holds such a blueprint (or book).
@@ -50,7 +49,7 @@ local function fill_bar(frame, player)
         local field = bar.add {
             type = "textfield",
             name = "preset_name",
-            text = controller.presets[ui.preset_index].name,
+            text = presets.selected(controller).name,
             tags = { group = "preset", action = "rename" },
             tooltip = { "tooltip.preset-name" },
         }
@@ -85,7 +84,7 @@ local function fill_bar(frame, player)
     tool_button(bar, "preset_rename", "utility/rename_icon", "preset-rename", "toggle_rename",
         { auto_toggle = true, toggled = mode == "rename" })
     tool_button(bar, "preset_copy", "utility/copy", "preset-copy", "copy")
-    local kept = drawings.keeps_preset(controller, ui.preset_index)
+    local kept = drawings.keeps_preset(controller, presets.selected(controller).id)
     tool_button(bar, "preset_delete", "utility/trash", "preset-delete" .. (kept and "-" .. kept or ""), "delete", { enabled = kept == nil })
     -- (export / import: the import / export window; pressed while it shows them)
     local open = string_window.get(player)
@@ -128,13 +127,14 @@ local function preset_changed(player)
     layer_view.accept(player)
     -- (a preset's export string would be out of date)
     local open = string_window.get(player)
-    if open and open.tags.kind == "preset" then string_window.close_window(player) end
+    if open and (open.tags.kind == "preset" or open.tags.kind == "presets") then string_window.close_window(player) end
     local ui = state.ui(player.index)
     ui.selected_layer = 0
     ui.preset_mode = nil
     state.changed(player.index)
     lib.refresh(player)
     layer_view.refresh(player)
+    preset_manager.sync(player)
 end
 
 --- @param e EventData.on_gui_selection_state_changed
@@ -167,7 +167,7 @@ lib["toggle_export"] = function(e)
     if player then string_window.toggle(player, "preset", "export") end
 end
 
-local report_import
+local report_import, report_book
 
 --- Holding a blueprint (or book) that carries presets: import them straight away.
 --- Otherwise (nothing held, or no preset in it) the import window, to paste a string.
@@ -179,7 +179,7 @@ lib["toggle_import"] = function(e)
     if result.imported == 0 and (result.error == "preset-book-none" or result.error == "preset-book-no-data") then
         string_window.toggle(player, "preset", "import")
     else
-        report_import(player, result)
+        report_book(player, result)
     end
 end
 
@@ -190,14 +190,15 @@ lib["export_blueprint"] = function(e)
     local controller = state.get(e.player_index)
     -- (a book export still being made shares work.book: let it finish)
     if controller.work.book and not controller.work.book.single then return end
-    preset_book.start(controller, preset_book.new_job(controller, true))
+    preset_book.start(controller, preset_book.new_single_job(controller))
 end
 
 --- @param e EventData.on_gui_confirmed
 lib["rename"] = function(e)
     local player = game.get_player(e.player_index)
     if not player then return end
-    presets.rename(state.get(e.player_index), e.element.text)
+    local controller = state.get(e.player_index)
+    presets.rename(controller, presets.selected(controller).id, e.element.text)
     state.ui(e.player_index).preset_mode = nil
     lib.refresh(player)
 end
@@ -216,42 +217,18 @@ end
 --- @param e EventData.on_gui_click
 lib["delete"] = function(e)
     local player, controller = game.get_player(e.player_index), state.get(e.player_index)
-    if not player or drawings.keeps_preset(controller, controller.ui.preset_index) then return end
-    if presets.delete(controller) then preset_changed(player) end
+    local id = presets.selected(controller).id --[[@as integer]]
+    if not player or drawings.keeps_preset(controller, id) then return end
+    if presets.delete(controller, id) then preset_changed(player) end
 end
 
---- Add a preset from an export string and select it.
+--- Say how adding presets went.
 --- @param player LuaPlayer
---- @param text string
---- @return boolean ok  # (otherwise the player was told why)
-function lib.load(player, text)
-    local ok, result = presets.import(state.get(player.index), text)
-    if not ok then
-        player.print({ "bezierio-message.preset-" .. result })
-        return false
-    end
-    if #result > 0 then
-        player.print({ "bezierio-message.preset-missing-items", table.concat(result --[[@as string[] ]], ", ") })
-    end
-    preset_changed(player)
-    return true
-end
-
---- Preset manager: every shown preset in a blueprint book, in the cursor once
---- it's made (over a few ticks: jobs.lua). Again while one is being made: starts over.
---- @param e EventData.on_gui_click
-lib["export_book"] = function(e)
-    local controller = state.get(e.player_index)
-    preset_book.start(controller, preset_book.new_job(controller))
-end
-
---- Say how adding the held book's (or blueprint's) presets went.
---- @param player LuaPlayer
---- @param result PresetBookImport
+--- @param result PresetImport
+--- @return boolean ok  # some were added
 report_import = function(player, result)
     if result.imported > 0 then
         preset_changed(player)
-        player.print({ "bezierio-message.preset-book-imported", result.imported })
     else
         lib.refresh(player) -- (the import button: not left pressed)
         if result.error and not result.full then player.print({ "bezierio-message." .. result.error }) end
@@ -260,100 +237,24 @@ report_import = function(player, result)
     if #result.missing > 0 then
         player.print({ "bezierio-message.preset-missing-items", table.concat(result.missing, ", ") })
     end
+    return result.imported > 0
 end
 
---- Preset manager: the presets the held book (or blueprint) carries, added.
---- @param e EventData.on_gui_click
-lib["import_book"] = function(e)
-    local player = game.get_player(e.player_index)
-    if player then report_import(player, preset_book.import(player)) end
+--- Add the presets of an export string; the last one is selected.
+--- @param player LuaPlayer
+--- @param text string
+--- @return boolean ok  # (otherwise the player was told why)
+function lib.load(player, text)
+    local result = presets.import(state.get(player.index), text)
+    if result.imported > 1 then player.print({ "bezierio-message.preset-book-imported", result.imported }) end
+    return report_import(player, result)
 end
 
---- The preset bar's list button, and the manager's close button.
---- @param e EventData.on_gui_click
-lib["toggle_manager"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    if preset_manager.get(player) then preset_manager.close_window(player) else preset_manager.open(player) end
-end
-
---- Preset manager: a shown preset's name, clicked: select it.
---- @param e EventData.on_gui_click
-lib["manager_select"] = function(e)
-    local player = game.get_player(e.player_index)
-    if player and presets.select(state.get(e.player_index), e.element.tags.idx --[[@as integer]]) then
-        preset_changed(player)
-    end
-end
-
---- Preset manager: up / down (tags.delta).
---- @param e EventData.on_gui_click
-lib["manager_move"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    local tags = e.element.tags
-    if presets.move(state.get(e.player_index), tags.idx --[[@as integer]], tags.delta --[[@as integer]]) then
-        state.ui(e.player_index).manager_rename = nil
-    end
-    lib.refresh(player)
-end
-
---- Preset manager: the eye; hide from the drop-down or show again.
---- @param e EventData.on_gui_click
-lib["manager_visible"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    local controller = state.get(e.player_index)
-    local idx = e.element.tags.idx --[[@as integer]]
-    local preset = controller.presets[idx]
-    presets.set_hidden(controller, idx, not (preset and preset.hidden))
-    lib.refresh(player)
-end
-
---- Preset manager: the rename button shows a name field in its row (again: hides it).
---- @param e EventData.on_gui_click
-lib["manager_toggle_rename"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    local ui = state.ui(e.player_index)
-    local idx = e.element.tags.idx --[[@as integer]]
-    ui.manager_rename = ui.manager_rename ~= idx and idx or nil
-    lib.refresh(player)
-end
-
---- Preset manager: Enter in a row's name field.
---- @param e EventData.on_gui_confirmed
-lib["manager_rename"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    presets.rename(state.get(e.player_index), e.element.text, e.element.tags.idx --[[@as integer]])
-    state.ui(e.player_index).manager_rename = nil
-    lib.refresh(player)
-end
-
---- Preset manager: a copy right after the row's preset.
---- @param e EventData.on_gui_click
-lib["manager_copy"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    if presets.copy(state.get(e.player_index), e.element.tags.idx --[[@as integer]]) then
-        state.ui(e.player_index).manager_rename = nil
-    else
-        player.print({ "bezierio-message.preset-too-many" })
-    end
-    lib.refresh(player)
-end
-
---- Preset manager: delete the row's preset.
---- @param e EventData.on_gui_click
-lib["manager_delete"] = function(e)
-    local player = game.get_player(e.player_index)
-    if not player then return end
-    local controller = state.get(e.player_index)
-    local before, idx = controller.presets[controller.ui.preset_index], e.element.tags.idx --[[@as integer]]
-    if drawings.keeps_preset(controller, idx) or not presets.delete(controller, idx) then return end
-    controller.ui.manager_rename = nil
-    if controller.presets[controller.ui.preset_index] ~= before then preset_changed(player) else lib.refresh(player) end
+--- Say how adding the held book's (or blueprint's) presets went.
+--- @param player LuaPlayer
+--- @param result PresetImport
+report_book = function(player, result)
+    if report_import(player, result) then player.print({ "bezierio-message.preset-book-imported", result.imported }) end
 end
 
 --- A new preset with just an empty layer 0, selected.
@@ -362,6 +263,108 @@ lib["new"] = function(e)
     local player = game.get_player(e.player_index)
     if player and presets.new(state.get(e.player_index)) then preset_changed(player) end
 end
+
+-- The manager ------------------------------------------------------------------------
+
+--- Add an action of the manager's. Any but Delete itself takes back the question
+--- whether to delete.
+--- @param name string
+--- @param fn fun(player: LuaPlayer, controller: Controller, id: integer, e: table)  # id: the element's node, else the marked row
+local function action(name, fn)
+    lib[name] = function(e)
+        local player = game.get_player(e.player_index)
+        if not player then return end
+        local controller = state.get(e.player_index)
+        local id = e.element.tags.id or controller.ui.preset_node or presets.ROOT
+        if not controller.preset_nodes[id] then return end
+        if name ~= "manager_delete" then controller.ui.manager_delete = nil end
+        fn(player, controller, id, e)
+    end
+end
+
+--- The preset bar's list button, and the manager's close button.
+action("toggle_manager", function(player)
+    if preset_manager.get(player) then preset_manager.close_window(player) else preset_manager.open(player) end
+end)
+
+--- A row: marked, and a shown preset selected.
+action("mark", function(player, controller, id)
+    presets.mark(controller, id)
+    -- (the string shown for another row)
+    local open = string_window.get(player)
+    if open and open.tags.kind == "presets" then string_window.close_window(player) end
+    for i, preset in ipairs(controller.presets) do
+        if preset.id == id and presets.select(controller, i) then return preset_changed(player) end
+    end
+    preset_manager.sync(player)
+end)
+
+action("fold", function(player, controller, id)
+    presets.toggle_collapsed(controller, id)
+    preset_manager.refresh(player)
+end)
+
+--- The eye: list it in the main window's drop-down, or not.
+action("visible", function(player, controller, id, e)
+    presets.set_hidden(controller, id, not e.element.toggled)
+    lib.refresh(player)
+end)
+
+action("new_folder", function(player, controller)
+    controller.ui.manager_rename = presets.new_folder(controller) -- (to be named at once)
+    preset_manager.refresh(player)
+end)
+
+action("move", function(player, controller, id, e)
+    if not presets.move(controller, id, e.element.tags.delta) then return end
+    lib.refresh(player)
+    preset_manager.sync(player)
+end)
+
+action("manager_toggle_rename", function(player, controller, id)
+    local ui = controller.ui
+    ui.manager_rename = ui.manager_rename ~= id and id ~= presets.ROOT and id or nil
+    preset_manager.refresh(player)
+end)
+
+action("rename_row", function(player, controller, id, e)
+    presets.rename(controller, id, e.element.text)
+    controller.ui.manager_rename = nil
+    lib.refresh(player)
+end)
+
+--- Right after the marked one, and marked.
+action("manager_copy", function(player, controller, id)
+    local copy = presets.copy(controller, id)
+    if not copy then return player.print({ "bezierio-message.preset-too-many" }) end
+    presets.mark(controller, copy)
+    lib.refresh(player)
+    preset_manager.sync(player)
+end)
+
+--- The marked row, with everything in it: a folder with presets only when clicked again.
+action("manager_delete", function(player, controller, id)
+    local ui, before = controller.ui, presets.selected(controller)
+    if id == presets.ROOT or drawings.keeps_preset(controller, id) then return end
+    if controller.preset_nodes[id].children and presets.count(controller, id) > 0 and ui.manager_delete ~= id then
+        ui.manager_delete = id
+        preset_manager.sync(player)
+        return
+    end
+    ui.manager_delete, ui.manager_rename = nil, nil
+    if not presets.delete(controller, id) then return end
+    if presets.selected(controller) ~= before then preset_changed(player) else lib.refresh(player) end
+end)
+
+action("manager_toggle_export", function(player) string_window.toggle(player, "presets", "export") end)
+
+--- The marked row in a blueprint book, in the cursor once it's made (over a few
+--- ticks: jobs.lua). Again while one is being made: starts over.
+action("export_book", function(_, controller, id)
+    preset_book.start(controller, preset_book.new_job(controller, id))
+end)
+
+action("import_book", function(player) report_book(player, preset_book.import(player)) end)
 
 --- @param e EventData.on_gui_click
 lib["import"] = function(e)

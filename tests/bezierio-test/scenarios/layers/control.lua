@@ -356,6 +356,9 @@ step("settings window", function(player)
   check(el(player, "setting_draw_on_map").state, "drawing on the map: on by default")
   dev("set_checked", P, "setting_draw_on_map", false)
   check(controller().settings.draw_on_map == false, "drawing on the map off")
+  check(el(player, "setting_preview_on_map").state, "previews on the map: on by default")
+  dev("set_checked", P, "setting_preview_on_map", false)
+  check(controller().settings.preview_on_map == false, "previews on the map off")
   dev("set_elem", P, "setting_cover_2", "landfill")
   check(controller().settings.cover_tiles[1] == "landfill" and el(player, "setting_cover_1").elem_value == "landfill"
     and el(player, "setting_cover_2").elem_value == nil, "cover tiles: listed, closed up")
@@ -371,82 +374,187 @@ step("settings window", function(player)
   check(not player.gui.screen.bezierio_settings_window and not el(player, "settings_button").toggled, "settings window closed")
 end)
 
+--- The preset manager's marked row acted on: mark one by name (nil: as it is), click a button.
+local function manage(name, button)
+  if name then
+    for id, node in pairs(controller().preset_nodes) do
+      if node.name == name then dev("click", P, "preset_manager_label_" .. id) end
+    end
+  end
+  if button then dev("click", P, "preset_manager_" .. button) end
+end
+local function preset_id(name)
+  for id, node in pairs(controller().preset_nodes) do
+    if node.name == name and id ~= 1 then return id end
+  end
+end
+--- The presets' tree in one line: Name, Folder[...], hidden ones with a star.
+local function preset_tree(id)
+  local out = {}
+  for i, child in ipairs(controller().preset_nodes[id or 1].children) do
+    local node = controller().preset_nodes[child]
+    out[i] = node.name .. (node.hidden and "*" or "") .. (node.children and "[" .. preset_tree(child) .. "]" or "")
+  end
+  return table.concat(out, ",")
+end
+
 step("preset manager: select, reorder, hide, rename, copy, delete", function(player)
   dev("add_builtin_presets", P)
-  local function names()
-    local out = {}
-    for i, p in ipairs(controller().presets) do out[i] = p.name .. (p.hidden and "*" or "") end
-    return table.concat(out, ",")
-  end
   local function dropdown()
     local d, out = el(player, "preset_select"), {}
     for i = 1, #d.items do out[i] = d.get_item(i) end
     return table.concat(out, ",")
   end
-  check(names() == "Default,early-game wall,mid-game wall,railway", "four presets: " .. names())
+  local function selected() return controller().presets[controller().ui.preset_index].name end
+  local function eye(name) return "preset_manager_visible_" .. preset_id(name) end
+  check(preset_tree() == "Default,early-game wall,mid-game wall,railway", "four presets: " .. preset_tree())
   dev("click", P, "preset_manager_button")
   check(player.gui.screen.bezierio_preset_window and el(player, "preset_manager_button").toggled
-    and el(player, "preset_manager_label_4") and not el(player, "preset_manager_label_5"), "manager open, a row per preset")
-  check(not el(player, "preset_manager_up_1").enabled and not el(player, "preset_manager_down_4").enabled, "no moving past the ends")
+    and el(player, "preset_manager_label_" .. preset_id("railway")) and #el(player, "preset_manager_table").children == 5 * 3, "manager open, a row per preset and the top one")
+  dev("click", P, "preset_manager_label_1")
+  check(not el(player, "preset_manager_up").enabled and not el(player, "preset_manager_delete").enabled and not el(player, "preset_manager_copy").enabled
+    and el(player, "preset_manager_export").enabled and not el(player, "preset_manager_visible_1"), "the top row stays as it is")
 
-  dev("click", P, "preset_manager_label_2")
-  check(controller().ui.preset_index == 2 and el(player, "preset_select").selected_index == 2, "a name clicked: selected")
-  dev("click", P, "preset_manager_down_2")
-  check(names() == "Default,mid-game wall,early-game wall,railway" and controller().ui.preset_index == 3, "moved down, still selected")
+  manage("early-game wall")
+  check(selected() == "early-game wall" and el(player, "preset_select").selected_index == 2
+    and el(player, "preset_manager_label_" .. preset_id("early-game wall")).toggled, "a row clicked: marked and selected")
+  manage(nil, "down")
+  check(preset_tree() == "Default,mid-game wall,early-game wall,railway" and controller().ui.preset_index == 3, "moved down, still selected")
   check(dropdown() == "Default,mid-game wall,early-game wall,railway" and el(player, "preset_select").selected_index == 3, "the drop-down follows")
-  dev("click", P, "preset_manager_up_3")
-  check(names() == "Default,early-game wall,mid-game wall,railway" and controller().ui.preset_index == 2, "and back up")
+  manage(nil, "up")
+  check(preset_tree() == "Default,early-game wall,mid-game wall,railway" and controller().ui.preset_index == 2, "and back up")
 
-  dev("click", P, "preset_manager_visible_3")
-  check(names() == "Default,early-game wall,mid-game wall*,railway" and dropdown() == "Default,early-game wall,railway", "hidden from the drop-down")
-  check(el(player, "preset_manager_label_3").tags.action == nil and el(player, "preset_manager_visible_3").toggled == false, "a hidden one can't be selected")
+  dev("click", P, eye("mid-game wall"))
+  check(preset_tree() == "Default,early-game wall,mid-game wall*,railway" and dropdown() == "Default,early-game wall,railway", "hidden from the drop-down")
+  manage("mid-game wall")
+  check(selected() == "early-game wall" and el(player, eye("mid-game wall")).toggled == false, "a hidden one is marked, not selected")
   dev("select", P, "preset_select", 3)
-  check(controller().ui.preset_index == 4, "the drop-down's third entry is the fourth preset")
-  dev("click", P, "preset_manager_visible_4")
-  check(names() == "Default,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 4
-    and dropdown() == "Default,early-game wall,railway" and el(player, "preset_select").selected_index == 3, "the selected one hidden: still selected (its drawing uses it), and listed")
+  check(controller().ui.preset_index == 4 and el(player, "preset_manager_label_" .. preset_id("railway")).toggled, "the drop-down's third entry is the fourth preset, marked")
+  dev("click", P, eye("railway"))
+  check(selected() == "railway" and dropdown() == "Default,early-game wall,railway" and el(player, "preset_select").selected_index == 3,
+    "the selected one hidden: still selected (its drawing uses it), and listed")
   dev("select", P, "preset_select", 2)
-  check(controller().ui.preset_index == 2 and dropdown() == "Default,early-game wall", "another selected: not listed any more")
-  dev("click", P, "preset_manager_visible_1")
-  check(not el(player, "preset_manager_visible_2").enabled, "the last shown one can't be hidden")
-  dev("click", P, "preset_manager_visible_1")
-  check(names() == "Default,early-game wall,mid-game wall*,railway*", "shown again")
+  check(selected() == "early-game wall" and dropdown() == "Default,early-game wall", "another selected: not listed any more")
+  dev("click", P, eye("Default"))
+  check(not el(player, eye("early-game wall")).enabled, "the last shown one can't be hidden")
+  dev("click", P, eye("Default"))
+  check(preset_tree() == "Default,early-game wall,mid-game wall*,railway*", "shown again")
 
-  dev("click", P, "preset_manager_rename_1")
-  dev("set_text", P, "preset_manager_name_1", "Start")
-  check(names():sub(1, 6) == "Start," and dropdown():sub(1, 6) == "Start," and el(player, "preset_manager_label_1"), "renamed in the manager")
-  dev("click", P, "preset_manager_copy_1")
-  check(names() == "Start,Start 2,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 3, "a copy right after, the selection stays")
-  dev("click", P, "preset_manager_delete_2")
-  check(names() == "Start,early-game wall,mid-game wall*,railway*" and controller().ui.preset_index == 2, "deleted")
-  dev("click", P, "preset_manager_delete_2")
-  check(names() == "Start,mid-game wall*,railway*" and controller().ui.preset_index == 1, "the selected one deleted: the one before it")
-  dev("click", P, "preset_manager_new")
-  check(names() == "Start,mid-game wall*,railway*,Preset" and controller().ui.preset_index == 4, "a new one, selected")
-  dev("click", P, "preset_manager_delete_4")
+  manage("Default", "rename")
+  dev("set_text", P, "preset_manager_name_" .. preset_id("Default"), "Start")
+  check(preset_tree():sub(1, 6) == "Start," and dropdown():sub(1, 6) == "Start," and el(player, "preset_manager_label_" .. preset_id("Start")), "renamed in the manager")
+  manage(nil, "copy")
+  check(preset_tree() == "Start,Start 2,early-game wall,mid-game wall*,railway*" and selected() == "Start"
+    and el(player, "preset_manager_label_" .. preset_id("Start 2")).toggled, "a copy right after, marked; the selection stays")
+  manage(nil, "delete")
+  check(preset_tree() == "Start,early-game wall,mid-game wall*,railway*" and selected() == "Start", "deleted")
+  manage("early-game wall", "delete")
+  check(preset_tree() == "Start,mid-game wall*,railway*" and selected() == "Start", "the selected one deleted: the one before it")
+  dev("click", P, "preset_manager_label_1")
+  manage(nil, "new")
+  check(preset_tree() == "Start,mid-game wall*,railway*,Preset" and selected() == "Preset", "a new one, selected")
+  manage(nil, "delete")
 
   -- locked while a layer's settings are open
+  manage("Start")
   dev("click", P, "layer_settings_1")
-  check(not el(player, "preset_manager_delete_1").enabled and not el(player, "preset_manager_visible_2").enabled
+  check(not el(player, "preset_manager_copy").enabled and not el(player, eye("mid-game wall")).enabled
     and not el(player, "preset_manager_new").enabled, "manager greyed out")
   dev("set_value", P, "offset_slider", 2) -- (a live edit rebuilds the main window's rows)
   dev("click_raw", P, "preset_manager_button")
   dev("click_raw", P, "preset_manager_button")
-  check(not el(player, "preset_manager_new").enabled and not el(player, "preset_manager_delete_1").enabled, "still greyed out after a rebuild")
-  dev("click_raw", P, "preset_manager_visible_2")
-  check(names() == "Start,mid-game wall*,railway*", "and its buttons do nothing")
+  check(not el(player, "preset_manager_new").enabled and not el(player, "preset_manager_copy").enabled, "still greyed out after a rebuild")
+  dev("click_raw", P, eye("mid-game wall"))
+  check(preset_tree() == "Start,mid-game wall*,railway*", "and its buttons do nothing")
   dev("click", P, "layer_cancel")
-  check(el(player, "preset_manager_delete_1").enabled and el(player, "preset_manager_visible_2").enabled, "usable again")
+  check(el(player, "preset_manager_copy").enabled and el(player, eye("mid-game wall")).enabled, "usable again")
   dev("click", P, "preset_manager_close")
   check(not player.gui.screen.bezierio_preset_window and not el(player, "preset_manager_button").toggled, "closed")
   dev("click", P, "preset_manager_button")
-  dev("click", P, "preset_manager_visible_2")
-  dev("click", P, "preset_manager_visible_3")
-  dev("click", P, "preset_manager_delete_2")
-  dev("click", P, "preset_manager_delete_2")
-  check(names() == "Start", "back to one preset")
-  dev("click", P, "preset_manager_rename_1")
-  dev("set_text", P, "preset_manager_name_1", "Default")
+  manage("mid-game wall", "delete")
+  manage("railway", "delete")
+  check(preset_tree() == "Start" and not el(player, "preset_manager_delete").enabled, "back to one preset")
+  manage("Start", "rename")
+  dev("set_text", P, "preset_manager_name_" .. preset_id("Start"), "Default")
+  dev("click", P, "preset_manager_button")
+end)
+
+step("preset manager: folders", function(player)
+  dev("add_builtin_presets", P)
+  dev("click", P, "preset_manager_button")
+  local function eye(name) return "preset_manager_visible_" .. preset_id(name) end
+  dev("click", P, "preset_manager_label_1")
+  manage(nil, "new_folder")
+  local walls = preset_id("Folder")
+  check(el(player, "preset_manager_name_" .. walls), "a new folder, to be named")
+  dev("set_text", P, "preset_manager_name_" .. walls, "Walls")
+  manage("railway", "down")
+  check(preset_tree() == "Default,early-game wall,mid-game wall,Walls[railway]", "into the folder")
+  manage("mid-game wall", "down")
+  manage("mid-game wall", "down")
+  check(preset_tree() == "Default,early-game wall,Walls[mid-game wall,railway]"
+    or preset_tree() == "Default,early-game wall,Walls[railway,mid-game wall]", "two in it: " .. preset_tree())
+  manage("Walls", "new")
+  check(controller().preset_nodes[walls].children[3] == preset_id("Preset") and controller().ui.preset_index == 5, "a new one goes in the marked folder")
+  manage("Default")
+  dev("click", P, eye("Walls"))
+  check(#el(player, "preset_select").items == 2 and not el(player, eye("Walls")).toggled and el(player, eye("railway")).toggled, "a folder's eye hides all in it")
+  manage("railway")
+  check(controller().presets[controller().ui.preset_index].name == "Default", "not to be selected then")
+  dev("click", P, eye("Walls"))
+  check(#el(player, "preset_select").items == 5, "listed again")
+  dev("click", P, "preset_manager_arrow_" .. walls)
+  check(not el(player, "preset_manager_label_" .. preset_id("railway")) and el(player, "preset_manager_label_" .. walls).toggled, "folded: the folder is marked")
+
+  -- as a string, and back
+  manage("Walls", "export")
+  local text = el(player, "presets_string").text
+  local data = helpers.json_to_table(helpers.decode_string(text) --[[@as string]])
+  check(data and data.format == "bezierio-presets" and data.nodes[1].name == "Walls" and #data.nodes[1].children == 3
+    and el(player, "preset_manager_export").toggled, "the folder as a string")
+  dev("click", P, "preset_manager_label_1")
+  check(not player.gui.screen.bezierio_string_window and not el(player, "preset_manager_export").toggled, "another row: closed")
+  local before = #controller().presets
+  manage(nil, "import")
+  el(player, "preset_import_text").text = text
+  dev("click", P, "preset_import_confirm")
+  local copy = controller().preset_nodes[preset_id("Walls 2")]
+  check(#controller().presets == before + 3 and copy and copy.parent == 1 and #copy.children == 3
+    and not player.gui.screen.bezierio_string_window, "and back, a folder: " .. preset_tree())
+
+  -- in a book: the folder is a book in it (the empty preset left out)
+  dev("click", P, eye("Walls 2"))
+  dev("click", P, "preset_manager_label_1")
+  dev("click", P, "preset_book_export")
+end, "idle")
+
+step("... in a blueprint book, and back", function(player)
+  local book = player.cursor_stack
+  check(book and book.valid_for_read and book.is_blueprint_book and book.label == "Bézierio presets", "a book in the cursor")
+  local inv = book.get_inventory(defines.inventory.item_main) --[[@as LuaInventory]]
+  local inner
+  for i = 1, #inv do if inv[i].valid_for_read and inv[i].is_blueprint_book then inner = inv[i] end end
+  local count = inner and inner.get_inventory(defines.inventory.item_main).get_item_count("blueprint")
+  check(inner and inner.label == "Walls" and count == 2 and inv.get_item_count("blueprint") == 2 and inv.get_item_count("blueprint-book") == 1,
+    "a book in it for the shown folder")
+  local before = #controller().presets
+  dev("click", P, "preset_book_import")
+  local copy = controller().preset_nodes[preset_id("Walls 3")]
+  check(#controller().presets == before + 4 and copy and #copy.children == 2, "and back: " .. preset_tree())
+  player.clear_cursor()
+
+  -- a folder is deleted at the second click
+  manage("Walls 3", "delete")
+  check(controller().preset_nodes[preset_id("Walls 3")] and el(player, "preset_manager_delete_confirm").visible, "asked first")
+  manage("Default")
+  check(not el(player, "preset_manager_delete_confirm").visible, "taken back")
+  for _, name in ipairs({ "Walls", "Walls 2", "Walls 3" }) do
+    manage(name, "delete")
+    manage(nil, "delete")
+    check(not preset_id(name), name .. " deleted")
+  end
+  while #controller().presets > 1 do manage(controller().presets[2].name, "delete") end
+  check(preset_tree() == "Default" and controller().ui.preset_index == 1, "one left: " .. preset_tree())
   dev("click", P, "preset_manager_button")
 end)
 
@@ -462,7 +570,8 @@ step("presets to a blueprint book and back", function(player)
   check(n == 6 and list[5].layers[1] == nil and list[6].name == "Path" and list[6].layers[0].type == "tile",
     "four presets with entities, an empty one and a tiles-only one")
   dev("click", P, "preset_manager_button")
-  dev("click", P, "preset_manager_visible_2") -- hidden: left out of the book
+  dev("click", P, "preset_manager_visible_" .. list[2].id) -- hidden: left out of the book
+  dev("click", P, "preset_manager_label_1")
   dev("click", P, "preset_book_export")
   check(not (player.cursor_stack.valid_for_read and player.cursor_stack.is_blueprint_book) and controller().work.book, "made over the next ticks")
 end, "idle")
@@ -523,7 +632,7 @@ step("... the book in the cursor, and back", function(player)
   dev("click", P, "preset_book_import")
   check(#controller().presets == n + 6, "nothing to import without a blueprint")
   player.clear_cursor()
-  while #controller().presets > 1 do dev("click", P, "preset_manager_delete_2") end
+  while #controller().presets > 1 do manage(controller().presets[2].name, "delete") end
   dev("click", P, "preset_manager_button")
   check(controller().ui.preset_index == 1 and not controller().presets[1].hidden, "one preset left, selected")
 end)

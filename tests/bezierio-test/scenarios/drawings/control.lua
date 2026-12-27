@@ -342,10 +342,14 @@ end, "idle")
 step("a preset in use can't be deleted", function(player)
   dev("click", P, "drawing_label_" .. storage.first)
   dev("click", P, "preset_manager_button")
-  check(not el(player, "preset_manager_delete_2").enabled and el(player, "preset_manager_delete_2").tooltip[1] == "tooltip.preset-delete-used", "other drawings use it")
+  local used = controller().presets[2].id
+  controller().ui.preset_node = used -- (a click on its row would select it)
+  dev("click", P, "preset_manager_button")
+  dev("click", P, "preset_manager_button")
+  check(not el(player, "preset_manager_delete").enabled and el(player, "preset_manager_delete").tooltip[1] == "tooltip.preset-delete-used", "other drawings use it")
   dev("click", P, "preset_manager_new")
-  check(node(storage.first).preset.name == "Preset 2" and el(player, "preset_manager_delete_3").enabled, "one only the selected drawing uses can be")
-  dev("click", P, "preset_manager_delete_3")
+  check(node(storage.first).preset.name == "Preset 2" and el(player, "preset_manager_delete").enabled, "one only the selected drawing uses can be")
+  dev("click", P, "preset_manager_delete")
   check(node(storage.first).preset.name == "Preset", "the drawing gets the one selected next")
   dev("click", P, "preset_manager_button")
   dev("click", P, "main_close_button")
@@ -375,7 +379,7 @@ step("... above a curve going sideways", function(player)
 end, "idle")
 
 step("... clicked", function(player)
-  local first, last = dev("widget", P, "draw"), dev("widget", P, "blueprint")
+  local first, last = dev("widget", P, "move"), dev("widget", P, "blueprint")
   check(first and last.x > first.x and first.y < -91 and math.abs((first.x + last.x) / 2 - 10) < 0.01, "in a row above the last click")
   local points, id = #controller().curve.points, ui().drawing
   storage.preview = node(id).preview
@@ -391,7 +395,7 @@ end, "idle")
 
 step("... the same size on screen at any zoom", function(player)
   local s = dev("storage").sprites[P].widget
-  check(#s == 2 * (1 + 2 * 6), "a panel, six buttons and icons, in the world and on the map: " .. #s)
+  check(#s == 2 * (1 + 2 * 7), "a panel, seven buttons and icons, in the world and on the map: " .. #s)
   local function width() return dev("widget", P, "blueprint").x - dev("widget", P, "draw").x end
   storage.width = width()
   player.zoom = 0.5
@@ -497,6 +501,26 @@ step("... folders as books in it, blueprints of all they build", function(player
   storage.back = f.id
 end, "idle")
 
+step("... with the progress in the window", function(player)
+  player.clear_cursor()
+  if not player.gui.screen.bezierio_window then flow.open_window(player) end
+  dev("set_budget", 200)
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_book_export")
+end, 12)
+
+step("... shown on the bar", function(player)
+  local bar, value = el(player, "totals_progress"), nil
+  check(controller().work.book and bar.visible and el(player, "totals_length").caption[1] == "label.status-exporting", "exporting shown")
+  value = bar.value
+  check(value > 0 and value < 1 and not el(player, "build_cancel").visible, "under way: " .. value)
+  dev("set_budget", 1000)
+end, "idle")
+
+step("... and gone when it's done", function(player)
+  check(not controller().work.book and not el(player, "totals_progress").visible and player.cursor_stack.is_blueprint_book, "the book in hand, the bar gone")
+end, 2)
+
 step("... everything, and a single drawing", function(player)
   player.clear_cursor()
   dev("click", P, "drawing_label_" .. storage.back)
@@ -527,5 +551,179 @@ step("... nothing held, or nothing in it", function(player)
   check(#node(1).children == 2 * count, "nothing to import")
   player.clear_cursor()
 end, "idle")
+
+-- Moving whole curves -------------------------------------------------------------------
+
+--- Where a drawing's preview is: its objects' first corners, summed.
+local function preview_at(id)
+  local x, y, n = 0, 0, 0
+  local first --- @type LuaRenderObject
+  for _, o in pairs(dev("storage").sprites[P].drawings[id].preview) do
+    if o.valid and o.type == "rectangle" then
+      x, y, n = x + o.left_top.position.x, y + o.left_top.position.y, n + 1
+      first = first or o
+    end
+  end
+  return { x = x / n, y = y / n, n = n, first = first }
+end
+--- Its plan is what planning now gives, and its preview shows it.
+local function check_fits(what)
+  local plan, fresh = controller().work.plan.plan, dev("plan", P)
+  local function text(p)
+    local out = {}
+    for i, e in pairs(p.entities) do out[i] = e.name .. e.position.x .. "," .. e.position.y end
+    table.sort(out)
+    return table.concat(out, " ")
+  end
+  check(plan.done and #plan.entities > 0 and text(plan) == text(fresh), what .. ": as planned afresh")
+end
+
+step("the move icon: a curve with its preview", function(player)
+  if not player.gui.screen.bezierio_window then flow.open_window(player) end
+  for _, id in pairs(node(1).children) do -- (room to click)
+    dev("click", P, "drawing_label_" .. id)
+    dev("click", P, "drawing_delete")
+    if node(id) then dev("click", P, "drawing_delete") end
+  end
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_new_folder")
+  dev("set_text", P, "drawing_name_" .. ui().node, "Moved")
+  storage.folder = ui().node
+  dev("click", P, "drawing_new")
+  dev("select", P, "curve_kind", 1)
+  line(-20, 70, 20, 73.5)
+  storage.a = ui().drawing
+  if not node(storage.a).preview then dev("click", P, "preview_build") end
+end, "idle")
+
+step("... dragged by whole tiles", function(player)
+  storage.before = preview_at(storage.a)
+  storage.points = controller().curve.points
+  local at = dev("widget", P, "move")
+  dev("pointer", P, at)
+  check(ui().pointer_mode == "move", "pressed: move mode, until it's dragged")
+  dev("stroke", P, { at, { x = at.x + 3.2, y = at.y }, { x = at.x + 7.4, y = at.y - 2.6 } })
+  local p = controller().curve.points
+  check(#p == 2 and p[1].x == -13 and p[1].y == 67 and p[2].y == 70.5, "moved by 7, -3: " .. serpent.line(p))
+  check(ui().pointer_mode == nil and not ui().grab, "and let go of")
+end, "idle")
+
+step("... its plan and preview went along", function(player)
+  local was, now = storage.before, preview_at(storage.a)
+  check(was.first.valid and now.n == was.n and math.abs(now.x - was.x - 7) < 0.01 and math.abs(now.y - was.y + 3) < 0.01, "the same objects, moved")
+  check_fits("dragged")
+  local at = dev("widget", P, "move")
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x + 5, y = at.y }, { x = at.x + 9, y = at.y } }, nil, nil, true)
+  check(controller().curve.points[1].x == -13 and not ui().grab, "Esc: back where it was")
+end, "idle")
+
+step("... clicked, then the place clicked", function(player)
+  check_fits("after Esc")
+  dev("pointer", P, dev("widget", P, "move"))
+  dev("pointer", P, { x = 0, y = 71.75 })
+  local p = controller().curve.points
+  check(p[1].x == -20 and p[1].y == 70 and ui().pointer_mode == "move", "its middle there: " .. serpent.line(p))
+  dev("pointer_remove", P, { x = 90, y = 90 })
+  check(ui().pointer_mode == nil and ui().drawing == storage.a, "a right click ends it")
+end, "idle")
+
+step("... off the grid: planned again", function(player)
+  dev("set_setting", P, "move_on_grid", false)
+  local at = dev("widget", P, "move")
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x + 0.25, y = at.y }, { x = at.x + 0.25, y = at.y + 0.5 } })
+  check(controller().curve.points[1].x == -19.75 and controller().curve.points[1].y == 70.5, "by a fraction")
+end, "idle")
+
+step("... while a build of it runs", function(player)
+  check_fits("a fraction")
+  dev("set_setting", P, "move_on_grid", nil)
+  storage.first_cell = dev("plan", P).entities[1]
+  dev("set_budget", 200)
+  dev("click", P, "normal_build")
+end, 2)
+
+step("... the build stays where it was", function(player)
+  local at = dev("widget", P, "move")
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x + 20, y = at.y }, { x = at.x + 20, y = at.y + 20 } })
+end, "idle")
+
+step("... and the curve is moved", function(player)
+  dev("set_budget", 1000)
+  local cell = storage.first_cell
+  check(at(flow.ghosts(player.surface, cell.name), cell.position.x, cell.position.y), "built at the old place: " .. serpent.line(cell) .. #flow.ghosts(player.surface, cell.name))
+  for _, g in pairs(player.surface.find_entities_filtered { type = "entity-ghost" }) do g.destroy() end
+  check_fits("moved during a build")
+  -- back, and another beside it, hidden, and one elsewhere in the same folder
+  local from = dev("widget", P, "move")
+  dev("pointer", P, from)
+  dev("stroke", P, { from, { x = from.x - 20, y = from.y - 20 } }, true)
+  dev("click", P, "drawing_new")
+  line(-20, 85, 20, 85)
+  storage.b = ui().drawing
+  dev("click", P, "draw_curve")
+  check(node(storage.b).parent == storage.folder and not node(storage.b).draw, "two in the folder, one hidden")
+end, "idle")
+
+step("a folder's handle", function(player)
+  dev("click", P, "drawing_label_" .. storage.folder)
+  dev("click", P, "drawing_move")
+  check(el(player, "drawing_move").toggled and ui().mover.id == storage.folder, "Move pressed")
+end, 2)
+
+step("... in the middle of its drawings, dragged", function(player)
+  local at = dev("widget", P, "handle")
+  storage.a1, storage.b1 = node(storage.a).curve.points[1], node(storage.b).curve.points[1]
+  storage.before = preview_at(storage.a)
+  check(at and math.abs(at.x) <= 0.5 and at.y > 74 and at.y < 82, "handle: " .. serpent.line(at))
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x + 4, y = at.y }, { x = at.x + 10.3, y = at.y - 5.2 } }, nil, nil, "lost")
+  check(ui().mover.by.x == 4 and node(storage.a).curve.points[1].x == storage.a1.x, "the outline first: " .. serpent.line(ui().mover))
+  dev("stroke", P, { at, { x = at.x + 10.3, y = at.y - 5.2 } }, true)
+  local a, b = node(storage.a).curve.points[1], node(storage.b).curve.points[1]
+  check(a.x == storage.a1.x + 10 and a.y == storage.a1.y - 5 and b.x == storage.b1.x + 10 and b.y == storage.b1.y - 5, "both moved")
+end, "idle")
+
+step("... previews along, the same objects", function(player)
+  local was, now = storage.before, preview_at(storage.a)
+  check(was.first.valid and now.n == was.n and math.abs(now.x - was.x - 10) < 0.01 and math.abs(now.y - was.y + 5) < 0.01, "moved, not drawn again")
+  local at = dev("widget", P, "handle")
+  dev("pointer", P, at)
+  check(ui().mover.held, "clicked: held")
+  dev("pointer", P, { x = at.x - 10, y = at.y + 5 })
+  check(node(storage.a).curve.points[1].x == storage.a1.x and not ui().mover.held and ui().mover, "put back by a click; the handle stays")
+  dev("pointer_remove", P, { x = 90, y = 90 })
+  check(not ui().mover and not el(player, "drawing_move").toggled, "a right click takes it away")
+end, "idle")
+
+step("... selected: its preview fits its plan", function(player)
+  dev("click", P, "drawing_label_" .. storage.a)
+end, "idle")
+
+step("... with rails, by two tiles", function(player)
+  check_fits("moved unselected, then selected")
+  check(preview_at(storage.a).first.valid, "not drawn again")
+  dev("click", P, "preset_new")
+  dev("set_elem", P, "layer_type", { name = "rail", quality = "normal" })
+  local x, at = controller().curve.points[1].x, dev("widget", P, "move")
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x + 5.2, y = at.y } }, true)
+  check((controller().curve.points[1].x - x) % 2 == 0 and controller().curve.points[1].x > x, "an even move: " .. controller().curve.points[1].x - x)
+end, "idle")
+
+step("... deleted under the handle", function(player)
+  check_fits("rails")
+  dev("click", P, "drawing_label_" .. storage.folder)
+  dev("click", P, "drawing_move")
+  dev("click", P, "drawing_delete")
+  dev("click", P, "drawing_delete")
+  check(not node(storage.folder) and not ui().mover, "gone, the handle too")
+end, "idle")
+
+step("... no handle left", function()
+  check(dev("storage").sprites[P].mover == nil and not dev("widget", P, "handle"), "nothing drawn")
+end)
 
 flow.run("drawings")

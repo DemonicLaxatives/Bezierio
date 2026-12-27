@@ -43,6 +43,7 @@ local function verify(when)
   check(d and d.draw and d.preview and c.ui.draw_curve == nil and c.curve == nil, "its toggles moved")
   check(d and d.surface == game.surfaces[1] and d.preset.name == "Default", "on the first surface (there is no player), with its preset")
   check(d and d.work and d.work.draw, "its work made anew")
+  check(c and c.preset_nodes and c.preset_nodes[2] and c.preset_nodes[2].name == "Default" and c.presets[1].id == 2, "the preset in a tree")
   check(s.rebuild_needed == nil, "rebuilt")
   if #problems == 0 then
     log("MIGRATION PASS (" .. when .. ")")

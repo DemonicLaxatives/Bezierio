@@ -30,7 +30,8 @@ DLC = `space-age quality elevated-rails`.
 | Changed | Run |
 |---|---|
 | `scripts/curve/`, `custom_input.lua`, `gui/curve_control.lua` | `points` |
-| `drawings.lua`, `widgets.lua`, `gui/drawing_*.lua` | `drawings` |
+| `drawings.lua`, `mover.lua`, `widgets.lua`, `gui/drawing_*.lua` | `drawings` |
+| `tree.lua`, `gui/tree_window.lua` | `drawings` and `layers` |
 | `gui/layer_*.lua`, `gui/preset_*.lua`, `gui/view_settings.lua`, `presets.lua`, `preset_book.lua` | `layers` |
 | `draw.lua`, `jobs.lua`, `build/executor.lua`, `build/outputs/`, `build/blueprint.lua`, `build/wires.lua`, `build/undo.lua` | `build`, and `build` with DLC |
 | `layers/` (turrets, lamps, mines, radars, ...), `build/plan/spaced.lua` | `types`, and `types` with DLC |

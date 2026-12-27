@@ -28,23 +28,28 @@ local lib = {}
 --- @field stroke {start: Vector, points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way, from start (custom_input.lua)
 --- @field drag {idx: integer, from: Vector, start: Vector}|nil  # a point (or tab step) dragged with the pencil: where it was, where the drag started (custom_input.lua)
 --- @field widget {x: number, y: number, vertical: boolean}|nil  # where the selected drawing's widgets go, and whether its curve runs up or down there (widgets.lua)
+--- @field grab Grab|nil                 # the move icon or handle pressed last, and its drag (mover.lua)
+--- @field mover Mover|nil               # the handle that moves a folder's drawings (mover.lua)
 --- @field consumed Vector|nil           # where the last press was on a widget or selected another drawing: a pencil drag from there does nothing (custom_input.lua)
 --- @field trail {strokes: Vector[][], for_points: Vector[]}|nil  # the strokes drawn, kept on show while the freehand points are still for_points (draw.live_trail)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open
 --- @field editing {idx: integer, backup: Layer|nil, new: boolean|nil, revision: integer|nil, locked: table<integer, true>|nil}|nil  # layer settings window open (backup: to cancel to; revision: when it opened; locked: main window and preset manager elements greyed out, window.lock_main)
 --- @field reopen_main boolean|nil      # make the main window the opened GUI next tick (window.focus_main)
+--- @field preset_node integer|nil       # the preset manager's marked row: a preset or folder (nil: the root)
 --- @field manager_rename integer|nil    # the preset manager row showing a name field
+--- @field manager_delete integer|nil    # the preset folder whose delete button asks for a second click
 --- @field drawing_rename integer|nil   # the drawing manager row showing a name field
 --- @field drawing_delete integer|nil   # the folder whose delete button asks for a second click
 --- @field export_raw boolean|nil       # the import / export window shows plain JSON, not the encoded string
 --- @field picking boolean|nil          # an item picker's popup may be open (interactions.on_confirm_gui)
 --- @field marks_off table<HighlightKind, true>|nil  # warning marks the player clicked off (shown by default)
 
---- @class Preset
---- @field name string
+--- @class PresetNode: TreeNode  # a preset, or a folder of them
+--- @field hidden true|nil                 # left out of the main window's drop-down, with all that's in it (preset manager)
+
+--- @class Preset: PresetNode
 --- @field layers table<integer, Layer>   # layer index (… -1, 0, 1 …) -> layer
---- @field hidden true|nil                 # left out of the main window's drop-down (preset manager)
 
 --- @class Work  # a player's jobs (a drawing's own plan and progress: drawings.lua, DrawingWork)
 --- @field builds {id: integer, mode: BezierioBuildMode|"blueprint"}[]  # builds requested, waiting for their drawing's plan and the builds before them
@@ -53,6 +58,7 @@ local lib = {}
 --- @field totals_revision integer|nil    # the selected drawing's revision whose totals are shown
 --- @field marks_revision integer|nil     # ... whose warning marks were shown by default
 --- @field highlight HighlightQueue|nil    # unpowered / unfed marks being drawn (highlight.lua)
+--- @field mover string|nil               # what the handle that moves a folder was drawn for (widgets.lua)
 --- @field widget WidgetState|nil         # the widgets beside the selected drawing (widgets.lua)
 --- @field book PresetBookJob|nil         # presets being put in a blueprint book (preset_book.lua)
 
@@ -62,7 +68,9 @@ local lib = {}
 --- @field next_node integer
 --- @field draft Drawing|nil             # with no drawing selected: the next one, until its curve has a point
 --- @field queue integer[]                # unselected drawings with something left to plan or draw (jobs.lua)
---- @field presets Preset[]
+--- @field presets Preset[]             # all of them, in the tree's order (presets.lua keeps it so)
+--- @field preset_nodes table<integer, PresetNode>  # ... and with their folders, by id
+--- @field next_preset_node integer
 --- @field view ViewSettings             # how this player's drawings look
 --- @field redraw_points boolean|nil       # the point markers changed
 --- @field work Work
@@ -76,6 +84,7 @@ local lib = {}
 --- @field drawings table<integer, DrawingSprites>  # by drawing id
 --- @field control_points LuaRenderObject[]         # the selected drawing's
 --- @field widget LuaRenderObject[]|nil              # ... and its widgets (widgets.lua)
+--- @field mover LuaRenderObject[]|nil               # the handle that moves a folder (widgets.lua)
 --- @field highlight_unpowered LuaRenderObject[]|nil  # marks (highlight.lua): kept when the drawing is redone
 --- @field highlight_unfed LuaRenderObject[]|nil
 --- @field highlight_broken LuaRenderObject[]|nil
@@ -107,6 +116,7 @@ function lib.new_controller()
         draft = drawings.new(presets[1]),
         work = lib.new_work(),
     }
+    presets_lib.init(controller)
     drawings.init(controller)
     return controller
 end
@@ -118,12 +128,14 @@ end
 --- @field blueprint_source boolean    # blueprints carry the curve and preset
 --- @field cover_tiles string[]|nil    # cover items for force builds, in order (build/cover.lua)
 --- @field draw_on_map boolean         # the curve and the warning marks are drawn on the map too (draw.render_modes)
+--- @field preview_on_map boolean      # ... and the build previews
+--- @field move_on_grid boolean        # whole curves move by whole tiles, two with rails (mover.lua)
 --- @field ghosts_only boolean         # debug mode only: ghosts even in the map editor and cheat mode (executor.builds_instantly)
 --- @field carry_shape boolean         # switching definition tabs fills the new tab from the shape (curve/tabs.lua switch)
 --- @field keep_stroke boolean         # Freehand: the strokes drawn stay on show beside the curve made from them (draw.live_trail)
 --- @field use_pointer boolean         # the pointer button gives the plain pointer, not the pencil (not in Freehand; the map setting off: always; curve_control.tool)
 --- (cover_tiles: none set means each tile's own default cover, build/cover.lua)
-lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, ghosts_only = false, carry_shape = true, keep_stroke = true, use_pointer = false }
+lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, preview_on_map = true, move_on_grid = true, ghosts_only = false, carry_shape = true, keep_stroke = true, use_pointer = false }
 
 --- A player's setting (its default if never set).
 --- @param player_index integer
@@ -168,7 +180,7 @@ end
 --- The game doesn't raise on_configuration_changed when it only applied
 --- migrations (2.1.24, mod version unchanged), so `rebuild_needed` makes the next
 --- access do what on_configuration_changed does (lib.ensure_rebuilt).
-lib.SCHEMA_VERSION = 11
+lib.SCHEMA_VERSION = 12
 
 --- Bézierio's windows (the main one, settings, a layer's settings, import / export, preset and drawing managers).
 local WINDOWS = { "bezierio_window", "bezierio_settings_window", "bezierio_layer_window", "bezierio_string_window", "bezierio_preset_window", "bezierio_drawing_window" }
@@ -214,7 +226,8 @@ lib.enqueue = enqueue
 local function bump(controller, d)
     d.revision = d.revision + 1
     d.changed_tick = game and game.tick or 0
-    d.box = nil
+    d.box, d.shift = nil, nil
+    if controller.ui.mover then controller.ui.mover.box = nil end
     enqueue(controller, d)
 end
 
@@ -373,6 +386,19 @@ function lib.changed(player_index)
     if adopted then drawings.adopt(controller, game.get_player(player_index).surface) end
     bump(controller, d)
     return adopted
+end
+
+--- A drawing's whole curve was moved. Its plan and what's drawn are moved along
+--- where planning again would give the same (jobs.lua).
+--- @param controller Controller
+--- @param d Drawing
+--- @param x number
+--- @param y number
+--- @param exact boolean  # its points moved by just that (drawings.translate)
+function lib.moved(controller, d, x, y, exact)
+    local before = d.shift or d.work.revision == d.revision and { x = 0, y = 0 } or nil
+    bump(controller, d)
+    if exact and before then d.shift = { x = before.x + x, y = before.y + y } end
 end
 
 --- The selected preset's layers changed: plan every drawing using it again.

@@ -270,7 +270,7 @@ step("shapes with the pointer", function(player)
   dev("click", P, "move_curve")
   dev("pointer", P, { x = 100, y = 100 })
   local p = controller().curve.points
-  check(math.abs((p[1].x + p[3].x) / 2 - 100) < 0.01, "spline moved by its middle")
+  check(math.abs((p[1].x + p[3].x) / 2 - 100) <= 0.5, "spline moved by its middle, by whole tiles")
   dev("pointer", P, { x = 0, y = -17.5 })      -- back roughly where it was
   dev("pointer_remove", P, { x = 0, y = 0 })
   dev("click", P, "pointer_button")

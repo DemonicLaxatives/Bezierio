@@ -1,5 +1,5 @@
---- A player's drawings: a tree of folders and drawings (controller.nodes, by id;
---- ROOT holds everything). A drawing is a curve on a surface, the preset it's
+--- A player's drawings: a tree of folders and drawings (tree.lua; controller.nodes,
+--- by id; ROOT holds everything). A drawing is a curve on a surface, the preset it's
 --- built with, its two toggles (Draw, Preview) and its own plan and drawing
 --- progress. A folder's toggles hide everything in it; what's in it keeps its own.
 ---
@@ -17,11 +17,17 @@ local vect = require("scripts.vector_math")
 local curve_lib = require("scripts.curve.curve")
 local tabs = require("scripts.curve.tabs")
 local presets_lib = require("scripts.presets")
+local tree_lib = require("scripts.tree")
 
 local lib = {}
 
---- The folder that holds everything.
-lib.ROOT = 1
+lib.ROOT = tree_lib.ROOT
+
+--- The operations of the drawings' tree.
+local tree = tree_lib.of { nodes = "nodes", next = "next_node", mark = "node", new_folder = function() return { draw = true, preview = true } end }
+lib.parent, lib.each, lib.count, lib.folder = tree.parent, tree.each, tree.count, tree.folder
+lib.mark, lib.toggle_collapsed, lib.new_folder = tree.mark, tree.toggle_collapsed, tree.new_folder
+lib.move, lib.rename, lib.delete = tree.move, tree.rename, tree.delete
 
 lib.FORMAT = "bezierio-drawings"
 lib.VERSION = 1
@@ -34,16 +40,12 @@ lib.HIT_STEP = 2
 --- @class DrawingWork
 --- @field revision integer        # the drawing's revision its plan and picture belong to
 --- @field plan PlannerJob|nil     # (dropped once an unselected drawing is drawn: jobs.lua)
+--- @field shift DrawingShift|nil  # its plan and picture are being moved along with the curve (draw.step_shift)
 --- @field draw DrawProgress
 
---- @class DrawingNode  # a folder (with children) or a drawing (with a curve)
---- @field id integer|nil          # (nil: the draft)
---- @field name string
---- @field parent integer|nil      # its folder (nil: ROOT, the draft)
+--- @class DrawingNode: TreeNode  # a folder (with children) or a drawing (with a curve; no id: the draft)
 --- @field draw boolean            # show the curve (a folder: those in it)
 --- @field preview boolean         # show what would be built
---- @field children integer[]|nil  # a folder's nodes, in order (nil: a drawing)
---- @field collapsed true|nil      # a folder's rows are hidden in the manager
 
 --- @class Folder: DrawingNode
 --- @field children integer[]
@@ -55,6 +57,7 @@ lib.HIT_STEP = 2
 --- @field revision integer        # bumped whenever its curve or layers change
 --- @field changed_tick integer|nil
 --- @field redraw boolean|nil      # redraw it from scratch (the view settings changed)
+--- @field shift Vector|nil        # since the revision its plan belongs to it was only moved, this far (state.moved)
 --- @field queued true|nil         # in controller.queue
 --- @field box {x1: number, y1: number, x2: number, y2: number}|nil  # round its drawn curve (lib.hit; nil: not known)
 --- @field work DrawingWork
@@ -68,11 +71,17 @@ lib.HIT_STEP = 2
 --- @field preview_tiles integer          # planned tiles drawn so far
 --- @field preview_entities integer
 --- @field preview_warnings integer
---- @field preview_count integer
---- @field preview_max integer|nil        # render objects its preview may use (draw.MAX_PREVIEW_OBJECTS less the others')
+--- @field preview_count integer          # its objects in the world
+--- @field preview_max integer|nil        # render objects its preview may use in the world (draw.preview_limit less the others')
 --- @field preview_finished boolean|nil   # all of the plan is drawn (or the cap was reached)
---- @field tile_runs table<integer, PreviewRun>|nil    # drawn runs of cells by the cells at their ends, while drawing (draw.lua)
+--- @field preview_partial true|nil       # ... it was
+--- @field preview_arrow integer|nil      # belt cells since the last arrow
+--- @field preview_phase "index"|"join"|"map"|nil  # the plan is drawn: joining runs to blocks, copying those to the map
+--- @field preview_cursor integer|nil     # ... the next run
+--- @field preview_runs PreviewRun[]|nil  # the runs drawn, while drawing (draw.lua), and:
+--- @field tile_runs table<integer, PreviewRun>|nil    # by the cells at their ends
 --- @field entity_runs table<integer, PreviewRun>|nil
+--- @field blocks table<integer, table<integer, PreviewRun>>|nil  # by layer and top left cell
 
 --- @return DrawProgress
 function lib.new_progress()
@@ -109,50 +118,11 @@ end
 --- The tree of a new player: just the root folder.
 --- @param controller Controller
 function lib.init(controller)
-    controller.nodes = { [lib.ROOT] = { id = lib.ROOT, name = "", draw = true, preview = true, children = {} } }
-    controller.next_node = lib.ROOT + 1
+    tree.init(controller)
     controller.queue = {}
 end
 
 -- The tree ------------------------------------------------------------------------
-
---- @param list integer[]
---- @param id integer
---- @return integer|nil
-local function index_of(list, id)
-    for i, other in ipairs(list) do
-        if other == id then return i end
-    end
-    return nil
-end
-
---- @param controller Controller
---- @param node DrawingNode
---- @return Folder|nil
-function lib.parent(controller, node)
-    return node.parent and controller.nodes[node.parent] --[[@as Folder|nil]]
-end
-
---- Every drawing under a node (the node itself, if it's one), in the tree's order.
---- @param controller Controller
---- @param fn fun(drawing: Drawing)
---- @param id integer|nil  # default: all
-function lib.each(controller, fn, id)
-    local node = controller.nodes[id or lib.ROOT]
-    if not node then return end
-    if not node.children then return fn(node --[[@as Drawing]]) end
-    for _, child in ipairs(node.children) do lib.each(controller, fn, child) end
-end
-
---- How many drawings are under a node.
---- @param controller Controller
---- @param id integer|nil
---- @return integer
-function lib.count(controller, id)
-    local n = 0
-    lib.each(controller, function() n = n + 1 end, id)
-    return n
-end
 
 --- Whether a drawing's curve ("draw") or preview ("preview") is shown: its own
 --- toggle and those of the folders it's in.
@@ -179,51 +149,21 @@ function lib.used_presets(controller)
     return used
 end
 
---- Why a preset can't be deleted: it's the last one, or another drawing uses it
---- (the selected drawing gets the preset selected next). Nil if it can.
+--- Why a preset, or a folder of them, can't be deleted: there'd be none left, or
+--- another drawing uses one (the selected drawing gets the preset selected next).
+--- Nil if it can.
 --- @param controller Controller
---- @param index integer
+--- @param id integer                    # its node in the presets' tree
 --- @param used table<Preset, true>|nil  # lib.used_presets, when asking about several
 --- @return "last"|"used"|nil
-function lib.keeps_preset(controller, index, used)
-    if #controller.presets <= 1 then return "last" end
-    return (used or lib.used_presets(controller))[controller.presets[index]] and "used" or nil
-end
-
---- The folder new drawings and folders go in: the one marked in the manager, or
---- the marked drawing's.
---- @param controller Controller
---- @return Folder
-function lib.folder(controller)
-    local node = controller.nodes[controller.ui.node or lib.ROOT]
-    if node and not node.children then return lib.parent(controller, node) --[[@as Folder]] end
-    return (node or controller.nodes[lib.ROOT]) --[[@as Folder]]
-end
-
---- A name no other node in the folder has.
---- @param controller Controller
---- @param folder Folder
---- @param base string
---- @return string
-local function unique_name(controller, folder, base)
-    local list = {}
-    for i, id in ipairs(folder.children) do list[i] = controller.nodes[id] end
-    return presets_lib.unique_name(list, base)
-end
-
---- Put a node into a folder, with a new id.
---- @param controller Controller
---- @param node DrawingNode
---- @param folder Folder
---- @param at integer|nil  # its place (default: last)
---- @return integer id
-local function insert(controller, node, folder, at)
-    local id = controller.next_node
-    controller.next_node = id + 1
-    node.id, node.parent = id, folder.id
-    controller.nodes[id] = node
-    table.insert(folder.children, at or #folder.children + 1, id)
-    return id
+function lib.keeps_preset(controller, id, used)
+    local count, in_use = 0, false
+    used = used or lib.used_presets(controller)
+    presets_lib.each(controller, function(preset)
+        count, in_use = count + 1, in_use or used[preset] == true
+    end, id)
+    if count >= #controller.presets then return "last" end
+    return in_use and "used" or nil
 end
 
 --- Whether a curve has anything placed yet.
@@ -234,33 +174,6 @@ function lib.started(curve)
     return #curve_lib.active(curve) > 0
 end
 
---- Mark a row of the manager, opening the folders it's in: its buttons act on the
---- marked row, so that one has to be in view.
---- @param controller Controller
---- @param id integer
-function lib.mark(controller, id)
-    controller.ui.node = id
-    local folder = lib.parent(controller, controller.nodes[id])
-    while folder do
-        folder.collapsed = nil
-        folder = lib.parent(controller, folder)
-    end
-end
-
---- Open or close a folder's rows in the manager. The marked row, closed away,
---- gives its mark to the folder.
---- @param controller Controller
---- @param id integer
-function lib.toggle_collapsed(controller, id)
-    local folder = controller.nodes[id] --[[@as Folder]]
-    folder.collapsed = not folder.collapsed or nil
-    local node = folder.collapsed and controller.nodes[controller.ui.node]
-    while node do
-        if node == folder then controller.ui.node = id end
-        node = lib.parent(controller, node)
-    end
-end
-
 --- The draft joins the tree, in the marked folder, and is selected.
 --- @param controller Controller
 --- @param surface LuaSurface
@@ -268,61 +181,11 @@ end
 function lib.adopt(controller, surface)
     local d, folder = controller.draft --[[@as Drawing]], lib.folder(controller)
     d.surface = surface
-    d.name = unique_name(controller, folder, "Drawing " .. lib.count(controller) + 1)
-    controller.ui.drawing = insert(controller, d, folder)
+    d.name = tree.free_name(controller, folder, "Drawing " .. lib.count(controller) + 1)
+    controller.ui.drawing = tree.insert(controller, d, folder)
     lib.mark(controller, controller.ui.drawing)
     controller.draft = nil
     return d
-end
-
---- A new folder in the marked one, marked.
---- @param controller Controller
---- @return integer id
-function lib.new_folder(controller)
-    local folder = lib.folder(controller)
-    local id = insert(controller, { name = unique_name(controller, folder, "Folder"), draw = true, preview = true, children = {} }, folder)
-    lib.mark(controller, id)
-    return id
-end
-
---- @param controller Controller
---- @param id integer
---- @param name string
---- @return boolean renamed  # false for an empty name
-function lib.rename(controller, id, name)
-    name = presets_lib.clean_name(name)
-    local node = controller.nodes[id]
-    if not node or id == lib.ROOT or name == "" then return false end
-    node.name = name
-    return true
-end
-
---- Move a node a row up (-1) or down (1), as in an outline: past the node next to
---- it, into that one if it's an open folder, and at the end of its folder out of it.
---- @param controller Controller
---- @param id integer
---- @param delta -1|1
---- @return boolean moved
-function lib.move(controller, id, delta)
-    local node = controller.nodes[id]
-    local folder = node and lib.parent(controller, node)
-    if not folder then return false end
-    local at = index_of(folder.children, id) --[[@as integer]]
-    local other = controller.nodes[folder.children[at + delta]]
-    if other and other.children and not other.collapsed then
-        table.remove(folder.children, at)
-        table.insert(other.children, delta > 0 and 1 or #other.children + 1, id)
-        node.parent = other.id
-    elseif other then
-        folder.children[at], folder.children[at + delta] = other.id, id
-    else
-        local outer = lib.parent(controller, folder)
-        if not outer then return false end
-        table.remove(folder.children, at)
-        table.insert(outer.children, index_of(outer.children, folder.id) + (delta > 0 and 1 or 0), id)
-        node.parent = outer.id
-    end
-    return true
 end
 
 --- @param value any
@@ -334,71 +197,35 @@ local function deep_copy(value)
     return out
 end
 
---- A copy of a node and everything in it, its drawings on `surface`; its children
---- are still nodes, not ids.
---- @param controller Controller
---- @param node DrawingNode
---- @param surface LuaSurface
---- @return table
-local function copy_node(controller, node, surface)
-    if node.children then
-        local children = {}
-        for i, id in ipairs(node.children) do children[i] = copy_node(controller, controller.nodes[id], surface) end
-        return { name = node.name, draw = node.draw, preview = node.preview, collapsed = node.collapsed, children = children }
-    end
-    local from = node --[[@as Drawing]]
-    local d = lib.new(from.preset)
-    d.name, d.draw, d.preview, d.curve, d.surface = from.name, from.draw, from.preview, deep_copy(from.curve), surface
-    return d
-end
-
---- Put a node whose children are nodes (copy_node, an import) into a folder.
---- @param controller Controller
---- @param node table
---- @param folder Folder
---- @param at integer|nil
---- @return integer id
-local function insert_tree(controller, node, folder, at)
-    local children = node.children
-    if children then node.children = {} end
-    local id = insert(controller, node, folder, at)
-    for _, child in ipairs(children or {}) do insert_tree(controller, child, node) end
-    return id
-end
-
 --- Copy a node, with everything in it, right after it; its drawings go on `surface`.
 --- @param controller Controller
 --- @param id integer
 --- @param surface LuaSurface
 --- @return integer|nil id  # the copy's
 function lib.copy(controller, id, surface)
-    local node = controller.nodes[id]
-    local folder = node and lib.parent(controller, node)
-    if not folder then return nil end
-    local copy = copy_node(controller, node, surface)
-    copy.name = unique_name(controller, folder, node.name)
-    return insert_tree(controller, copy, folder, index_of(folder.children, id) + 1)
+    return tree.copy(controller, id, function(from)
+        local d = lib.new(from.preset)
+        d.name, d.draw, d.preview, d.curve, d.surface = from.name, from.draw, from.preview, deep_copy(from.curve), surface
+        return d
+    end)
 end
 
---- Delete a node and everything in it (not the root). The marked row, if it was
---- in there, becomes the folder it was in.
---- @param controller Controller
---- @param id integer
---- @return integer[]|nil ids  # the deleted drawings
-function lib.delete(controller, id)
-    local node = controller.nodes[id]
-    local folder = node and lib.parent(controller, node)
-    if not folder then return nil end
-    table.remove(folder.children, index_of(folder.children, id))
-    local ids = {}
-    local function drop(n)
-        controller.nodes[n.id] = nil
-        if not n.children then ids[#ids + 1] = n.id end
-        for _, child in ipairs(n.children or {}) do drop(controller.nodes[child]) end
+--- Move a drawing's curve.
+--- @param d Drawing
+--- @param x number
+--- @param y number
+--- @return boolean exact  # its points moved by just that (a definition's tab works its handles out anew, rounded)
+function lib.translate(d, x, y)
+    local before = {}
+    for i, p in ipairs(curve_lib.active(d.curve)) do before[i] = { x = p.x, y = p.y } end
+    curve_lib.translate(d.curve, x, y)
+    local after = curve_lib.active(d.curve)
+    local exact = #after == #before
+    for i, p in ipairs(before) do
+        local q = after[i]
+        exact = exact and math.abs(q.x - p.x - x) + math.abs(q.y - p.y - y) < 1e-6
     end
-    drop(node)
-    if not controller.nodes[controller.ui.node] then controller.ui.node = folder.id end
-    return ids
+    return exact
 end
 
 -- Clicking ------------------------------------------------------------------------
@@ -532,7 +359,7 @@ function lib.from_data(controller, data, surface, make_layer)
     --- @return table|nil node, string|nil err
     local function node_of(entry, depth)
         if type(entry) ~= "table" or depth > lib.MAX_DEPTH then return nil, "not-drawings" end
-        local name = presets_lib.clean_name(type(entry.name) == "string" and entry.name or "")
+        local name = tree_lib.clean_name(type(entry.name) == "string" and entry.name or "")
         if name == "" then name = "Imported" end
         if type(entry.children) == "table" then
             local children = {}
@@ -560,14 +387,11 @@ function lib.from_data(controller, data, surface, make_layer)
     if not nodes[1] then return nil, "not-drawings" end
     if #controller.presets + #added > presets_lib.MAX_PRESETS then return nil, "too-many" end
 
-    for _, preset in ipairs(added) do
-        preset.name = presets_lib.unique_name(controller.presets, preset.name)
-        table.insert(controller.presets, preset)
-    end
+    for _, preset in ipairs(added) do presets_lib.add(controller, preset) end
     local folder, ids = lib.folder(controller), {}
     for i, node in ipairs(nodes) do
-        node.name = unique_name(controller, folder, node.name)
-        ids[i] = insert_tree(controller, node, folder)
+        node.name = tree.free_name(controller, folder, node.name)
+        ids[i] = tree.insert(controller, node, folder)
     end
     return ids, missing
 end

@@ -1,5 +1,7 @@
---- The row of icons beside the selected drawing, clicked with the pointer: Draw,
---- Preview, the three builds, Blueprint. Each runs its button's handler.
+--- The row of icons beside the selected drawing, clicked with the pointer: Move,
+--- Draw, Preview, the three builds, Blueprint. Each runs its button's handler; Move
+--- can be dragged too (mover.lua). And the handle that moves a folder's drawings
+--- (ui.mover): the same icon in the middle of them, with an outline.
 ---
 --- It's shown while the player holds the pointer and the curve can be drawn, by
 --- ui.widget (curve_control.place_widgets: the last click on the drawing), across
@@ -14,6 +16,7 @@ local state = require("scripts.state")
 local draw = require("scripts.draw")
 local curve_lib = require("scripts.curve.curve")
 local curve_control = require("scripts.gui.curve_control")
+local mover = require("scripts.mover")
 local drawing_control = require("scripts.gui.drawing_control")
 local control = require("scripts.gui.control")
 
@@ -27,6 +30,7 @@ lib.MIN_GAP = 0.8
 --- A text of scale 1 has an image about this many pixels high.
 local IMAGE = 20
 
+local MOVE = "utility/move_tag"
 --- (the dark panel, a button and a pressed button, as in the game's windows)
 local PANEL, IDLE, ACTIVE = { 0.15, 0.15, 0.15, 0.85 }, { 0.56, 0.56, 0.56 }, { 0.95, 0.74, 0.4 }
 
@@ -46,8 +50,9 @@ local function press(action)
 end
 
 --- The widgets, left to right. `key`: a toggle, drawn pressed while it's on.
---- @type {name: string, image: string, key: "draw"|"preview"|nil, run: fun(player: LuaPlayer)}[]
+--- @type {name: string, image: string, key: "draw"|"preview"|nil, run: fun(player: LuaPlayer, position: Vector)}[]
 lib.LIST = {
+    { name = "move", image = MOVE, run = function(player, position) mover.grab(player, position) end },
     { name = "draw", image = "item/bezierio-pointer", key = "draw", run = toggle("draw") },
     { name = "preview", image = "bezierio-eye", key = "preview", run = toggle("preview") },
     { name = "normal", image = "bezierio-build", run = press("normal_build") },
@@ -107,6 +112,20 @@ local function place(player, controller, now)
 end
 
 --- @param player LuaPlayer
+--- @param image string
+--- @param at Vector|number[]
+--- @param mode ScriptRenderMode
+--- @return LuaRenderObject
+local function icon(player, image, at, mode)
+    return rendering.draw_text {
+        text = "[img=" .. image .. "]", use_rich_text = true, color = { 1, 1, 1 },
+        scale = lib.CELL * 0.8 / IMAGE * player.display_scale, scale_with_zoom = true,
+        alignment = "center", vertical_alignment = "middle", target = at,
+        surface = player.surface, players = { player.index }, render_mode = mode,
+    }
+end
+
+--- @param player LuaPlayer
 --- @param controller Controller
 --- @param d Drawing
 --- @param now WidgetState
@@ -123,13 +142,9 @@ local function show(player, controller, d, now)
         end
         rectangle(PANEL)
         for _, widget in ipairs(lib.LIST) do
-            rectangle(widget.key and d[widget.key] and ACTIVE or IDLE)
-            objects[#objects + 1] = rendering.draw_text {
-                text = "[img=" .. widget.image .. "]", use_rich_text = true, color = { 1, 1, 1 },
-                scale = lib.CELL * 0.8 / IMAGE * player.display_scale, scale_with_zoom = true,
-                alignment = "center", vertical_alignment = "middle", target = nowhere,
-                surface = d.surface --[[@as LuaSurface]], players = { player.index }, render_mode = mode,
-            }
+            local on = widget.key and d[widget.key] or widget.image == MOVE and controller.ui.pointer_mode == "move"
+            rectangle(on and ACTIVE or IDLE)
+            objects[#objects + 1] = icon(player, widget.image, nowhere, mode)
         end
     end
     place(player, controller, now)
@@ -144,16 +159,66 @@ local function clear(player, controller)
     sprites.widget = nil
 end
 
+-- The handle that moves a folder ---------------------------------------------------
+
+--- Where the handle is: its middle and half its width in tiles; nil: not shown.
+--- @param player LuaPlayer
+--- @return Vector|nil middle, number half
+local function handle(player)
+    local by, box = (state.ui(player.index).mover or {}).by, mover.box(player)
+    if not (box and curve_control.holds_pointer(player)) then return nil, 0 end
+    local at = mover.middle(box)
+    return { x = at.x + (by and by.x or 0), y = at.y + (by and by.y or 0) }, lib.CELL * player.display_scale / (64 * player.zoom)
+end
+
+--- Show the handle, the outline of what it moves, and how far it was dragged. Drawn
+--- again whenever any of that (or the zoom) changes.
+--- @param player LuaPlayer
+--- @param controller Controller
+local function update_handle(player, controller)
+    local sprites, mine = state.sprites(player.index), controller.ui.mover
+    if not mine and not sprites.mover then return end
+    local at, half = handle(player)
+    local box, by = mine and mine.box, mine and mine.by
+    local key = at and table.concat({ at.x, at.y, half, box.x1, box.y1, box.x2, box.y2, tostring(mine.held), tostring(by ~= nil),
+        #draw.render_modes(player.index) }, " ")
+    if key == controller.work.mover then return end
+    controller.work.mover = key
+    for _, object in ipairs(sprites.mover or {}) do if object.valid then object.destroy() end end
+    sprites.mover = nil
+    if not at then return end
+    local objects, x, y = {}, by and by.x or 0, by and by.y or 0
+    sprites.mover = objects
+    for _, mode in ipairs(draw.render_modes(player.index)) do
+        local common = { surface = player.surface, players = { player.index }, render_mode = mode }
+        local function add(draw_fn, params)
+            for k, v in pairs(common) do params[k] = v end
+            objects[#objects + 1] = draw_fn(params)
+        end
+        add(rendering.draw_rectangle, { color = ACTIVE, width = 2, filled = false,
+            left_top = { box.x1 + x, box.y1 + y }, right_bottom = { box.x2 + x, box.y2 + y } })
+        add(rendering.draw_rectangle, { color = (by or mine.held) and ACTIVE or IDLE, filled = true,
+            left_top = { at.x - half, at.y - half }, right_bottom = { at.x + half, at.y + half } })
+        objects[#objects + 1] = icon(player, MOVE, at, mode)
+        if by then
+            add(rendering.draw_text, { text = string.format("%+g, %+g", by.x, by.y), color = { 1, 1, 1 }, scale = 1.5 * player.display_scale,
+                scale_with_zoom = true, alignment = "center", target = { at.x, at.y + 1.2 * half } })
+        end
+    end
+end
+
 --- Show, move or hide the widgets (each tick: jobs.lua).
 --- @param player LuaPlayer
 --- @param controller Controller
 function lib.update(player, controller)
+    update_handle(player, controller)
     local work, at, d = controller.work, controller.ui.widget, state.drawing(player.index)
     if not (at and d.id and curve_control.holds_pointer(player) and d.surface == player.surface) then
         if work.widget then clear(player, controller) end
         return
     end
     local key = table.concat({ d.id, d.revision, at.x, at.y, tostring(at.vertical), tostring(d.draw), tostring(d.preview),
+        tostring(controller.ui.pointer_mode),
         player.display_scale, #draw.render_modes(player.index) }, " ")
     local now = work.widget
     if not now or now.key ~= key then
@@ -176,6 +241,11 @@ end
 --- @return boolean
 function lib.click(player, position, run)
     local controller = state.get(player.index)
+    local at, half = handle(player)
+    if at and math.abs(position.x - at.x) <= half and math.abs(position.y - at.y) <= half then
+        if run then mover.grab(player, position, controller.ui.mover.id) end
+        return true
+    end
     local now = controller.work.widget
     if not (now and now.zoom and now.at == controller.ui.widget) then return false end
     local function inside(box)
@@ -185,7 +255,7 @@ function lib.click(player, position, run)
     if not inside(panel) then return false end
     for i, cell in ipairs(cells) do
         if run and inside(cell) then
-            lib.LIST[i].run(player)
+            lib.LIST[i].run(player, position)
             break
         end
     end
@@ -197,6 +267,7 @@ end
 --- @param name string
 --- @return Vector|nil
 function lib.position(player, name)
+    if name == "handle" then return (handle(player)) end
     local now = state.get(player.index).work.widget
     if not (now and now.zoom) then return nil end
     local _, cells = boxes(player, now.at, now.zoom)

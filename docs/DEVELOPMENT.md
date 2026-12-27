@@ -5,7 +5,7 @@
 ```
 info.json, data.lua, control.lua   mod entry points
 data-final-fixes.lua     records each pipe's max_pipeline_extent (not readable at runtime) in mod-data
-settings.lua             map setting: work budget per tick
+settings.lua             map settings: work budget per tick, the previews' object limit, the pencil
 migrations/              storage upgrades, run by the game once per save (see Storage)
 prototypes/
   items.lua              bezierio-pointer: cursor-only item for placing control points
@@ -15,14 +15,16 @@ prototypes/
   style.lua              GUI styles: shaded lists, add-layer bars, point chips, layer window sections
 scripts/
   state.lua              the definition of `storage`, accessors, migrations (start here)
-  drawings.lua           the tree of drawings and folders: visibility, moving, copying, which curve a click is on, export data
+  tree.lua               a tree of folders: moving, copying, deleting, marking; the drawings' and the presets'
+  drawings.lua           the drawings in their tree: visibility, copying, which curve a click is on, export data
   jobs.lua               per-tick runner: planning, drawing, building, within a budget
   draw.lua               rendering: control points, curve, build preview, bend warnings
-  widgets.lua            the icons beside the selected drawing, clicked with the pointer
+  widgets.lua            the icons beside the selected drawing, clicked with the pointer, and the handle that moves a folder
+  mover.lua              moving whole curves: the move icon, move mode, the handle; on the grid or off it
   highlight.lua          marks on unpowered / unfed entities and broken belt lines' ends after a build, toggled from the window
-  presets.lua            named layer stacks: copy, rename, delete, reorder, hide, export/import strings
+  presets.lua            named layer stacks in their tree: the flat list, copy, delete, hide, export/import strings
   export_string.lua      export strings: encoded or indented plain JSON; import reads either
-  preset_book.lua        every shown preset to a blueprint book, or one to a blueprint (a planned slice each, tagged with the preset), or drawings to nested books (all they build); a job over ticks; and presets or drawings back from them
+  preset_book.lua        presets to nested blueprint books, or one to a blueprint (a planned slice each, tagged with the preset), or drawings to nested books (all they build); a job over ticks; and presets or drawings back from them
   palette.lua            one colour per layer; named colours and defaults for the view settings
   colormap_data.lua      matplotlib's colormaps, sampled, for lamp layers, generated (tests/gen-colormaps.py): don't edit
   unlocks.lua            which items a force has unlocked (an enabled recipe makes them), for the layer pickers
@@ -76,10 +78,11 @@ scripts/
     control.lua          Build section: Draw / Preview / Build buttons, status and totals lines (group "control")
     curve_control.lua    Curve section: pointer button, closed loop, reverse, point list, definition tabs (group "curve")
     drawing_control.lua  selecting a drawing, Draw / Preview of any drawing or folder, the drawing manager's actions (group "drawing")
-    drawing_manager.lua  drawing manager window: the drawings in folders, each row with its Draw and Preview toggles
+    tree_window.lua      a manager window: a tree as rows, with toggles, and buttons that act on the marked one
+    drawing_manager.lua  drawing manager window (a tree_window): each row with its Draw and Preview toggles
     view_settings.lua    settings window: colours, curve width, preview opacity, mark time, blueprint source (group "view")
     preset_control.lua   preset bar above the layer list, and the preset manager's actions (group "preset")
-    preset_manager.lua   preset manager window: every preset, to select, reorder, hide, rename, copy, delete; blueprint book buttons
+    preset_manager.lua   preset manager window (a tree_window): each row with the eye that hides it
     string_window.lua    import / export window for curve, preset and drawings strings (group "strings")
     layer_view.lua       layer list, and the layer settings window
     layer_control.lua    layer actions (group "layer")
@@ -103,6 +106,17 @@ changed:
 
 Draw and Preview (`drawing_control.set_shown`) don't go through these: hiding one
 moves its render objects to the trash, showing it draws it from the plan, as above.
+
+Moving a drawing (`mover.lua`, `state.moved`) only adds up how far (`work.shift`)
+where the plan can move along: by whole periods of the pattern
+(`planner.can_shift`: 2 tiles with rails, twice a checkerboard's squares, a mine
+grid's spacing; never with scattered mines). `step_drawing` then moves the plan
+(`planner.shift`) and the render objects (`draw.step_shift`), both budgeted,
+instead of planning and drawing again. The moved plan is exactly what planning
+there gives (`plan_shift.lua` checks it): an unselected drawing drops its plan,
+and what's drawn has to fit the next one. Any other move is a new revision. The
+setting `move_on_grid` (on by default) keeps moves to whole tiles, by two with
+rails, so nearly all of them take the short way.
 
 `jobs.lua` runs every tick and, per player, spends a budget of work units
 (`jobs.BUDGET`):
@@ -134,13 +148,15 @@ moves its render objects to the trash, showing it draws it from the plan, as abo
    or columns: a cell next to the end of a run drawn already, in line with it,
    lengthens that run's rectangle (moving a corner takes ~0.5 µs, drawing a
    rectangle ~2.6 µs), so walls and tiles show as stripes. The plan doesn't list
-   a row's cells one after another, so only this joins them. Cells with a
-   direction (belts) share one only when they come one after another in the plan,
-   with an arrow per `draw.ARROW_RUN` cells. The curve's lines join its samples,
+   a row's cells one after another, so only this joins them. Belts share them
+   too, with an arrow per `draw.ARROW_RUN` cells along their line. The curve's lines join its samples,
    each at least `draw.CURVE_SEGMENT` apart, and longer (up to
-   `draw.STRAIGHT_SEGMENT`) where it runs straight. A player's previews stop at
-   `draw.MAX_PREVIEW_OBJECTS` together (50,000; the status line says so when the
-   selected one is cut short).
+   `draw.STRAIGHT_SEGMENT`) where it runs straight. Once everything is planned,
+   runs of the same length side by side are joined into blocks, and those are
+   drawn again on the map, without arrows (`preview_on_map`, on by default). A
+   player's previews stop at the map setting `bezierio-preview-limit` together
+   (100,000 render objects by default; half as many in the world while they're on
+   the map too; the status line says so when the selected one is cut short).
 4. **Plan.** Advance the planner: only up to the curve samples when just the curve
    is shown; the whole plan when the preview is on or a build is waiting.
 5. **Build.** Start the next waiting build (`work.builds`, first come first served)
@@ -176,7 +192,7 @@ with the `bench` scenario:
 - one unit is about 2.5–3 µs, whether planning, drawing or building;
 - the default costs roughly 2.5–3 ms per tick per player;
 - the 1,250-tile, 23k-placement test curve plans and previews in ~165 ticks
-  (2,500 render objects) and
+  (3,800 render objects with the map's, 1,700 of them the preview in the world) and
   builds in ~125.
 
 After changing costs or the planner, rerun the bench and keep the units balanced.
@@ -184,7 +200,7 @@ After changing costs or the planner, rerun the bench and keep the units balanced
 The `bench-drawings` scenario does the same for many drawings: 1,000 curves, 62
 tiles long, in 20 folders, importing, drawing, selecting, one preset edit
 reaching 500 of them. Measured:
-- they take 66,500 render objects and about 1,500 ticks (25 s) to draw the first
+- they take 81,000 render objects (14,500 fewer without the previews on the map) and about 1,500 ticks (25 s) to draw the first
   time;
 - a click on one takes 7 ms, letting go or selecting from the list 5 ms;
 - rebuilding the manager's list takes 30 to 80 ms with every row showing, and
@@ -201,7 +217,8 @@ The shape is documented at the top of [scripts/state.lua](../scripts/state.lua):
 storage.schema_version
 storage.controllers[player_index]
     ui        preset_index (the selected drawing's), drawing (the selected one's id; nil: the draft),
-              node (the drawing manager's marked row), selected_point, selected_layer, widget,
+              node, preset_node (the marked rows of the drawing and the preset manager),
+              grab, mover (a curve being dragged, a folder's handle: mover.lua), selected_point, selected_layer, widget,
               preset_mode, pointer_mode, narrow, pinned,
               editing {idx, backup, new, revision} (the layer settings window is open),
               reopen_main (give the main window back its place as the opened GUI next tick)
@@ -212,7 +229,10 @@ storage.controllers[player_index]
                         redraw, queued, box, work = {revision, plan (PlannerJob), draw (progress)}}
     draft     a drawing not in nodes yet: what the pointer starts while none is selected
     queue     ids of unselected drawings with something left to plan or draw
-    presets   {{name, layers = {[k] = Layer}, hidden}}     (layer k: … -1, 0, 1 …)
+    presets   {{id, parent, name, layers = {[k] = Layer}, hidden}}     (layer k: … -1, 0, 1 …):
+              the presets of preset_nodes, in the tree's order (presets.lua: sync)
+    preset_nodes  {[id] = Folder | Preset} (1: the root folder), next_preset_node
+              folder:  {id, name, parent, children = {ids}, hidden, collapsed}
     view      colours (names from palette.NAMED), curve_width, preview_opacity
     settings  the player's other settings, only where changed (state.SETTING_DEFAULTS)
     redraw_points   the point markers need redrawing
@@ -260,7 +280,9 @@ saves (an older schema) are reset by `on_configuration_changed`. `0.2.4.lua`
 white), and their rainbow into the cyclic colormap `rainbow` (`color = "cyclic"`,
 `cyclic_colormap`; `rainbow_length` becomes `cycle_length`). `0.4.0.lua` (schema
 10 -> 11) turns the one curve, its toggles, the selected preset and the player's
-surface into "Drawing 1", or into the draft when it has no points. Name later ones
+surface into "Drawing 1", or into the draft when it has no points. `0.4.0b.lua`
+(schema 11 -> 12) puts the presets in a tree, side by side; a file of its own
+because play-test saves had run `0.4.0.lua` already. Name later ones
 after the mod version that introduces them. Names sort byte-wise, so `0.10.0.lua`
 would run before `0.9.0.lua`: once versions get there, rename or pad accordingly.
 
@@ -288,7 +310,8 @@ Data from a newer version of the mod is discarded (on_configuration_changed).
 ## Drawings
 
 A drawing is a curve on a surface, with the preset it's built with and its own
-Draw and Preview toggles (`drawings.lua`). Folders hold drawings and folders; a
+Draw and Preview toggles (`drawings.lua`; the tree itself: `tree.lua`, shared with
+the presets). Folders hold drawings and folders; a
 folder's toggles hide everything in it, and what's in it keeps its own
 (`drawings.shown`).
 
@@ -300,7 +323,7 @@ type and Preview.
 
 - **Presets.** Editing a preset changes every drawing using it. Choosing another
   one changes the selected drawing. A preset another drawing uses can't be deleted
-  (`drawings.keeps_preset`).
+  (`drawings.keeps_preset`), nor a folder with one in it.
 - **Surfaces.** A drawing stays on the surface it was drawn on, and only those on
   the player's surface can be selected. Going to another surface lets go of it
   (`on_player_changed_surface`, raised only after the script that teleports ends).
@@ -313,8 +336,9 @@ type and Preview.
   meets the first as it meets any other building.
 
 **Widgets** (`widgets.lua`): a row of icons beside the selected drawing while the
-player holds the pointer: Draw, Preview, the three builds, Blueprint. A click on
-one runs the window button's handler. They go next to the last click on the
+player holds the pointer: Move, Draw, Preview, the three builds, Blueprint. A click
+on one runs the window button's handler; Move is also dragged, and takes the whole
+curve along. They go next to the last click on the
 drawing, or its end when it was selected in the manager, across the way the curve
 runs there, so they aren't under the next click along it. They keep their size on
 screen: the panel is placed again whenever `player.zoom` changes. The game doesn't
@@ -324,6 +348,12 @@ The icons are texts holding an image (`draw_text`, `[img=…]`), not sprites: li
 and filled rectangles cover every sprite, whatever its render layer, so a preview
 would hide them. Texts, lines and rectangles are drawn in the order they were
 made, or brought to the front (`bring_to_front`).
+
+**Moving a folder.** The drawing manager's Move button (`ui.mover`) shows a handle
+in the middle of the marked row's drawings on this surface, hidden ones too:
+dragged, or clicked and then the place clicked, it moves them all. A right click
+takes it away. Drags need the pencil, whose drag events the game may drop in
+multiplayer; clicking works either way.
 
 **Export strings** hold a node with everything in it and the presets used:
 `{format = "bezierio-drawings", version, presets, nodes}`. A preset with the same
@@ -1024,45 +1054,61 @@ unique across all of them):
   (`state.SETTING_DEFAULTS`, read with `state.setting`: missing ones read as
   their default, so old saves need nothing). They were per-user mod settings
   before.
+- **The managers** (`tree_window.lua`) show a tree (`tree.lua`) as rows, indented,
+  with their toggles. Clicking a row marks it, and the buttons below the list act on
+  the marked row, so a row stays small: new, new folder, up, down, rename, copy,
+  delete, export and import. Up and down move as in an outline, into an open folder
+  and out past its end (the GUI has no drag and drop). Deleting a folder with
+  something in it takes a second click. New things and imports go in the marked
+  folder. `refresh` rebuilds the list when the tree changes; `sync` and
+  `sync_toggles` only change the rows concerned. Neither is `player.opened` (no Esc).
+- **Drawing manager** (`bezierio_drawing_window`, the list button beside the
+  drawing's name in the Curve section, wide window only): Draw and Preview per row.
+  Clicking a drawing on the player's surface selects it. It isn't locked while a
+  layer's settings are open: selecting another drawing accepts the edit, as clicking
+  one in the world does.
 - **Preset manager** (`bezierio_preset_window`, the list button on the preset
-  bar, wide window only): a row per preset, in order. Clicking a shown preset's
-  name selects it; each row moves it up or down, hides or shows it (the eye),
-  renames it (a name field in the row, `ui.manager_rename`), copies it (right
-  after it; the selection stays) or deletes it. Its actions are the preset
-  group's (`preset_control.lua`), and `preset_control.refresh` rebuilds it with
-  the preset bar. Like the main window it is locked while a layer's settings are
-  open (`window.LOCKED`: greyed out by `lock_main`, its events ignored), since
-  switching presets would drop the edit. It's not `player.opened` (no Esc).
+  bar, wide window only): an eye per row. Clicking a shown preset selects it. Its
+  actions are the preset group's (`preset_control.lua`), and
+  `preset_control.refresh` rebuilds it with the preset bar. Like the main window it
+  is locked while a layer's settings are open (`window.LOCKED`: greyed out by
+  `lock_main`, its events ignored), since switching presets would drop the edit.
 
-  `preset.hidden` leaves a preset out of the main window's drop-down (which maps
-  its entries to preset indices through `presets.listed`). Hiding the selected
+  `hidden` leaves a preset, or all in a folder (`presets.shown`), out of the main
+  window's drop-down, which stays a flat list in the tree's order and maps its
+  entries to preset indices through `presets.listed`. Hiding the selected
   preset doesn't switch away from it, since that would change the drawing's layers:
-  it stays listed until another is selected. One preset is always shown: the last
-  shown one can't be hidden, and a delete that would leave none shown shows the
-  one it selects. Export
-  strings leave `hidden` out, so imports are shown.
+  it stays listed until another is selected. One preset is always shown: what holds
+  the last shown one can't be hidden, and a delete or move that would leave none
+  shown shows the selected one. Export strings leave `hidden` out, so imports are
+  shown.
 
-  Its blueprint book buttons (`preset_book.lua`) put every shown preset in a
-  blueprint book in the cursor, and add the presets a held book or single
-  blueprint carries. Each preset's blueprint is a slice: the preset planned
-  along a straight line `SLICE_LENGTH` (2) tiles long, rail ramps off, so it holds
-  one of each spaced entity, a track piece and a few cells of the band and path
-  layers; `blueprint.step_collect` and `blueprint.fill` turn it into the
+  A preset's export string is what it always was (`bezierio-preset`); a folder's,
+  or all of them, is `{format = "bezierio-presets", version, nodes}`, a node being
+  a preset's data or `{name, children}`. `presets.import_data` takes either: what
+  can't be read, or doesn't fit under `MAX_PRESETS`, is left out.
+
+  Its blueprint book buttons (`preset_book.lua`) put the shown presets in the marked
+  row in a blueprint book in the cursor, folders as books in it, and add the presets
+  a held book or single blueprint carries. Each preset's blueprint is a slice: the
+  preset planned along a straight line `SLICE_LENGTH` (2) tiles long, rail ramps off,
+  so it holds one of each spaced entity, a track piece and a few cells of the band
+  and path layers; `blueprint.step_collect` and `blueprint.fill` turn it into the
   blueprint. Exporting is a job in `work.book` (`preset_book.new_job`, `step`,
   `finish`), run by jobs.lua within the work budget like the others: the button
-  only snapshots the shown presets (export string and layers), the slices are
+  only snapshots the presets (export string and layers), the slices are
   planned and collected over the next ticks, and the last step writes the book
-  into the cursor. Clicking again meanwhile starts over. Load from generated
-  blueprint takes a preset book's blueprint too: it adds the preset and leaves
-  the curve alone.
+  into the cursor. The status line shows its progress. Clicking again meanwhile
+  starts over. Load from generated blueprint takes a preset book's blueprint too: it
+  adds the preset and leaves the curve alone.
   Its first entity's `bezierio` tag holds `{preset = <export string>}` (no
   curve). A tiles-only slice gets a constant combinator (`preset_book.CARRIER`) left
   of its tiles to carry the tag; a preset that places nothing is left out.
-  Import reads the tag from every blueprint in the book (books in books, library
-  records too), generated blueprints included.
+  Import reads the tag from every blueprint in the book (books in it as folders,
+  library records too), generated blueprints included.
 
   The preset export window's Export as blueprint button runs the same job for
-  the selected preset alone (`new_job(controller, true)`, `job.single`): the
+  the selected preset alone (`new_single_job`, `job.single`): the
   same slice, tag and note, as one blueprint in the cursor instead of a book.
   The preset bar's import button imports straight away while the player holds
   something that carries a preset (such a blueprint, a book of them, a generated
@@ -1070,19 +1116,8 @@ unique across all of them):
   and when that finds nothing held or no preset in it, opens the import window.
   Export as blueprint while a book is still being made does nothing (they share
   `work.book`).
-- **Drawing manager** (`bezierio_drawing_window`, the list button beside the
-  drawing's name in the Curve section, wide window only): a row per folder and
-  drawing, indented, with their Draw and Preview toggles. Clicking a row marks it
-  (`ui.node`), and selects a drawing on the player's surface. The buttons below the
-  list act on the marked row, so a row stays small: new drawing, new folder, up,
-  down, rename, copy, delete, export and import. Up and down move as in an
-  outline, into an open folder and out past its end (the GUI has no drag and drop).
-  Deleting a folder with drawings in it takes a second click (`ui.drawing_delete`).
-  `refresh` rebuilds the list when the tree changes; `sync` and `sync_toggles` only
-  change the rows concerned. It isn't locked while a layer's settings are open:
-  selecting another drawing accepts the edit, as clicking one in the world does.
 - **Import / export** (`bezierio_string_window`): the export and import buttons of
-  the curve, the preset bar and the drawing manager open it, one at a time (another replaces it;
+  the curve, the preset bar and both managers open it, one at a time (another replaces it;
   the same button again closes it). It becomes `player.opened`, so Esc closes it,
   but the main window stays usable. A successful import closes it; switching
   presets closes a preset's. Exports are encoded strings, or indented plain JSON
@@ -1207,9 +1242,11 @@ parallel on 24 threads):
 | `planner_jobs.lua` | Running the planner in tiny slices gives exactly the one-shot plan; a finished job keeps only `KEEP_WHEN_DONE`. |
 | `geometry.lua` | `grid_distance_near` (the rasterize stage's shortcut) gives exactly `grid_distance`'s answer on every cell it takes, on random curves, a spiral and shapes; both run. |
 | `plan_properties.lua` | Random curves and loops: no overlaps, wall layers never joined only at a corner where a corner cell was free, an unbroken layer 0 wall line (a ring through the seam for loops), poles in reach except counted gaps, and bend warnings where they belong. Adding an underlay anywhere never moves an entity or a tile. Smart poles: every powered entity is covered or counted in `plan.unpowered` (exactly), and without consumers the poles are about a wire reach apart. Circles and ellipses make an unbroken 1-wide wall ring; arcs are one piece. |
+| `plan_shift.lua` | A plan moved by `planner.shift` is exactly the plan made there, for every kind of layer; `can_shift` refuses the moves where it isn't. |
+| `preview.lua` | The preview covers each planned cell as often as before the runs were joined into blocks, in the world and on the map, and stops at the limit. |
 | `curve_edit.lua` | Inserting (including where a shift-click goes); reversing keeps the points and samples the curve backwards. |
 | `layers.lua` | Which layer settings survive picking another item (`registry.carry_over`). |
-| `presets.lua` | Preset list operations; export data round trip and import validation. |
+| `presets.lua` | The presets' tree and flat list: folders, moving, copying, deleting, hiding, one always shown; export data round trip, folders too, and import validation. |
 | `drawings.lua` | The tree: moving in and out of folders, copying, deleting, names; visibility through folders; presets in use; which drawing a click is on, for every curve kind; export data round trip, broken data refused with nothing added, presets reused, the preset limit. |
 | `export_string.lua` | Plain JSON indented to read, values kept as written; what isn't JSON comes back unchanged. |
 | `layer_types.lua` | Turret facing (both sides, inward) and non-square footprints (other types too), ammo, lamp colours (RGB; cyclic colormaps with length and phase, seamless; stretched colormaps from the curve's start to its end, on a bend too; the preview matching the planned lamps) and always on, radar and lightning attractor spacing, land mine density, determinism and wires; side wall layers around a circle joined side by side. |
@@ -1217,7 +1254,7 @@ parallel on 24 threads):
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
 | `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
 | `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses, arcs, rectangles and polygons (corners hit, rounded corners turning smoothly), spirals and waves; snapping of partly used handles; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam; the new shapes plan. |
-| `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, current data untouched, newer data reset. |
+| `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, the presets of schema 11 in a tree, current data untouched, newer data reset. |
 
 `helpers.plan` is the only place the tests touch the planner API.
 
@@ -1248,7 +1285,7 @@ parallel on 24 threads):
   `tests/run_all.sh`.
 - `migrate-save.sh` creates a save with a copy of the mod that has no
   `migrations/` folder; the `bezierio-migration-fixture` mod writes old data into
-  its storage (schema 10: one curve). It then loads the save with the real mod and
+  its storage (schema 10: one curve, presets in a list). It then loads the save with the real mod and
   the fixture checks the result on the first tick. When a release migrates schema
   N -> N+1, the fixture writes schema N's layout instead, and `tests/unit/migrations.lua`
   gets the same case (see the template there).

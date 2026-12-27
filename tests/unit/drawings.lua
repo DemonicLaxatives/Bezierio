@@ -27,6 +27,7 @@ local HERE, THERE = { valid = true, name = "here" }, { valid = true, name = "the
 local function controller()
     local c = { ui = { preset_index = 1 }, presets = {
         { name = "A", layers = { [0] = wall(0) } }, { name = "B", layers = { [0] = wall(0, 3) } } } }
+    presets.init(c)
     drawings.init(c)
     return c
 end
@@ -145,12 +146,13 @@ end
 do
     local c = controller()
     local d = add(c)
-    check(drawings.keeps_preset(c, 1) == nil and drawings.keeps_preset(c, 2) == nil, "only the selected drawing's: it gets the next one")
+    check(drawings.keeps_preset(c, c.presets[1].id) == nil and drawings.keeps_preset(c, c.presets[2].id) == nil, "only the selected drawing's: it gets the next one")
     add(c, nil, c.presets[2])
-    check(drawings.keeps_preset(c, 1) == "used" and drawings.keeps_preset(c, 2) == nil, "another drawing's stays")
+    check(drawings.keeps_preset(c, c.presets[1].id) == "used" and drawings.keeps_preset(c, c.presets[2].id) == nil
+        and drawings.keeps_preset(c, presets.ROOT) == "last", "another drawing's stays")
     drawings.delete(c, d.id)
-    table.remove(c.presets, 2)
-    check(drawings.keeps_preset(c, 1) == "last", "the last one stays")
+    presets.delete(c, c.presets[2].id)
+    check(drawings.keeps_preset(c, c.presets[1].id) == "last", "the last one stays")
 end
 
 -- Clicking: every curve type, near and off ---------------------------------------------------
@@ -221,6 +223,7 @@ do
     -- a preset the player doesn't have
     to = controller()
     to.presets = { { name = "B", layers = { [0] = wall(0, 7) } } }
+    presets.init(to)
     ids = drawings.from_data(to, helpers.deepcopy(data), HERE, make_layer)
     check(ids and #to.presets == 3 and to.presets[2].name == "B 2" and to.presets[3].name == "A", "others are added, named apart")
 

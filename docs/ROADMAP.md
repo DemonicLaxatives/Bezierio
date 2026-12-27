@@ -41,8 +41,11 @@ player can reproduce it.
 
 - Drawings that cross don't know about each other: the one built second meets the
   first as it meets any other building. Nothing warns about it beforehand.
-- The drawing manager builds all its rows at once: 30 to 80 ms whenever the tree
+- The managers build all their rows at once: 30 to 80 ms whenever the tree
   changes with 1,000 of them showing.
+- Dragging a curve or a folder (instead of clicking) relies on the pencil's drag
+  events, which the game may drop in multiplayer.
+- With scattered land mines, or off the grid, a moved drawing is planned again.
 - A preview cut short by the object limit doesn't grow when other previews are
   hidden, only when it's drawn again.
 - Deleting a drawing can't be undone.

@@ -60,7 +60,7 @@ local function load_save()
     check(storage.rebuild_needed == nil, "rebuilt once")
 end
 
-check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua 0.4.0.lua", "the shipped migrations: " .. table.concat(FILES, " "))
+check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua 0.4.0.lua 0.4.0b.lua", "the shipped migrations: " .. table.concat(FILES, " "))
 
 -- When a release changes the storage layout (schema N -> N+1), add its file to
 -- migrations/ (named after that release) and a case here:
@@ -69,12 +69,19 @@ check(table.concat(FILES, " ") == "0.2.0.lua 0.2.4.lua 0.4.0.lua", "the shipped 
 --   check(storage.schema_version == state.SCHEMA_VERSION and <the converted data>, "N -> N+1: ...")
 -- and the same in tests/bezierio-migration-fixture (a real save, tests/migrate-save.sh).
 
+--- A new controller as schemas up to 11 had it: presets in a list, no folders.
+local function flat_presets(c)
+    for _, preset in ipairs(c.presets) do preset.id, preset.parent = nil, nil end
+    c.preset_nodes, c.next_preset_node = nil, nil
+    return c
+end
+
 --- A new controller as schemas up to 10 had it: one curve, its toggles in ui.
 local function single_curve(c)
     c.curve, c.revision, c.redraw = c.draft.curve, 1, true
     c.ui.draw_curve, c.ui.preview_build = false, false
     c.nodes, c.next_node, c.queue, c.draft = nil, nil, nil, nil
-    return c
+    return flat_presets(c)
 end
 
 -- 0.1.x data (no schema version, old shape) is discarded
@@ -147,6 +154,28 @@ do
     check(c[2].nodes[2] and not c[2].nodes[2].draw and #c[2].nodes[2].curve.points == 1, "10 -> 11: another type's points kept, Draw still off")
     check(c[3].ui.drawing == nil and #c[3].nodes[1].children == 0 and c[3].draft.draw and state.drawing(3) == c[3].draft, "10 -> 11: an empty curve is the next drawing")
     check(c[4].nodes[2] ~= nil, "10 -> 11: a shape just begun is a drawing")
+end
+
+-- 11 -> 12: the presets go in a tree, side by side, in their order
+do
+    storage = {}
+    state.init()
+    local c = state.new_controller()
+    c.presets[2] = { name = "Hidden", hidden = true, layers = { [0] = c.presets[1].layers[0] } }
+    c.presets[3] = { name = "Third", layers = { [0] = c.presets[1].layers[0] } }
+    c.ui.preset_index, c.ui.manager_rename = 2, 3
+    storage.controllers[1] = flat_presets(c)
+    storage.schema_version = 11
+    load_save()
+    check(storage.schema_version == state.SCHEMA_VERSION, "11 -> 12: at the current version")
+    local root = c.preset_nodes[1]
+    check(#root.children == 3 and c.next_preset_node == 5 and #c.presets == 3, "11 -> 12: three presets in the root folder")
+    for i, id in ipairs(root.children) do
+        check(c.preset_nodes[id] == c.presets[i] and c.presets[i].id == id and c.presets[i].parent == 1, "11 -> 12: preset " .. i .. " in its place")
+    end
+    check(c.ui.preset_index == 2 and c.presets[2].hidden and c.ui.manager_rename == nil, "11 -> 12: the selected one hidden, still selected")
+    require("scripts.presets").new(c)
+    check(#c.presets == 4 and c.preset_nodes[5] == c.presets[4], "11 -> 12: and another added")
 end
 
 -- New game: on_init, then the game runs every migration file. Nothing may change.

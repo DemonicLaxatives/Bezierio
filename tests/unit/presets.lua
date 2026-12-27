@@ -1,5 +1,5 @@
 ---@diagnostic disable: undefined-global
--- Presets (scripts/presets.lua): list operations and the export data round trip.
+-- Presets (scripts/presets.lua): the list and its folders, and the export data round trip.
 --   lua5.4 tests/unit/presets.lua
 local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/unit/helpers.lua")
 local presets = require("scripts.presets")
@@ -28,65 +28,140 @@ local function make_layer(idx, item, quality)
     return layer
 end
 
-local function controller()
-    return { ui = { preset_index = 1 }, presets = { { name = "Default", layers = { [0] = wall(0) } } } }
+local function list(...)
+    local ctl = { ui = { preset_index = 1 }, presets = {} }
+    for i, name in ipairs({ ... }) do ctl.presets[i] = { name = name, layers = { [0] = wall(0) } } end
+    presets.init(ctl)
+    return ctl
 end
-
--- duplicate / rename / select / delete
-local c = controller()
-check(presets.duplicate(c) and #c.presets == 2 and c.ui.preset_index == 2 and c.presets[2].name == "Default 2", "copy selected, named uniquely")
-c.presets[2].layers[0].radius = 5
-check(c.presets[1].layers[0].radius == 1, "copy is independent")
-check(presets.rename(c, "  Walls\n ") and c.presets[2].name == "Walls", "rename trims")
-check(not presets.rename(c, "   ") and c.presets[2].name == "Walls", "empty name refused")
-check(presets.rename(c, string.rep("x", 100)) and #c.presets[2].name == presets.MAX_NAME, "long name cut")
-check(presets.select(c, 1) and c.ui.preset_index == 1 and not presets.select(c, 7), "select")
-check(presets.delete(c) and #c.presets == 1 and c.ui.preset_index == 1, "delete the first, the next becomes selected")
-check(not presets.delete(c), "the last preset stays")
-c = controller()
-for _ = 1, presets.MAX_PRESETS + 3 do presets.duplicate(c) end
-check(#c.presets == presets.MAX_PRESETS, "list capped")
-
--- the preset manager: reorder, copy in place, hide, delete by index
 local function names(ctl)
     local out = {}
     for i, p in ipairs(ctl.presets) do out[i] = p.name .. (p.hidden and "*" or "") end
     return table.concat(out, ",")
 end
-local function list(...)
-    local ctl = { ui = { preset_index = 1 }, presets = {} }
-    for i, name in ipairs({ ... }) do ctl.presets[i] = { name = name, layers = { [0] = wall(0) } } end
-    return ctl
+--- The node of a preset or folder by name.
+local function id(ctl, name)
+    for i, node in pairs(ctl.preset_nodes) do
+        if node.name == name and i ~= presets.ROOT then return i end
+    end
+    error("no " .. name)
 end
+--- The tree in one line: Name, Folder[...]
+local function outline(ctl, at)
+    local out = {}
+    for i, child in ipairs(ctl.preset_nodes[at or presets.ROOT].children) do
+        local node = ctl.preset_nodes[child]
+        check(node.id == child and node.parent == (at or presets.ROOT), "ids and parents fit: " .. node.name)
+        out[i] = node.name .. (node.hidden and "*" or "") .. (node.children and "[" .. outline(ctl, child) .. "]" or "")
+    end
+    return table.concat(out, ",")
+end
+
+-- duplicate / rename / select / delete
+local c = list("Default")
+check(presets.duplicate(c) and #c.presets == 2 and c.ui.preset_index == 2 and c.presets[2].name == "Default 2", "copy selected, named uniquely")
+c.presets[2].layers[0].radius = 5
+check(c.presets[1].layers[0].radius == 1, "copy is independent")
+local second = c.presets[2].id
+check(presets.rename(c, second, "  Walls\n ") and c.presets[2].name == "Walls", "rename trims")
+check(not presets.rename(c, second, "   ") and c.presets[2].name == "Walls", "empty name refused")
+check(presets.rename(c, second, string.rep("x", 100)) and #c.presets[2].name == 40, "long name cut")
+check(presets.select(c, 1) and c.ui.preset_index == 1 and c.ui.preset_node == c.presets[1].id and not presets.select(c, 7), "select: its row marked")
+check(presets.delete(c, c.presets[1].id) and #c.presets == 1 and c.ui.preset_index == 1, "delete the first, the next becomes selected")
+check(not presets.delete(c, c.presets[1].id), "the last preset stays")
+c = list("Default")
+for _ = 1, presets.MAX_PRESETS + 3 do presets.duplicate(c) end
+check(#c.presets == presets.MAX_PRESETS and not presets.new(c), "list capped")
+
+-- the preset manager: reorder, copy in place, hide, delete
 c = list("A", "B", "C", "D")
 c.ui.preset_index = 2
-check(presets.move(c, 2, 1) and names(c) == "A,C,B,D" and c.ui.preset_index == 3, "move down: the selection goes along")
-check(presets.move(c, 2, -1) and names(c) == "C,A,B,D" and c.ui.preset_index == 3, "moving another past it keeps the selected one")
-check(not presets.move(c, 1, -1) and not presets.move(c, 4, 1) and names(c) == "C,A,B,D", "no moving past the ends")
-check(presets.copy(c, 1) and names(c) == "C,C 2,A,B,D" and c.ui.preset_index == 4, "copy goes right after, the selection stays on its preset")
+check(presets.move(c, id(c, "B"), 1) and names(c) == "A,C,B,D" and c.ui.preset_index == 3, "move down: the selection goes along")
+check(presets.move(c, id(c, "C"), -1) and names(c) == "C,A,B,D" and c.ui.preset_index == 3, "moving another past it keeps the selected one")
+check(not presets.move(c, id(c, "C"), -1) and not presets.move(c, id(c, "D"), 1) and names(c) == "C,A,B,D", "no moving past the ends")
+check(presets.copy(c, id(c, "C")) and names(c) == "C,C 2,A,B,D" and c.ui.preset_index == 4, "copy goes right after, the selection stays on its preset")
 c.presets[2].layers[0].radius = 7
 check(c.presets[1].layers[0].radius == 1, "the copy is independent")
 
 c = list("A", "B", "C")
-check(presets.set_hidden(c, 2, true) and names(c) == "A,B*,C" and c.ui.preset_index == 1, "hide another")
-check(not presets.set_hidden(c, 2, true) and not presets.set_hidden(c, 1, false), "nothing to change")
+check(presets.set_hidden(c, id(c, "B"), true) and names(c) == "A,B*,C" and c.ui.preset_index == 1, "hide another")
+check(not presets.set_hidden(c, id(c, "B"), true) and not presets.set_hidden(c, id(c, "A"), false), "nothing to change")
 check(table.concat(presets.visible(c), ",") == "1,3" and table.concat(presets.listed(c), ",") == "1,3", "visible indices")
 check(not presets.select(c, 2) and c.ui.preset_index == 1, "a hidden preset can't be selected")
-check(presets.set_hidden(c, 1, true) and c.ui.preset_index == 1 and names(c) == "A*,B*,C", "hide the selected: it stays selected (its drawing uses it)")
+check(presets.set_hidden(c, id(c, "A"), true) and c.ui.preset_index == 1 and names(c) == "A*,B*,C", "hide the selected: it stays selected (its drawing uses it)")
 check(table.concat(presets.visible(c), ",") == "3" and table.concat(presets.listed(c), ",") == "1,3", "... and listed")
-check(not presets.can_hide(c, 3) and not presets.set_hidden(c, 3, true) and names(c) == "A*,B*,C", "the last shown one can't be hidden")
-check(presets.set_hidden(c, 2, false) and names(c) == "A*,B,C", "shown again")
+check(not presets.can_hide(c, id(c, "C")) and not presets.set_hidden(c, id(c, "C"), true) and names(c) == "A*,B*,C", "the last shown one can't be hidden")
+check(presets.set_hidden(c, id(c, "B"), false) and names(c) == "A*,B,C", "shown again")
 check(presets.select(c, 3) and table.concat(presets.listed(c), ",") == "2,3", "another selected: a hidden one isn't listed any more")
-check(presets.copy(c, 1) and names(c) == "A*,A 2,B,C" and c.ui.preset_index == 4, "a copy of a hidden preset is shown")
+check(presets.copy(c, id(c, "A")) and names(c) == "A*,A 2,B,C" and c.ui.preset_index == 4, "a copy of a hidden preset is shown")
 
 c = list("A", "B", "C", "D")
 c.presets[3].hidden, c.ui.preset_index = true, 4
-check(presets.delete(c, 1) and names(c) == "B,C*,D" and c.ui.preset_index == 3, "delete before the selected one")
-check(presets.delete(c) and names(c) == "B,C*" and c.ui.preset_index == 1, "delete the selected: the one before it is hidden, the nearest shown one")
+check(presets.delete(c, id(c, "A")) and names(c) == "B,C*,D" and c.ui.preset_index == 3, "delete before the selected one")
+check(presets.delete(c, id(c, "D")) and names(c) == "B,C*" and c.ui.preset_index == 1, "delete the selected: the one before it is hidden, the nearest shown one")
 c = list("A", "B", "C")
 c.presets[1].hidden, c.presets[2].hidden, c.ui.preset_index = true, true, 3
-check(presets.delete(c, 3) and names(c) == "A*,B" and c.ui.preset_index == 2, "delete the only shown one: the one before it is shown and selected")
-check(presets.delete(c, 1) and names(c) == "B" and not presets.delete(c, 1), "the last preset stays")
+check(presets.delete(c, id(c, "C")) and names(c) == "A*,B" and c.ui.preset_index == 2, "delete the only shown one: the one before it is shown and selected")
+check(presets.delete(c, id(c, "A")) and names(c) == "B" and not presets.delete(c, id(c, "B")), "the last preset stays")
+
+-- folders
+c = list("A", "B", "C")
+local f = presets.new_folder(c)
+check(outline(c) == "A,B,C,Folder[]" and c.ui.preset_node == f, "a folder, marked")
+check(presets.new(c) and outline(c) == "A,B,C,Folder[Preset]" and c.ui.preset_index == 4, "a new preset goes in it, selected")
+presets.move(c, id(c, "C"), 1)
+check(outline(c) == "A,B,Folder[C,Preset]" and names(c) == "A,B,C,Preset" and c.ui.preset_index == 4, "moved into it")
+presets.move(c, f, -1)
+check(outline(c) == "A,Folder[C,Preset],B" and names(c) == "A,C,Preset,B" and c.ui.preset_index == 3, "the list keeps the tree's order, the selection its preset")
+check(presets.set_hidden(c, f, true) and table.concat(presets.visible(c), ",") == "1,4" and table.concat(presets.listed(c), ",") == "1,3,4", "a hidden folder hides what's in it, not the selected one")
+check(not presets.select(c, 2) and not presets.shown(c, c.presets[2]) and not c.presets[2].hidden, "... which keeps its own eye")
+presets.set_hidden(c, id(c, "A"), true)
+check(not presets.can_hide(c, id(c, "B")), "the last one shown outside it can't be hidden")
+presets.move(c, id(c, "B"), -1)
+check(outline(c) == "A*,Folder[C,Preset,B]" and #presets.visible(c) == 3, "moved into the hidden folder: one must stay shown, so the folder is")
+local copy = presets.copy(c, f)
+check(outline(c) == "A*,Folder[C,Preset,B],Folder 2[C 2,Preset 2,B 2]" and copy == id(c, "Folder 2"), "a folder copied, names of its own: " .. outline(c))
+c.ui.preset_index = 3
+check(presets.delete(c, f) and outline(c) == "A*,Folder 2[C 2,Preset 2,B 2]" and names(c):sub(1, 6) == "A*,C 2" and c.ui.preset_index == 2, "a folder deleted with the selected one: the nearest shown")
+check(presets.delete(c, copy) and names(c) == "A" and c.ui.preset_index == 1, "the hidden one left is shown")
+f = presets.new_folder(c)
+presets.move(c, id(c, "A"), 1)
+check(outline(c) == "Folder[A]" and not presets.delete(c, f), "a folder with all there is can't be deleted")
+
+-- a folder as export data, and back
+c = list("A", "B")
+f = presets.new_folder(c)
+presets.rename(c, f, "Walls")
+presets.move(c, id(c, "B"), 1)
+presets.new_folder(c)
+presets.new(c)
+c.ui.preset_node = presets.ROOT
+local all, folder = presets.tree_to_data(c, presets.ROOT), presets.tree_to_data(c, f)
+check(outline(c) == "A,Walls[B,Folder[Preset]]" and #all.nodes == 2 and #folder.nodes == 1 and folder.nodes[1].name == "Walls", "export data: " .. outline(c))
+check(presets.tree_to_data(c, id(c, "B")).format == "bezierio-preset", "one preset: as it always was")
+local result = presets.import_data(c, helpers.deepcopy(folder), make_layer)
+check(outline(c) == "A,Walls[B,Folder[Preset]],Walls 2[B 2,Folder[Preset 2]]" and result.imported == 2 and not result.error
+    and presets.selected(c).name == "Preset 2" and c.preset_nodes[c.ui.preset_node].name == "Walls 2", "a folder back, the last one selected: " .. outline(c))
+c = list("A")
+result = presets.import_data(c, helpers.deepcopy(all), make_layer)
+check(outline(c) == "A,A 2,Walls[B,Folder[Preset]]" and result.imported == 3, "all of them: " .. outline(c))
+c.ui.preset_node = id(c, "Walls")
+result = presets.import_data(c, presets.to_data(c.presets[1]), make_layer)
+check(outline(c) == "A,A 2,Walls[B,Folder[Preset],A 3]" and result.imported == 1, "a single preset, into the marked folder")
+-- broken, or too many
+result = presets.import_data(c, { format = "bezierio-presets", version = 1, nodes = { 5, { name = "X", children = { { hello = 1 } } }, presets.to_data(c.presets[1]) } }, make_layer)
+check(result.imported == 1 and result.error == "preset-not-a-preset", "what can't be read is left out")
+local before = outline(c)
+check(presets.import_data(c, { format = "bezierio-presets", version = 2, nodes = {} }, make_layer).error == "preset-unknown-version", "newer version refused")
+check(presets.import_data(c, nil, make_layer).error == "preset-not-a-preset" and presets.import_data(c, false, make_layer).error, "nothing decoded")
+check(outline(c) == before, "nothing added then")
+while presets.duplicate(c) do end
+result = presets.import_data(c, helpers.deepcopy(all), make_layer)
+check(result.full and result.imported == 0 and #c.presets == presets.MAX_PRESETS, "a full list stays as it is")
+presets.delete(c, c.presets[1].id)
+result = presets.import_data(c, helpers.deepcopy(all), make_layer)
+check(result.full and result.imported == 1, "as many as fit")
+
 local exported = presets.to_data({ name = "X", hidden = true, layers = { [0] = wall(0) } })
 check(exported.hidden == nil, "hidden isn't exported")
 

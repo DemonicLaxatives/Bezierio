@@ -11,7 +11,8 @@
 --- Element names: curve_string / preset_string and string_raw (export),
 --- curve_import_text / preset_import_text and curve_import_confirm /
 --- preset_import_confirm (import, run by the curve and preset groups); for the
---- drawings, drawing_... (the drawing manager's marked row, with everything in it).
+--- drawings, drawing_... (the drawing manager's marked row, with everything in it),
+--- and presets_string (the preset manager's).
 local curve_lib = require("scripts.curve.curve")
 local drawings = require("scripts.drawings")
 local export_string = require("scripts.export_string")
@@ -23,7 +24,7 @@ local lib = {}
 
 lib.NAME = "bezierio_string_window"
 
---- @alias StringKind "curve"|"preset"|"drawing"
+--- @alias StringKind "curve"|"preset"|"presets"|"drawing"  # presets: export only
 --- @alias StringMode "export"|"import"
 
 --- @param player LuaPlayer
@@ -32,14 +33,22 @@ function lib.get(player)
     return player.gui.screen[lib.NAME]
 end
 
+--- The toolbar buttons, and what each opens.
+local BUTTONS = {
+    curve_export = "curve_export", curve_import = "curve_import",
+    preset_export = "preset_export", preset_import = "preset_import",
+    preset_manager_export = "presets_export", preset_manager_import = "preset_import",
+    drawing_export = "drawing_export", drawing_import = "drawing_import",
+}
+
 --- Show which one is open on the toolbar buttons (curve_export, preset_import, ...).
 --- @param player LuaPlayer
 local function sync_buttons(player)
     local frame = lib.get(player)
     local open = frame and frame.tags.kind .. "_" .. frame.tags.mode
-    for _, name in ipairs({ "curve_export", "curve_import", "preset_export", "preset_import", "drawing_export", "drawing_import" }) do
+    for name, shows in pairs(BUTTONS) do
         local button = window.find(player, name)
-        if button then button.toggled = name == open end
+        if button then button.toggled = shows == open end
     end
 end
 
@@ -55,6 +64,9 @@ local function string_for(player, kind)
     end
     if kind == "drawing" then
         return export_string.encode(drawings.to_data(controller, controller.ui.node or drawings.ROOT), raw)
+    end
+    if kind == "presets" then
+        return export_string.encode(presets.tree_to_data(controller, controller.ui.preset_node or presets.ROOT), raw)
     end
     return presets.export(controller.presets[controller.ui.preset_index], raw)
 end

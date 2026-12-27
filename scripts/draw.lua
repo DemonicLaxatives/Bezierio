@@ -1,6 +1,7 @@
 --- All rendering: the drawings' curves and build previews, and the selected one's
 --- control points. The points and the curves go on the map too (draw.render_modes),
---- larger by view.map_scale. Everything is drawn on the drawing's own surface.
+--- larger by view.map_scale, and so do the previews (the preview_on_map setting).
+--- Everything is drawn on the drawing's own surface.
 ---
 --- Drawing follows the planner job (see jobs.lua): curve segments are drawn as
 --- samples appear and the preview fills in as placements are found, a budgeted
@@ -11,14 +12,20 @@ local drawings = require("scripts.drawings")
 local palette = require("scripts.palette")
 local curve_lib = require("scripts.curve.curve")
 local tabs = require("scripts.curve.tabs")
+local planner = require("scripts.build.planner")
 local cell_key = require("scripts.build.plan.common").cell_key
 
 local lib = {}
 
 --- Don't flood the renderer: at most this many objects in a player's previews
---- together. Straight runs of neighbouring cells share one rectangle, so it takes
---- huge builds, or hundreds of drawings, to reach it.
-lib.MAX_PREVIEW_OBJECTS = 50000
+--- together, the map's copies included (the map setting bezierio-preview-limit).
+--- Neighbouring cells share rectangles, so it takes huge builds, or hundreds of
+--- drawings, to reach it.
+--- @return integer
+function lib.preview_limit()
+    local setting = settings.global["bezierio-preview-limit"]
+    return setting and setting.value --[[@as integer]] or 100000
+end
 
 --- Curve segments are at least this long (samples are denser than needed for drawing).
 lib.CURVE_SEGMENT = 0.5
@@ -31,8 +38,8 @@ lib.TRAIL = { color = { 1, 0.5, 0 }, width = 2 }
 
 --- Work units per render object, for budgeting.
 --- (measured: draw_line ~2.5 µs, setting a line's ends ~0.4 µs, moving a sample ~0.2 µs;
---- lengthen: a drawn rectangle by a cell)
-lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2, move_line = 0.4, move_point = 0.1, lengthen = 0.5 }
+--- lengthen: a drawn rectangle by a cell; shift: reading where an object is, and moving it)
+lib.COST = { line = 2, rectangle = 2, destroy = 1, circle = 2, cell = 0.5, arrow = 2, move_line = 0.4, move_point = 0.1, lengthen = 0.5, shift = 1 }
 
 local GAME_AND_MAP = { "game", "chart" }
 local GAME_ONLY = { "game" }
@@ -80,8 +87,7 @@ function lib.draw_each_mode(modes, map_scale, sprites, draw_fn, params)
     params.render_mode = nil
 end
 
---- Directed entities (belts, turrets facing a way) share an arrow per straight run
---- of at most this many cells.
+--- Belts have an arrow every this many cells along their line.
 lib.ARROW_RUN = 8
 
 --- Retire render objects: a whole cache goes into the trash as it is (no walk
@@ -277,7 +283,7 @@ local function hide(player, d, key)
     for field in pairs(progress) do
         if field:sub(1, #prefix) == prefix then progress[field] = fresh[field] end
     end
-    if key == "preview" then progress.tile_runs, progress.entity_runs = nil, nil end
+    if key == "preview" then progress.tile_runs, progress.entity_runs, progress.blocks = nil, nil, nil end
 end
 
 --- A Draw or Preview toggle changed (a drawing's, or a folder's with those in it),
@@ -395,64 +401,85 @@ function lib.step_move(player, d, job, budget)
     return used
 end
 
+--- @class DrawingShift: PlanShift
+--- @field cache "curve"|"preview"|nil  # the render objects it's at, once the plan is moved
+--- @field object integer|nil           # ... and the last one moved
+
+--- Start moving a drawing's plan and picture along with its curve. A preview half
+--- drawn is drawn again, from the moved plan.
+--- @param player LuaPlayer
+--- @param d Drawing
+function lib.start_shift(player, d)
+    if d.work.draw.preview_runs then hide(player, d, "preview") end
+    d.work.shift = { x = d.shift.x, y = d.shift.y }
+end
+
+--- @param object LuaRenderObject
+--- @param x integer
+--- @param y integer
+local function shift_object(object, x, y)
+    local function moved(target)
+        local p = target.position
+        return { x = p.x + x, y = p.y + y }
+    end
+    local type = object.type
+    if type == "rectangle" then
+        object.set_corners(moved(object.left_top), moved(object.right_bottom))
+    elseif type == "line" then
+        object.from, object.to = moved(object.from), moved(object.to)
+    elseif type == "polygon" then
+        local vertices = {}
+        for i, v in ipairs(object.vertices) do vertices[i] = moved(v) end
+        object.vertices = vertices
+    else
+        object.target = moved(object.target)
+    end
+end
+
+--- Move a drawing's plan (if it still has one) and render objects by work.shift, up
+--- to the budget.
+--- @param player LuaPlayer
+--- @param d Drawing
+--- @param budget number
+--- @return number used
+function lib.step_shift(player, d, budget)
+    local move, used = d.work.shift --[[@as DrawingShift]], 0
+    if not move.cache then
+        local done = true
+        if d.work.plan then done, used = planner.shift(d.work.plan, move, budget) end
+        if not done then return used end
+        move.cache, move.object = "curve", 0
+    end
+    local sprites = state.drawing_sprites(player.index, d.id)
+    while move.cache and used < budget do
+        move.object = move.object + 1
+        local object = sprites[move.cache][move.object]
+        if object then
+            if object.valid then shift_object(object, move.x, move.y) end
+            used = used + lib.COST.shift
+        else
+            move.cache, move.object = move.cache == "curve" and "preview" or nil, 0
+        end
+    end
+    if not move.cache then d.work.shift = nil end
+    return used
+end
+
 --- @param entity PlannedEntity
 local function entity_cell(entity)
     return math.floor(entity.position.x), math.floor(entity.position.y)
 end
 
---- The last index of the straight run of neighbouring cells that starts at
---- list[i]: same layer, 1x1, each cell next to the previous one in the same
---- direction. Path layers list their cells in order along the line, so such
---- runs are common there.
---- @param list (PlannedTile|PlannedEntity)[]
---- @param i integer
---- @param cell fun(item: any): integer, integer
---- @param last integer|nil  # don't go past this index
---- @return integer
-local function run_end(list, i, cell, last)
-    local first = list[i]
-    if (first.size and first.size ~= 1) or first.w then return i end
-    local limit = first.direction and lib.ARROW_RUN or math.huge
-    local px, py = cell(first)
-    local dx, dy
-    local j = i + 1
-    while list[j] and j <= (last or math.huge) do
-        local item = list[j]
-        if item.layer ~= first.layer or (item.size and item.size ~= 1) or item.w
-            or item.direction ~= first.direction or item.name ~= first.name or j - i >= limit then
-            break
-        end
-        local x, y = cell(item)
-        local sx, sy = x - px, y - py
-        if math.abs(sx) + math.abs(sy) ~= 1 then break end
-        if dx == nil then
-            dx, dy = sx, sy
-        elseif sx ~= dx or sy ~= dy then
-            break
-        end
-        px, py = x, y
-        j = j + 1
-    end
-    return j - 1
-end
-
---- Corners of the rectangle covering cells list[i..j] (a straight run).
---- @return Vector, Vector
-local function run_box(list, i, j, cell)
-    local x1, y1 = cell(list[i])
-    local x2, y2 = cell(list[j])
-    return { x = math.min(x1, x2) + 0.05, y = math.min(y1, y2) + 0.05 },
-        { x = math.max(x1, x2) + 0.95, y = math.max(y1, y2) + 0.95 }
-end
-
---- @class PreviewRun  # a drawn straight run of 1x1 cells without a direction
+--- @class PreviewRun  # a drawn rectangle of 1x1 cells
 --- @field obj LuaRenderObject
---- @field x1 integer  # its cells: x1..x2, y1..y2 (one row or one column)
+--- @field x1 integer  # its cells: x1..x2, y1..y2 (one row or one column, until lib.step joins them to blocks)
 --- @field y1 integer
 --- @field x2 integer
 --- @field y2 integer
 --- @field layer integer
 --- @field name string
+--- @field tile true|nil  # tiles (fainter), not entities
+--- @field gone true|nil  # joined to another
 
 local SIDES = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
 
@@ -535,6 +562,36 @@ local function settled_entities(plan)
     return plan.draft_from and plan.draft_from - 1 or #plan.entities
 end
 
+--- Join a drawn rectangle with the one right of it or below it, if together they
+--- make a rectangle of the same layer and name. The older object stays: the arrows
+--- on either were drawn after it, so it doesn't cover them.
+--- @param blocks table<integer, PreviewRun>  # a layer's, by their top left cell
+--- @param run PreviewRun
+--- @return boolean joined
+local function join(blocks, run)
+    local other = blocks[cell_key(run.x2 + 1, run.y1)]
+    if not (other and other.y2 == run.y2 and other.name == run.name) then
+        other = blocks[cell_key(run.x1, run.y2 + 1)]
+        if not (other and other.x2 == run.x2 and other.name == run.name) then return false end
+    end
+    if not (other.obj.valid and run.obj.valid) then return false end
+    blocks[cell_key(other.x1, other.y1)] = nil
+    other.gone = true
+    run.x2, run.y2 = other.x2, other.y2
+    local spare = other.obj
+    if spare.id < run.obj.id then
+        spare, run.obj = run.obj, spare
+        run.obj.left_top = { x = run.x1 + 0.05, y = run.y1 + 0.05 }
+    end
+    run.obj.right_bottom = { x = run.x2 + 0.95, y = run.y2 + 0.95 }
+    spare.destroy() -- (its place in the list stays: a few invalid objects)
+    return true
+end
+
+--- Draw what's planned so far: a rectangle per run of cells (lengthen) or bigger
+--- entity, belts' arrows, the bends' warnings. Once the plan is all drawn (or the
+--- limit reached), neighbouring runs are joined to blocks, and those copied to the
+--- map: progress.preview_phase.
 --- @param player LuaPlayer
 --- @param view ViewSettings
 --- @param d Drawing
@@ -548,30 +605,55 @@ local function step_preview(player, view, d, plan, budget)
         if layer.preview == false then hidden[idx] = true end
     end
     local sprites = state.drawing_sprites(player.index, d.id).preview
+    local on_map = state.setting(player.index, "preview_on_map") == true
+    local modes, map_scale = on_map and GAME_AND_MAP or GAME_ONLY, lib.map_scale(view)
     local entity_alpha = view.preview_opacity / 100
     local tile_alpha = entity_alpha / 2
     local rect = base_params(player, surface)
     rect.filled = true
     rect.draw_on_ground = true
-    local arrow -- an entity's direction, drawn on top of its rectangle
-    local runs, run -- a 1x1 cell's new rectangle starts a run (see lengthen)
+    progress.preview_runs = progress.preview_runs or {}
+    local runs = progress.preview_runs
 
-    while used < budget and progress.preview_count < progress.preview_max do
-        if progress.preview_tiles < #plan.tiles then
+    --- One cell: lengthens the run next to it, or starts one.
+    --- @param ends "tile_runs"|"entity_runs"
+    local function draw_cell(ends, x, y, layer, name)
+        progress[ends] = progress[ends] or {}
+        if lengthen(progress[ends], x, y, layer, name) then
+            used = used + lib.COST.lengthen
+            return
+        end
+        local tile = ends == "tile_runs" or nil
+        rect.color = palette.layer_color(layer, tile and tile_alpha or entity_alpha)
+        rect.left_top, rect.right_bottom = { x = x + 0.05, y = y + 0.05 }, { x = x + 0.95, y = y + 0.95 }
+        local obj = rendering.draw_rectangle(rect)
+        sprites[#sprites + 1] = obj
+        local run = { obj = obj, x1 = x, y1 = y, x2 = x, y2 = y, layer = layer, name = name, tile = tile }
+        progress[ends][cell_key(x, y)] = run
+        runs[#runs + 1] = run
+        progress.preview_count = progress.preview_count + 1
+        used = used + lib.COST.rectangle
+    end
+    --- Something that isn't in a run: on the map at once.
+    local function draw_single(draw_fn, params, cost)
+        lib.draw_each_mode(modes, map_scale, sprites, draw_fn, params)
+        progress.preview_count = progress.preview_count + 1
+        used = used + cost * #modes
+    end
+    local function arrow(center, direction, scale)
+        draw_arrow(player, surface, sprites, center, direction, scale, math.min(1, entity_alpha + 0.4))
+        progress.preview_count = progress.preview_count + 1
+        used = used + lib.COST.arrow
+    end
+
+    while not progress.preview_phase and used < budget do
+        local capped = progress.preview_count >= progress.preview_max
+        if not capped and progress.preview_tiles < #plan.tiles then
             local tile = plan.tiles[progress.preview_tiles + 1]
             progress.preview_tiles = progress.preview_tiles + 1
             used = used + lib.COST.cell
-            if hidden[tile.layer] then goto continue end
-            progress.tile_runs = progress.tile_runs or {}
-            if lengthen(progress.tile_runs, tile.x, tile.y, tile.layer, tile.name) then
-                used = used + lib.COST.lengthen
-                goto continue
-            end
-            rect.color = palette.layer_color(tile.layer, tile_alpha)
-            rect.left_top = { x = tile.x + 0.05, y = tile.y + 0.05 }
-            rect.right_bottom = { x = tile.x + 0.95, y = tile.y + 0.95 }
-            runs, run = progress.tile_runs, { x1 = tile.x, y1 = tile.y, x2 = tile.x, y2 = tile.y, layer = tile.layer, name = tile.name }
-        elseif plan.done and (progress.preview_warnings or 0) < #plan.warnings then
+            if not hidden[tile.layer] then draw_cell("tile_runs", tile.x, tile.y, tile.layer, tile.name) end
+        elseif not capped and plan.done and (progress.preview_warnings or 0) < #plan.warnings then
             -- Tight bends: drawn once the plan is complete (the list grows while planning).
             progress.preview_warnings = (progress.preview_warnings or 0) + 1
             local circle = base_params(player, surface)
@@ -580,87 +662,82 @@ local function step_preview(player, view, d, plan, budget)
             circle.width = 3
             circle.filled = false
             circle.target = plan.warnings[progress.preview_warnings]
-            table.insert(sprites, rendering.draw_circle(circle))
-            progress.preview_count = progress.preview_count + 1
-            used = used + lib.COST.circle
-            goto continue
-        elseif progress.preview_entities < settled_entities(plan) then
+            draw_single(rendering.draw_circle, circle, lib.COST.circle)
+        elseif not capped and progress.preview_entities < settled_entities(plan) then
             local i = progress.preview_entities + 1
             local entity = plan.entities[i]
-            rect.color = palette.layer_color(entity.layer, entity_alpha)
-            arrow = nil
-            if entity.size == 1 and not entity.w and not entity.direction then
-                progress.preview_entities = i
-                used = used + lib.COST.cell
-                if hidden[entity.layer] then goto continue end
+            progress.preview_entities = i
+            used = used + lib.COST.cell
+            if hidden[entity.layer] then goto continue end
+            local directed = entity.direction and entity.arrow ~= false
+            if entity.size == 1 and not entity.w then
                 local x, y = entity_cell(entity)
-                progress.entity_runs = progress.entity_runs or {}
-                if lengthen(progress.entity_runs, x, y, entity.layer, entity.name) then
-                    used = used + lib.COST.lengthen
-                    goto continue
+                draw_cell("entity_runs", x, y, entity.layer, entity.name)
+                if directed then
+                    -- (a path layer lists its cells in order along the line)
+                    local last, near = plan.entities[i - 1], false
+                    if last and last.layer == entity.layer and last.name == entity.name then
+                        near = math.abs(last.position.x - entity.position.x) + math.abs(last.position.y - entity.position.y) == 1
+                    end
+                    progress.preview_arrow = near and ((progress.preview_arrow or 0) + 1) % lib.ARROW_RUN or 0
+                    if progress.preview_arrow == 0 then arrow(entity.position, entity.direction, 1) end
                 end
-                rect.left_top = { x = x + 0.05, y = y + 0.05 }
-                rect.right_bottom = { x = x + 0.95, y = y + 0.95 }
-                runs, run = progress.entity_runs, { x1 = x, y1 = y, x2 = x, y2 = y, layer = entity.layer, name = entity.name }
-            elseif entity.size == 1 and not entity.w then
-                local j = run_end(plan.entities, i, entity_cell, settled_entities(plan))
-                rect.left_top, rect.right_bottom = run_box(plan.entities, i, j, entity_cell)
-                progress.preview_entities = j
-                used = used + (j - i + 1) * lib.COST.cell
-                if hidden[entity.layer] then goto continue end
-                if entity.direction and entity.arrow ~= false then
-                    local a, b = plan.entities[i].position, plan.entities[j].position
-                    arrow = { center = { x = (a.x + b.x) / 2, y = (a.y + b.y) / 2 }, direction = entity.direction, scale = 1 }
-                end
-            elseif hidden[entity.layer] then
-                progress.preview_entities = i
-                used = used + lib.COST.cell
-                goto continue
             elseif entity.track then
                 -- Rails: a line along the piece.
                 local line = base_params(player, surface)
                 line.color = palette.layer_color(entity.layer, math.min(1, entity_alpha + 0.3))
                 line.width = 6
                 line.from, line.to = entity.track.from, entity.track.to
-                table.insert(sprites, rendering.draw_line(line))
-                progress.preview_entities = i
-                progress.preview_count = progress.preview_count + 1
-                used = used + lib.COST.line
-                goto continue
+                draw_single(rendering.draw_line, line, lib.COST.line)
             else
-                local hw, hh = (entity.w or entity.size) / 2 - 0.05, (entity.h or entity.size) / 2 - 0.05
-                rect.left_top = vect.sub(entity.position, { x = hw, y = hh })
-                rect.right_bottom = vect.add(entity.position, { x = hw, y = hh })
-                progress.preview_entities = i
-                if entity.direction and entity.arrow ~= false then
-                    arrow = { center = entity.position, direction = entity.direction, scale = math.min(entity.w or entity.size, entity.h or entity.size) }
-                end
+                local w, h = entity.w or entity.size, entity.h or entity.size
+                local half = { x = w / 2 - 0.05, y = h / 2 - 0.05 }
+                rect.color = palette.layer_color(entity.layer, entity_alpha)
+                rect.left_top, rect.right_bottom = vect.sub(entity.position, half), vect.add(entity.position, half)
+                draw_single(rendering.draw_rectangle, rect, lib.COST.rectangle)
+                if directed then arrow(entity.position, entity.direction, math.min(w, h)) end
             end
+        elseif plan.done then
+            progress.preview_partial = progress.preview_tiles < #plan.tiles or progress.preview_entities < #plan.entities
+                or (progress.preview_warnings or 0) < #plan.warnings or nil
+            progress.preview_phase, progress.preview_cursor = "index", 1
+            progress.tile_runs, progress.entity_runs, progress.blocks = nil, nil, {}
         else
             break
         end
-        table.insert(sprites, rendering.draw_rectangle(rect))
-        if run then
-            run.obj = sprites[#sprites]
-            runs[cell_key(run.x1, run.y1)] = run
-            runs, run = nil, nil
-        end
-        if arrow then
-            draw_arrow(player, surface, sprites, arrow.center, arrow.direction, arrow.scale, math.min(1, entity_alpha + 0.4))
-            progress.preview_count = progress.preview_count + 1
-            used = used + lib.COST.arrow
-            arrow = nil
-        end
-        progress.preview_count = progress.preview_count + 1
-        used = used + lib.COST.rectangle
         ::continue::
     end
-    if plan.done and (progress.preview_count >= progress.preview_max
-        or (progress.preview_tiles >= #plan.tiles and progress.preview_entities >= #plan.entities
-            and (progress.preview_warnings or 0) >= #plan.warnings)) then
-        progress.preview_finished = true
-        -- (the runs are only for lengthening: not kept in the save once all is drawn)
-        progress.tile_runs, progress.entity_runs = nil, nil
+
+    while progress.preview_phase and used < budget do
+        local run, phase = runs[progress.preview_cursor], progress.preview_phase
+        if not run then
+            progress.preview_cursor = 1
+            progress.preview_phase = phase == "index" and "join" or phase == "join" and on_map and "map" or nil
+            if not progress.preview_phase then
+                progress.preview_finished = true
+                -- (the runs are only for drawing: not kept in the save)
+                progress.preview_runs, progress.preview_cursor, progress.preview_arrow, progress.blocks = nil, nil, nil, nil
+            end
+        else
+            local blocks = progress.blocks[run.layer] or {}
+            progress.blocks[run.layer] = blocks
+            if phase == "join" and not run.gone and join(blocks, run) then
+                progress.preview_count = progress.preview_count - 1
+                used = used + lib.COST.destroy + lib.COST.lengthen
+            else
+                if phase == "index" then
+                    blocks[cell_key(run.x1, run.y1)] = run
+                elseif phase == "map" and not run.gone then
+                    rect.color = palette.layer_color(run.layer, run.tile and tile_alpha or entity_alpha)
+                    rect.left_top, rect.right_bottom = { x = run.x1 + 0.05, y = run.y1 + 0.05 }, { x = run.x2 + 0.95, y = run.y2 + 0.95 }
+                    rect.render_mode = "chart"
+                    sprites[#sprites + 1] = rendering.draw_rectangle(rect)
+                    used = used + lib.COST.rectangle
+                end
+                used = used + lib.COST.cell
+                progress.preview_cursor = progress.preview_cursor + 1
+            end
+        end
     end
     return used
 end
@@ -675,13 +752,15 @@ function lib.finished(controller, d)
         and (progress.preview_finished or not drawings.shown(controller, d, "preview")) == true
 end
 
---- How many objects a drawing's preview may have: what the other previews leave.
+--- How many objects a drawing's preview may have in the world: what the other
+--- previews leave (on the map there are as many at most).
 --- shortcut: set when its preview starts, so one cut short doesn't grow when others are hidden; redraw it then if players run into it.
+--- @param player LuaPlayer
 --- @param controller Controller
 --- @param d Drawing
 --- @return integer
-local function preview_room(controller, d)
-    local room = lib.MAX_PREVIEW_OBJECTS
+local function preview_room(player, controller, d)
+    local room = lib.preview_limit() / (state.setting(player.index, "preview_on_map") and 2 or 1)
     drawings.each(controller, function(other)
         if other ~= d then room = room - other.work.draw.preview_count end
     end)
@@ -701,7 +780,7 @@ function lib.step(player, controller, d, budget)
         used = step_curve(player, controller.view, d, job.points, job.stage ~= "sample", budget)
     end
     if not progress.preview_finished and drawings.shown(controller, d, "preview") then
-        progress.preview_max = progress.preview_max or preview_room(controller, d)
+        progress.preview_max = progress.preview_max or preview_room(player, controller, d)
         used = used + step_preview(player, controller.view, d, job.plan, budget - used)
     end
     return used

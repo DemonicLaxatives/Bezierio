@@ -10,6 +10,7 @@ local highlight = require("scripts.highlight")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local curve_control = require("scripts.gui.curve_control")
+local mover = require("scripts.mover")
 local drawing_manager = require("scripts.gui.drawing_manager")
 local layer_view = require("scripts.gui.layer_view")
 local preset_control = require("scripts.gui.preset_control")
@@ -53,6 +54,7 @@ function lib.select(player, id)
         controller.draft = drawings.new(last.preset, last)
     end
     ui.selected_point, ui.pointer_mode, ui.drag = nil, nil, nil
+    if ui.grab and not ui.grab.id then ui.grab = nil end
     ui.selected_layer, ui.preset_mode = 0, nil
     highlight.hide_all(player, controller)
     -- (the revisions are the last drawing's: show this one's totals and marks)
@@ -81,6 +83,14 @@ function lib.set_shown(player, id, key, on)
     if id then drawing_manager.sync_toggles(player, id) end
 end
 
+--- Take away the handle that moves a folder's drawings.
+--- @param player LuaPlayer
+function lib.stop_moving(player)
+    mover.stop(player)
+    local button = window.find(player, "drawing_move")
+    if button then button.toggled = false end
+end
+
 --- A drawing stays on its surface: on another one, let go of it. (A running build
 --- continues where it started.)
 script.on_event(defines.events.on_player_changed_surface,
@@ -89,6 +99,7 @@ script.on_event(defines.events.on_player_changed_surface,
         local player = game.get_player(e.player_index)
         local d = player and state.drawing(e.player_index)
         if not (player and d) then return end
+        lib.stop_moving(player)
         if d.id and d.surface ~= player.surface then lib.select(player, nil) end
         drawing_manager.refresh(player) -- (which drawings are here)
     end)
@@ -118,6 +129,7 @@ end)
 --- A row: marked, and a drawing on the player's surface selected.
 action("mark", function(player, controller, id)
     local node = controller.nodes[id]
+    if controller.ui.mover and controller.ui.mover.id ~= id then lib.stop_moving(player) end
     drawings.mark(controller, id)
     -- (the string shown for another row)
     local open = string_window.get(player)
@@ -146,6 +158,13 @@ action("new_folder", function(player, controller)
     drawing_manager.refresh(player)
 end)
 
+--- The handle that moves the marked row's drawings in the world; again: away with it.
+action("toggle_move", function(player, controller, id, e)
+    if controller.ui.mover then return lib.stop_moving(player) end
+    mover.start(player, id)
+    e.element.toggled = true
+end)
+
 action("move", function(player, controller, id, e)
     if not drawings.move(controller, id, e.element.tags.delta) then return end
     -- (into or out of a folder that's hidden)
@@ -160,7 +179,7 @@ action("toggle_rename", function(player, controller, id)
     drawing_manager.refresh(player)
 end)
 
-action("rename", function(player, controller, id, e)
+action("rename_row", function(player, controller, id, e)
     drawings.rename(controller, id, e.element.text)
     controller.ui.drawing_rename = nil
     curve_control.show_name(player)
@@ -202,6 +221,7 @@ action("delete", function(player, controller, id)
     drawings.each(controller, function(d)
         if d.id == ui.drawing then lib.select(player, nil) end
     end, id)
+    lib.stop_moving(player)
     for _, gone in ipairs(drawings.delete(controller, id) or {}) do draw.forget(player, gone) end
     preset_control.refresh(player) -- (its preset may be deleted now)
     drawing_manager.refresh(player)

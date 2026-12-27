@@ -24,4 +24,16 @@ local pencil = {
   default_value = true,
   order = "b",
 }
-data:extend { work_budget, pencil }
+---@type ModIntSettingPrototype
+local preview_limit = {
+  -- Render objects a player's build previews may have together, the map's copies
+  -- included (draw.preview_limit).
+  type = "int-setting",
+  name = "bezierio-preview-limit",
+  setting_type = "runtime-global",
+  default_value = 100000,
+  minimum_value = 1000,
+  maximum_value = 2000000,
+  order = "c",
+}
+data:extend { work_budget, pencil, preview_limit }

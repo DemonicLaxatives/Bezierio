@@ -1,12 +1,14 @@
---- Presets: named layer stacks. Each player has a list and edits the selected one
---- live (controller.presets[ui.preset_index]).
+--- Presets: named layer stacks, in folders (tree.lua; controller.preset_nodes, by
+--- id). Each player edits the selected one live: controller.presets is the flat list
+--- of them, in the tree's order, and ui.preset_index the selected one's place in it.
+--- Everything that changes the tree updates both (sync).
 ---
 --- A preset can be hidden from the main window's drop-down (`hidden`, the preset
---- manager's eye). The selected one stays selected (a drawing uses it) and is
---- listed until another is. At least one preset is always shown: the last shown
---- one can't be hidden, and a delete that leaves none shown shows the one it
---- selects. Export data leaves `hidden` out (it's about the list, not the
---- preset), so imports are shown.
+--- manager's eye), and a folder with all that's in it. The selected one stays
+--- selected (a drawing uses it) and is listed until another is. At least one preset
+--- is always shown: what would hide the last shown one can't be hidden, and a delete
+--- or move that leaves none shown shows the selected one. Export data leaves
+--- `hidden` out (it's about the list, not the preset), so imports are shown.
 ---
 --- Export strings hold the layers as plain data: per layer the item, quality,
 --- offset and the type's own settings (not derived values like size or wire reach,
@@ -16,13 +18,18 @@
 local registry = require("scripts.layers.registry")
 local builtin_strings = require("scripts.builtin_presets")
 local export_string = require("scripts.export_string")
+local tree_lib = require("scripts.tree")
 
 local lib = {}
 
 lib.FORMAT = "bezierio-preset"
 lib.VERSION = 1
+--- Several presets, in their folders: {nodes = {a preset's data | {name, children}}}.
+lib.TREE_FORMAT = "bezierio-presets"
+lib.TREE_VERSION = 1
+--- Folders in folders an import may have.
+lib.MAX_DEPTH = 100
 lib.MAX_PRESETS = 50
-lib.MAX_NAME = 40
 --- Layers further out than this are dropped on import.
 lib.MAX_LAYER = 50
 
@@ -51,35 +58,23 @@ local function copy_layers(layers)
     return deep_copy(layers)
 end
 
---- @param name string
---- @return string
-function lib.clean_name(name)
-    name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("[\r\n]", " ")
-    if #name > lib.MAX_NAME then name = name:sub(1, lib.MAX_NAME) end
-    return name
-end
+lib.unique_name = tree_lib.unique_name
+lib.ROOT = tree_lib.ROOT
 
---- A name not used by any preset yet: `base`, else `base 2`, `base 3`, ...
---- @param presets Preset[]
---- @param base string
---- @return string
-function lib.unique_name(presets, base)
-    local used = {}
-    for _, preset in ipairs(presets) do used[preset.name] = true end
-    if not used[base] then return base end
-    local n = 2
-    while used[base .. " " .. n] do n = n + 1 end
-    return base .. " " .. n
-end
+--- The operations of the presets' tree.
+local tree = tree_lib.of { nodes = "preset_nodes", next = "next_preset_node", mark = "preset_node", new_folder = function() return {} end }
+lib.each, lib.count, lib.mark, lib.rename = tree.each, tree.count, tree.mark, tree.rename
+lib.toggle_collapsed, lib.new_folder = tree.toggle_collapsed, tree.new_folder
 
---- Add a new preset with an empty layer 0 and select it.
+--- Whether a preset is shown in the drop-down: neither it nor a folder it's in is hidden.
 --- @param controller Controller
---- @return boolean added  # false when the list is full
-function lib.new(controller)
-    local presets = controller.presets
-    if #presets >= lib.MAX_PRESETS then return false end
-    table.insert(presets, { name = lib.unique_name(presets, "Preset"), layers = { [0] = registry.new_empty(0) } })
-    controller.ui.preset_index = #presets
+--- @param node PresetNode|nil
+--- @return boolean
+function lib.shown(controller, node)
+    while node do
+        if node.hidden then return false end
+        node = tree.parent(controller, node)
+    end
     return true
 end
 
@@ -89,7 +84,7 @@ end
 function lib.visible(controller)
     local out = {}
     for i, preset in ipairs(controller.presets) do
-        if not preset.hidden then out[#out + 1] = i end
+        if lib.shown(controller, preset) then out[#out + 1] = i end
     end
     return out
 end
@@ -101,137 +96,171 @@ end
 function lib.listed(controller)
     local out = {}
     for i, preset in ipairs(controller.presets) do
-        if not preset.hidden or i == controller.ui.preset_index then out[#out + 1] = i end
+        if i == controller.ui.preset_index or lib.shown(controller, preset) then out[#out + 1] = i end
     end
     return out
 end
 
---- The shown preset nearest `index`: itself, else the ones before it, else after.
---- @param presets Preset[]
---- @param index integer
---- @return integer|nil
-local function nearest_visible(presets, index)
-    for i = index, 1, -1 do
-        if presets[i] and not presets[i].hidden then return i end
-    end
-    for i = index + 1, #presets do
-        if not presets[i].hidden then return i end
-    end
-    return nil
+--- @param controller Controller
+--- @return Preset
+function lib.selected(controller)
+    return controller.presets[controller.ui.preset_index]
 end
 
---- Whether a preset may be hidden: shown now, and not the last shown one.
+--- The tree changed: make the flat list anew, and select `selected` in it. With no
+--- preset shown any more, that one is.
 --- @param controller Controller
---- @param index integer
+--- @param selected Preset|nil  # default: the selected one, still
+local function sync(controller, selected)
+    local list, ui = controller.presets, controller.ui
+    selected = selected or lib.selected(controller)
+    for i = #list, 1, -1 do list[i] = nil end
+    tree.each(controller, function(preset)
+        list[#list + 1] = preset
+        if preset == selected then ui.preset_index = #list end
+    end)
+    if #lib.visible(controller) == 0 then
+        local node = selected --[[@as PresetNode|nil]]
+        while node do
+            node.hidden = nil
+            node = tree.parent(controller, node)
+        end
+    end
+end
+
+--- Put a new controller's presets (controller.presets) in a tree, side by side.
+--- @param controller Controller
+function lib.init(controller)
+    tree.init(controller)
+    for _, preset in ipairs(controller.presets) do tree.insert(controller, preset, controller.preset_nodes[lib.ROOT]) end
+end
+
+--- Add a preset, in the marked folder; the selection stays.
+--- @param controller Controller
+--- @param preset Preset
+function lib.add(controller, preset)
+    preset.name = lib.unique_name(controller.presets, preset.name)
+    tree.insert(controller, preset, tree.folder(controller))
+    sync(controller)
+end
+
+--- Add a new preset with an empty layer 0, in the marked folder, and select it.
+--- @param controller Controller
+--- @return boolean added  # false when the list is full
+function lib.new(controller)
+    if #controller.presets >= lib.MAX_PRESETS then return false end
+    local preset = { name = "Preset", layers = { [0] = registry.new_empty(0) } }
+    lib.add(controller, preset)
+    sync(controller, preset)
+    lib.mark(controller, preset.id)
+    return true
+end
+
+--- Whether a preset or folder may be hidden: not hidden now, and others are still shown then.
+--- @param controller Controller
+--- @param id integer
 --- @return boolean
-function lib.can_hide(controller, index)
-    local preset = controller.presets[index]
-    return preset ~= nil and not preset.hidden and #lib.visible(controller) > 1
+function lib.can_hide(controller, id)
+    local node = controller.preset_nodes[id]
+    if not node or node.hidden or id == lib.ROOT then return false end
+    node.hidden = true
+    local left = #lib.visible(controller)
+    node.hidden = nil
+    return left > 0
 end
 
---- Hide a preset from the drop-down, or show it again.
+--- Hide a preset or a folder from the drop-down, or show it again.
 --- @param controller Controller
---- @param index integer
+--- @param id integer
 --- @param hidden boolean
 --- @return boolean changed
-function lib.set_hidden(controller, index, hidden)
-    local preset = controller.presets[index]
-    if not preset or (preset.hidden == true) == hidden then return false end
-    if hidden and not lib.can_hide(controller, index) then return false end
-    preset.hidden = hidden or nil
+function lib.set_hidden(controller, id, hidden)
+    local node = controller.preset_nodes[id]
+    if not node or (node.hidden == true) == hidden then return false end
+    if hidden and not lib.can_hide(controller, id) then return false end
+    node.hidden = hidden or nil
     return true
 end
 
---- Move a preset up (-1) or down (1) the list; the selection stays with it.
+--- Move a preset or folder a row up (-1) or down (1); the selection stays on its preset.
 --- @param controller Controller
---- @param index integer
---- @param delta integer
+--- @param id integer
+--- @param delta -1|1
 --- @return boolean moved
-function lib.move(controller, index, delta)
-    local presets = controller.presets
-    local to = index + delta
-    if not presets[index] or not presets[to] then return false end
-    presets[index], presets[to] = presets[to], presets[index]
-    local ui = controller.ui
-    if ui.preset_index == index then
-        ui.preset_index = to
-    elseif ui.preset_index == to then
-        ui.preset_index = index
-    end
+function lib.move(controller, id, delta)
+    if not tree.move(controller, id, delta) then return false end
+    sync(controller)
     return true
 end
 
---- Add a copy of a preset right after it (shown); the selection stays.
+--- Add a copy of a preset, or of a folder with all that's in it, right after it
+--- (shown); the selection stays.
 --- @param controller Controller
---- @param index integer
---- @return boolean added  # false when the list is full
-function lib.copy(controller, index)
-    local presets = controller.presets
-    local source = presets[index]
-    if not source or #presets >= lib.MAX_PRESETS then return false end
-    table.insert(presets, index + 1, { name = lib.unique_name(presets, source.name), layers = copy_layers(source.layers) })
-    if controller.ui.preset_index > index then controller.ui.preset_index = controller.ui.preset_index + 1 end
-    return true
+--- @param id integer
+--- @return integer|nil id  # nil when they don't fit in the list
+function lib.copy(controller, id)
+    if #controller.presets + tree.count(controller, id) > lib.MAX_PRESETS then return nil end
+    local copy = tree.copy(controller, id, function(preset)
+        return { name = lib.unique_name(controller.presets, preset.name), layers = copy_layers(preset.layers) }
+    end)
+    if not copy then return nil end
+    controller.preset_nodes[copy].hidden = nil
+    sync(controller)
+    return copy
 end
 
---- Add a copy of the selected preset and select it.
+--- Add a copy of the selected preset right after it, and select it.
 --- @param controller Controller
 --- @return boolean added  # false when the list is full
 function lib.duplicate(controller)
-    local presets = controller.presets
-    if #presets >= lib.MAX_PRESETS then return false end
-    local current = presets[controller.ui.preset_index]
-    table.insert(presets, { name = lib.unique_name(presets, current.name), layers = copy_layers(current.layers) })
-    controller.ui.preset_index = #presets
+    local copy = lib.copy(controller, lib.selected(controller).id)
+    if not copy then return false end
+    sync(controller, controller.preset_nodes[copy] --[[@as Preset]])
+    lib.mark(controller, copy)
     return true
 end
 
+--- Delete a preset, or a folder with all that's in it. With the selected one gone,
+--- the one before it is selected, or the nearest shown one. The last preset can't
+--- be deleted.
 --- @param controller Controller
---- @param name string
---- @param index integer|nil  # default: the selected one
---- @return boolean renamed  # false for an empty name
-function lib.rename(controller, name, index)
-    name = lib.clean_name(name)
-    local preset = controller.presets[index or controller.ui.preset_index]
-    if name == "" or not preset then return false end
-    preset.name = name
-    return true
-end
-
---- Delete a preset (default: the selected one). Deleting the selected one selects
---- the one before it, or the nearest shown one; if none is shown, that one is
---- shown again. The last preset can't be deleted.
---- @param controller Controller
---- @param index integer|nil
+--- @param id integer
 --- @return boolean deleted
-function lib.delete(controller, index)
-    local presets = controller.presets
-    local selected = controller.ui.preset_index
-    index = index or selected
-    if #presets <= 1 or not presets[index] then return false end
-    table.remove(presets, index)
-    if index < selected then
-        controller.ui.preset_index = selected - 1
-    elseif index == selected then
-        local start = math.max(1, math.min(index - 1, #presets))
-        local shown = nearest_visible(presets, start)
-        if not shown then
-            shown = start
-            presets[shown].hidden = nil
+function lib.delete(controller, id)
+    local list, selected = controller.presets, lib.selected(controller)
+    if tree.count(controller, id) >= #list or not tree.delete(controller, id) then return false end
+    local nodes, left, start = controller.preset_nodes, {}, 0
+    for i, preset in ipairs(list) do
+        if nodes[preset.id] then
+            left[#left + 1] = preset
+            if i < controller.ui.preset_index then start = #left end
         end
-        controller.ui.preset_index = shown
     end
+    if not nodes[selected.id] then
+        start = math.max(1, start)
+        selected = left[start]
+        for step = 0, #left do
+            -- (the ones before it first)
+            local at = step < start and start - step or step + 1
+            if left[at] and lib.shown(controller, left[at]) then
+                selected = left[at]
+                break
+            end
+        end
+    end
+    sync(controller, selected)
     return true
 end
 
---- Select a shown preset.
+--- Select a shown preset, and mark its row.
 --- @param controller Controller
 --- @param index integer
 --- @return boolean switched
 function lib.select(controller, index)
     local preset = controller.presets[index]
-    if not preset or preset.hidden or index == controller.ui.preset_index then return false end
+    if not preset or index == controller.ui.preset_index or not lib.shown(controller, preset) then return false end
     controller.ui.preset_index = index
+    lib.mark(controller, preset.id)
     return true
 end
 
@@ -300,8 +329,95 @@ function lib.from_data(data, make_layer)
     for idx = low, high do
         if not layers[idx] then layers[idx] = registry.new_empty(idx) end
     end
-    local name = lib.clean_name(type(data.name) == "string" and data.name or "")
+    local name = tree_lib.clean_name(type(data.name) == "string" and data.name or "")
     return { name = name ~= "" and name or "Imported", layers = layers }, missing
+end
+
+--- Export data of a node: a preset's own, or a folder's with everything in it (the
+--- root: all that's in it).
+--- @param controller Controller
+--- @param id integer
+--- @return table
+function lib.tree_to_data(controller, id)
+    local function data_of(node)
+        if not node.children then return lib.to_data(node) end
+        local children = {}
+        for i, child in ipairs(node.children) do children[i] = data_of(controller.preset_nodes[child]) end
+        return { name = node.name, children = children }
+    end
+    local data = data_of(controller.preset_nodes[id])
+    if not data.children then return data end
+    return { format = lib.TREE_FORMAT, version = lib.TREE_VERSION, nodes = id == lib.ROOT and data.children or { data } }
+end
+
+--- @class PresetImport
+--- @field imported integer   # how many presets were added
+--- @field missing string[]   # items they use that this game doesn't have
+--- @field error string|nil   # an error key suffix: the first refusal
+--- @field full boolean|nil   # some left out: the preset limit
+
+--- Add the presets in export data (one, or several in folders) to the marked folder.
+--- The last one added is selected, the first row added marked. Those that can't be
+--- read, or don't fit in the list, are left out.
+--- @param controller Controller
+--- @param data any
+--- @param make_layer LayerMaker
+--- @return PresetImport
+function lib.import_data(controller, data, make_layer)
+    local result = { imported = 0, missing = {} }
+    if type(data) == "table" and data.format == lib.TREE_FORMAT and type(data.nodes) == "table" then
+        if data.version ~= lib.TREE_VERSION then
+            result.error = "preset-unknown-version"
+            return result
+        end
+        data = data.nodes
+    else
+        data = { data or false }
+    end
+    local names, seen, last = {}, {}, nil
+    for i, preset in ipairs(controller.presets) do names[i] = preset end
+    --- @return table|nil node
+    local function node_of(entry, depth)
+        if type(entry) == "table" and type(entry.children) == "table" and depth <= lib.MAX_DEPTH then
+            local children = {}
+            for _, child in ipairs(entry.children) do children[#children + 1] = node_of(child, depth + 1) end
+            if entry.children[1] and not children[1] then return nil end -- (nothing in it could be read)
+            local name = tree_lib.clean_name(type(entry.name) == "string" and entry.name or "")
+            return { name = name ~= "" and name or "Imported", children = children }
+        end
+        if #names >= lib.MAX_PRESETS then
+            result.full = true
+            return nil
+        end
+        local preset, missing = lib.from_data(entry, make_layer)
+        if not preset then
+            result.error = result.error or ("preset-" .. missing)
+            return nil
+        end
+        for _, item in ipairs(missing --[[@as string[] ]]) do
+            if not seen[item] then seen[item], result.missing[#result.missing + 1] = true, item end
+        end
+        preset.name = lib.unique_name(names, preset.name)
+        names[#names + 1], last = preset, preset
+        result.imported = result.imported + 1
+        return preset
+    end
+    local folder, first = tree.folder(controller), nil
+    for _, entry in ipairs(data) do
+        local node = node_of(entry, 1)
+        if node then
+            if node.children then node.name = tree.free_name(controller, folder, node.name) end
+            local id = tree.insert(controller, node, folder)
+            first = first or id
+        end
+    end
+    if first then
+        sync(controller, last)
+        lib.mark(controller, first)
+    elseif not result.full then
+        result.error = result.error or "preset-not-a-preset"
+    end
+    return result
 end
 
 -- Game-only parts (they use `helpers` and `prototypes`). --------------------------
@@ -338,18 +454,12 @@ function lib.builtin()
     return out
 end
 
---- Add a preset from an export string (encoded, or plain JSON) and select it.
+--- Add the presets of an export string (encoded, or plain JSON).
 --- @param controller Controller
 --- @param text string
---- @return boolean ok, string[]|string missing_or_error  # error: a locale key suffix
+--- @return PresetImport
 function lib.import(controller, text)
-    if #controller.presets >= lib.MAX_PRESETS then return false, "too-many" end
-    local preset, missing = lib.from_data(export_string.decode(text), lib.make_layer)
-    if not preset then return false, missing end
-    preset.name = lib.unique_name(controller.presets, preset.name)
-    table.insert(controller.presets, preset)
-    controller.ui.preset_index = #controller.presets
-    return true, missing
+    return lib.import_data(controller, export_string.decode(text), lib.make_layer)
 end
 
 return lib

@@ -39,8 +39,8 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - each shape set up step by step from the numbers you know: centre and radius, three points on an arc, two foci, ...
 - **As many drawings as you like**, all on the map at once:
     - each with its own curve, layer preset, and toggles to show the curve and the preview;
-    - click one to select it, and use the icons beside it to preview and build;
-    - keep them in folders, and hide or share a whole folder in one go.
+    - click one to select it, and use the icons beside it to move, preview and build;
+    - keep them in folders, and hide, move or share a whole folder in one go.
 - **Layers** side by side along the curve, each with its own item and settings:
     - walls and floor tiles, in a checkerboard if you like;
     - electric poles, wired red and green, or placed smartly so everything in the build gets power;
@@ -48,7 +48,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - radars, solar panels, accumulators, roboports, lightning rods, lamps, land mines;
     - belts and pipes as continuous lines, with undergrounds and pumps;
     - rails following the curve as best they can, with signals; elevated rails supported.
-- **Presets:** save layer stacks, and share them (or curves, or drawings) as strings or plain JSON. A preset manager to sort, rename and hide them, and to share a whole collection as a blueprint book. Drawings that use the same preset all change with it.
+- **Presets:** save layer stacks, and share them (or curves, or drawings) as strings or plain JSON. A preset manager to keep them in folders, rename and hide them, and to share a whole collection as a string or a blueprint book. Drawings that use the same preset all change with it.
 - **Builds** like the game's: Build, Force build and Super force build. One build order is just one undo step.
 - **Blueprints** that snap onto the preview and remember the curve and preset they were made from.
 - Calculations, planning and building are all spread over many ticks, so the game keeps running smoothly.
@@ -71,9 +71,9 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 
     The drop-down next to the pointer picks the curve type. A shape (circle, ellipse, arc, rectangle, polygon, spiral, wave) has tabs for the ways to define it; the window asks for one step at a time, which you click on the map or type in, and you can go back to any step to change it. The pointer is a pencil: besides clicking, you can drag a control point to move it (or choose the plain pointer in the settings). With **Freehand**, drag to draw, and hold Shift while dragging to add to the end of what you drew. The host can turn the pencil off for everyone (map setting Curve pencil); Freehand goes with it. The circular arrows close the loop, ⇄ reverses the direction (the layers swap sides), and the point list lets you type coordinates. Export and import share a curve as a string.
 
-    While you hold the pointer, the icons beside the drawing do what the window's buttons do: Draw, Preview, the three builds and Generate blueprint.
+    While you hold the pointer, the icons beside the drawing do what the window's buttons do: Draw, Preview, the three builds and Generate blueprint. The first one moves the whole curve: drag it, or click it and then the place to move to.
 
-    The list button beside the drawing's name opens the **drawing manager**: all your drawings, in folders. There you can show, hide, move, rename, copy and delete them, and export or import them as a string or a blueprint book. A drawing stays on the surface you drew it on; a copy goes to the surface you're on.
+    The list button beside the drawing's name opens the **drawing manager**: all your drawings, in folders. There you can show, hide, move, rename, copy and delete them, and export or import them as a string or a blueprint book. Its move button moves everything in a folder at once. A drawing stays on the surface you drew it on; a copy goes to the surface you're on.
 
 3. **Toggle Draw** to see the curve and its points.
 
@@ -86,7 +86,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
         - an Offset (gap to the next layer in);
         - the settings of its kind: width, spacing, wires, facing, ammo, lines, signals, and so on (hover for tooltips);
     - the two toggles in front of a layer choose whether it's built and whether it's drawn in the preview;
-    - the preset bar above the list saves and switches layer stacks.
+    - the preset bar above the list saves and switches layer stacks; its list button opens the preset manager, with folders like the drawing manager's.
 
 5. **Toggle Preview** to see what would be built, coloured by layer. The summary shows the length and the items needed, and warns about bends too tight for the inner layers, pole gaps, and entities that won't get power, ammo or fluid (click a warning to highlight them).
 
@@ -99,7 +99,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 
     In the map editor or cheat mode, the build is real straight away. While it plans or builds, the summary shows the progress; its ✕ cancels it. You can press Build for several drawings; they're built one after another.
 
-Planning, preview and building take a moment for big curves; *Work per tick* in the map settings trades speed against smoothness.
+Planning, preview and building take a moment for big curves; *Work per tick* in the map settings trades speed against smoothness, and another map setting limits how many objects previews may draw.
 
 ## Known issues
 Some build mistakes will crop up, not everything gets a warning, so some manual inspection and intervention is expected.

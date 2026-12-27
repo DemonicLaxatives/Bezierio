@@ -4,7 +4,12 @@ Date: 00.00.0000
   Features:
     - Any number of drawings at once, each with its own curve, layer preset, and Draw and Preview toggles. Click a drawing's curve with the pointer to select it; the window, the pointer and the builds act on the selected one. Right-click on empty ground lets go of it, and the next click starts a new drawing.
     - Drawing manager window, opened with the list button beside the drawing's name: every drawing, in folders inside folders, to select, show, hide, move, rename, copy and delete. Switching a folder off hides everything in it.
-    - Icons beside the selected drawing while you hold the pointer: Draw, Preview, Build, Force build, Super force build and Generate blueprint. Click them with the pointer.
+    - Icons beside the selected drawing while you hold the pointer: Move, Draw, Preview, Build, Force build, Super force build and Generate blueprint. Click them with the pointer; drag Move with the pencil to move the whole curve.
+    - Move a whole folder of drawings at once: the drawing manager's move button shows an icon in the middle of them, to drag or click into place.
+    - Setting Move on the grid (on by default): whole curves move by whole tiles, by two with rails, and their plan and preview move along instead of being made again.
+    - The build preview shows on the map too. A setting turns this off.
+    - Presets can be put in folders, inside folders too, in a preset manager that works like the drawing manager. A folder can be hidden from the main window's list, and exported and imported as a string or a blueprint book.
+    - Putting drawings or presets in a blueprint book shows its progress.
     - Drawings can be exported and imported, one, a folder or all of them: as a string with the presets they use, or as a blueprint book with a blueprint of everything each drawing builds, every folder a book in the book.
     - Builds wait in line: Build can be pressed for several drawings, one after another.
   Changes:
@@ -12,9 +17,10 @@ Date: 00.00.0000
     - Editing a preset changes every drawing that uses it, and a preset another drawing uses can't be deleted.
     - Hiding the selected preset in the preset manager no longer switches to another one.
     - Load from generated blueprint makes a new drawing instead of replacing the curve.
-    - The preview's limit of 50000 objects counts all of a player's previews together.
+    - The preview's object limit counts all of a player's previews together, is higher (100000), and is a map setting now.
   Optimizations:
     - Curves are drawn with longer lines where they run straight: far fewer render objects.
+    - The preview joins rows of walls or tiles into blocks: about 30% fewer render objects.
 ---------------------------------------------------------------------------------------------------
 Version: 0.3.2
 Date: 11.12.2026

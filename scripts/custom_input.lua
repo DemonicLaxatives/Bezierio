@@ -13,8 +13,9 @@
 --- picked), else sets the step picked (it stays picked), else the next one not
 --- set; right click unpicks, else unsets the step under the cursor.
 ---
---- In move mode (the move button), left click moves the curve's centre there and
---- right click leaves move mode.
+--- In move mode (the move button, or the icon beside the curve), left click moves
+--- the curve's centre there and right click leaves move mode. A pencil drag from the
+--- icon, or from the handle that moves a folder, moves what it belongs to (mover.lua).
 ---
 --- Another drawing's curve under a left click is selected, when the click isn't on
 --- an own point, isn't where the picked point goes, and isn't the next step of a
@@ -41,6 +42,7 @@ local state = require("scripts.state")
 local draw = require("scripts.draw")
 local drawings = require("scripts.drawings")
 local drawing_control = require("scripts.gui.drawing_control")
+local mover = require("scripts.mover")
 local widgets = require("scripts.widgets")
 
 local lib = {}
@@ -93,13 +95,15 @@ local function consume(player, position)
     ui.consumed = { x = position.x, y = position.y }
 end
 
---- A new press: on the widgets, it presses the one under it.
+--- A new press: on the widgets, it presses the one under it; with the handle that
+--- moves a folder held, it says where to.
 --- @param player LuaPlayer
 --- @param position Vector
 --- @return boolean used_up
 local function press_widget(player, position)
-    state.ui(player.index).consumed = nil
-    if not widgets.click(player, position, true) then return false end
+    local ui = state.ui(player.index)
+    ui.consumed, ui.grab = nil, nil
+    if not (widgets.click(player, position, true) or mover.place(player, position)) then return false end
     consume(player, position)
     return true
 end
@@ -124,9 +128,7 @@ local function click(player, position)
     local ui, curve = state.ui(player.index), state.curve(player.index)
     if sketches(player) then return pick_drawing(player, position) end
     if ui.pointer_mode == "move" then
-        curve_lib.move_to(curve, position)
-        state.request_point_redraw(player.index)
-        curve_control.points_changed(player)
+        mover.move_to(player, position)
         return true
     end
     if tabs.active(curve) then
@@ -197,6 +199,10 @@ function lib.on_pointer_remove(e)
         curve_control.set_move_mode(player, false)
         return
     end
+    if ui.mover then
+        if ui.mover.held then ui.mover.held = nil else drawing_control.stop_moving(player) end
+        return
+    end
     if ui.selected_point then
         curve_control.select_point(player, nil)
         return
@@ -262,6 +268,16 @@ local function pencil_ui(e)
     if ui.pointer_mode == "move" then return nil end
     if ui.consumed and vect.distance(ui.consumed, e.position --[[@as Vector]]) <= lib.PICK_RADIUS then return nil end
     return ui
+end
+
+--- Whether a pencil drag moves a whole curve or a folder; if so, move it along.
+--- @param e EventData.on_player_start_selected_area|EventData.on_player_change_selected_area|EventData.on_player_selected_area
+--- @param released boolean
+--- @return boolean
+local function moves(e, released)
+    local player = game.get_player(e.player_index)
+    return player ~= nil and e.item == curve_control.PENCIL
+        and mover.drag(player, e.position --[[@as Vector]], e.cursor_position --[[@as Vector]], released)
 end
 
 --- Whether a stroke or drag (ui.stroke, ui.drag) is the one this event belongs
@@ -354,6 +370,7 @@ end
 
 --- @param e EventData.on_player_change_selected_area
 function lib.on_stroke_change(e)
+    if moves(e, false) then return end
     local ui = pencil_ui(e)
     if not ui then return end
     if not drawing(e) then return drag_to(e, ui) end
@@ -365,6 +382,7 @@ end
 --- with alt-select is added to its end. A click draws nothing.
 --- @param e EventData.on_player_selected_area
 function lib.on_stroke_end(e)
+    if moves(e, true) then return end
     local ui = pencil_ui(e)
     local player = game.get_player(e.player_index)
     if not (ui and player) then return end
@@ -406,6 +424,7 @@ function lib.on_stroke_cancel(e)
     if e.item ~= curve_control.PENCIL then return end
     local ui, player = state.ui(e.player_index), game.get_player(e.player_index)
     if same_drag(ui.stroke, e) then end_stroke(ui) end
+    if player then mover.cancel(player, e.position --[[@as Vector]]) end
     local drag = ui.drag
     if not (same_drag(drag, e) and player) then return end
     ui.drag = nil
@@ -418,14 +437,19 @@ end
 
 --- The map setting allowing the pencil changed: every player's tool and Freehand
 --- follow. A stroke or drag under way ends here (off, no event would end it: its
---- cancel may be lost, and the trail would stay).
+--- cancel may be lost, and the trail would stay). The previews' limit changed:
+--- they are drawn again.
 --- @param e EventData.on_runtime_mod_setting_changed
 function lib.on_setting_changed(e)
+    if e.setting == "bezierio-preview-limit" then -- (previews may have more room, or too much)
+        for _, player in pairs(game.players) do state.request_redraw(player.index) end
+    end
     if e.setting ~= "bezierio-pencil" then return end
     for _, player in pairs(game.players) do
         local ui = state.ui(player.index)
         end_stroke(ui)
-        ui.drag = nil
+        ui.drag, ui.grab = nil, nil
+        if ui.mover then ui.mover.by = nil end
         curve_control.sync_pencil(player)
     end
 end

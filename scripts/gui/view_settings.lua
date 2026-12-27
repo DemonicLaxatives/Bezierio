@@ -1,8 +1,8 @@
 --- The settings window (group = "view"), opened with the gear in the main window's
 --- title bar: how this player's curve, points and preview are drawn (and whether
---- on the map too, whether Freehand's strokes stay on show), and the
+--- on the map too, each its own checkbox, whether Freehand's strokes stay on show), and the
 --- player's other settings (how long unpowered / unfed marks stay, whether
---- blueprints carry their curve and preset, whether switching definition tabs carries the shape, whether the pointer button gives the plain pointer instead of the pencil).
+--- blueprints carry their curve and preset, whether switching definition tabs carries the shape, whether whole curves move on the grid, whether the pointer button gives the plain pointer instead of the pencil).
 local palette = require("scripts.palette")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
@@ -79,6 +79,14 @@ local function fill(pane, player_index)
         tooltip = { "tooltip.setting-draw-on-map" },
         tags = { group = "view", action = "set_draw_on_map" },
     }
+    grid.add { type = "label", caption = { "label.setting-preview-on-map" }, tooltip = { "tooltip.setting-preview-on-map" } }
+    grid.add {
+        type = "checkbox",
+        name = "setting_preview_on_map",
+        state = state.setting(player_index, "preview_on_map") == true,
+        tooltip = { "tooltip.setting-preview-on-map" },
+        tags = { group = "view", action = "set_preview_on_map" },
+    }
     grid.add { type = "label", caption = { "label.setting-keep-stroke" }, tooltip = { "tooltip.setting-keep-stroke" } }
     grid.add {
         type = "checkbox",
@@ -121,6 +129,14 @@ local function fill(pane, player_index)
         state = state.setting(player_index, "carry_shape") == true,
         tooltip = { "tooltip.setting-carry-shape" },
         tags = { group = "view", action = "set_carry_shape" },
+    }
+    builds.add { type = "label", caption = { "label.setting-move-on-grid" }, tooltip = { "tooltip.setting-move-on-grid" } }
+    builds.add {
+        type = "checkbox",
+        name = "setting_move_on_grid",
+        state = state.setting(player_index, "move_on_grid") == true,
+        tooltip = { "tooltip.setting-move-on-grid" },
+        tags = { group = "view", action = "set_move_on_grid" },
     }
     builds.add { type = "label", caption = { "label.setting-use-pointer" }, tooltip = { "tooltip.setting-use-pointer" } }
     builds.add {
@@ -309,6 +325,12 @@ lib["set_use_pointer"] = function(e)
     if player then curve_control.sync_tool(player) end
 end
 
+--- Whole curves move by whole tiles (mover.lua).
+--- @param e EventData.on_gui_checked_state_changed
+lib["set_move_on_grid"] = function(e)
+    state.set_setting(e.player_index, "move_on_grid", e.element.state)
+end
+
 --- Debug mode: build ghosts even where builds are instant (map editor, cheat mode).
 --- @param e EventData.on_gui_checked_state_changed
 lib["set_ghosts_only"] = function(e)
@@ -320,6 +342,13 @@ end
 --- @param e EventData.on_gui_checked_state_changed
 lib["set_draw_on_map"] = function(e)
     state.set_setting(e.player_index, "draw_on_map", e.element.state)
+    state.request_redraw(e.player_index)
+end
+
+--- The build previews on the map too (they are redrawn).
+--- @param e EventData.on_gui_checked_state_changed
+lib["set_preview_on_map"] = function(e)
+    state.set_setting(e.player_index, "preview_on_map", e.element.state)
     state.request_redraw(e.player_index)
 end
 
