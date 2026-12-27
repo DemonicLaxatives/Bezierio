@@ -2,6 +2,7 @@
 local debug    = require("scripts.debug")
 local state    = require("scripts.state")
 local window   = require("scripts.gui.window")
+local row_grip = require("scripts.gui.row_grip")
 
 local lib      = {}
 
@@ -20,7 +21,7 @@ local layer_view = require("scripts.gui.layer_view")
 --- but e.g. a click on a choose-elem-button must not run its "value changed" action
 --- (that rebuilt the row and destroyed the picker before it could open).
 lib.routed_types = {
-    [defines.events.on_gui_click] = {["button"] = true, ["sprite-button"] = true, ["label"] = true},
+    [defines.events.on_gui_click] = {["button"] = true, ["sprite-button"] = true, ["label"] = true, ["empty-widget"] = true}, -- (empty: row grips)
     [defines.events.on_gui_elem_changed] = {["choose-elem-button"] = true},
     [defines.events.on_gui_confirmed] = {["textfield"] = true},
     [defines.events.on_gui_value_changed] = {["slider"] = true},
@@ -44,6 +45,7 @@ function lib.handle_event(e)
         local opens = e.name == defines.events.on_gui_click and element.type == "choose-elem-button" and not element.locked
             and (e.button == nil or e.button == defines.mouse_button_type.left)
         controller.ui.picking = opens or nil
+        if e.name == defines.events.on_gui_click then controller.ui.row_drag = nil end
     end
     local routed = lib.routed_types[e.name]
     if not (routed and routed[element.type]) then return end
@@ -81,6 +83,23 @@ function lib.handle_event(e)
     action(e)
 end
 
+--- A row dragged by its grip (row_grip.lua): follow it, and drop it.
+--- @param e EventData.on_gui_hover|EventData.on_gui_leave
+function lib.handle_hover(e)
+    local controller = storage.controllers and storage.controllers[e.player_index]
+    local drag = controller and controller.ui.row_drag
+    if not (drag and e.element and e.element.valid) then return end
+    if e.name == defines.events.on_gui_hover then return row_grip.hover(drag, e.element) end
+    if not row_grip.leave(drag, e.element) then return end
+    controller.ui.row_drag = nil
+    local player = game.get_player(e.player_index)
+    if player and drag.over and drag.over.id ~= drag.id then
+        lib[drag.group].drop(player, drag.id, drag.over.id, drag.over.into)
+    end
+end
+
+script.on_event(defines.events.on_gui_hover, lib.handle_hover)
+script.on_event(defines.events.on_gui_leave, lib.handle_hover)
 script.on_event(defines.events.on_gui_click, lib.handle_event)
 script.on_event(defines.events.on_gui_elem_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_confirmed, lib.handle_event)

@@ -15,6 +15,7 @@ local drawing_manager = require("scripts.gui.drawing_manager")
 local layer_view = require("scripts.gui.layer_view")
 local preset_control = require("scripts.gui.preset_control")
 local string_window = require("scripts.gui.string_window")
+local row_grip = require("scripts.gui.row_grip")
 
 local lib = {}
 
@@ -126,14 +127,21 @@ action("toggle_manager", function(player)
     if drawing_manager.get(player) then drawing_manager.close_window(player) else drawing_manager.open(player) end
 end)
 
---- A row: marked, and a drawing on the player's surface selected.
-action("mark", function(player, controller, id)
-    local node = controller.nodes[id]
+--- @param player LuaPlayer
+--- @param controller Controller
+--- @param id integer
+local function mark(player, controller, id)
     if controller.ui.mover and controller.ui.mover.id ~= id then lib.stop_moving(player) end
     drawings.mark(controller, id)
     -- (the string shown for another row)
     local open = string_window.get(player)
     if open and open.tags.kind == "drawing" then string_window.close_window(player) end
+end
+
+--- A row: marked, and a drawing on the player's surface selected.
+action("mark", function(player, controller, id)
+    local node = controller.nodes[id]
+    mark(player, controller, id)
     if not node.children and (node --[[@as Drawing]]).surface == player.surface then lib.select(player, id) end
     drawing_manager.sync(player)
 end)
@@ -165,13 +173,25 @@ action("toggle_move", function(player, controller, id, e)
     e.element.toggled = true
 end)
 
-action("move", function(player, controller, id, e)
-    if not drawings.move(controller, id, e.element.tags.delta) then return end
+--- A row's grip was pressed: the row is marked.
+action("grab", function(player, controller, _, e)
+    mark(player, controller, row_grip.start(e))
+    drawing_manager.sync(player)
+end)
+
+--- A row was dropped on another (row_grip.lua).
+--- @param player LuaPlayer
+--- @param id integer
+--- @param to integer
+--- @param into boolean|nil  # into that folder, not beside it
+function lib.drop(player, id, to, into)
+    local controller = state.get(player.index)
+    if not drawings.place(controller, id, to, into) then return end
     -- (into or out of a folder that's hidden)
     draw.sync_shown(player, controller, id)
     drawing_manager.refresh(player)
     drawing_manager.sync(player)
-end)
+end
 
 action("toggle_rename", function(player, controller, id)
     local ui = controller.ui

@@ -182,13 +182,15 @@ function lib.set_hidden(controller, id, hidden)
     return true
 end
 
---- Move a preset or folder a row up (-1) or down (1); the selection stays on its preset.
+--- Move a preset or folder into a folder, or beside another one (tree.place); the
+--- selection stays on its preset.
 --- @param controller Controller
 --- @param id integer
---- @param delta -1|1
+--- @param to integer
+--- @param into boolean|nil
 --- @return boolean moved
-function lib.move(controller, id, delta)
-    if not tree.move(controller, id, delta) then return false end
+function lib.place(controller, id, to, into)
+    if not tree.place(controller, id, to, into) then return false end
     sync(controller)
     return true
 end

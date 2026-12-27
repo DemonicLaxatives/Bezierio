@@ -7,14 +7,15 @@
 ---
 --- Element names, with the window's prefix P: <window>_table, <window>_list,
 --- <window>_close, <window>_button (the main window's); per node P_row_<id> with
---- P_arrow_<id> (folders) and P_label_<id> (or P_name_<id> while renaming), and
+--- P_grip_<id> (not the root), P_arrow_<id> (folders) and P_label_<id> (or P_name_<id> while renaming), and
 --- P_<toggle>_<id>; P_<button> below the list; <group>_book_export, _import;
 --- P_delete_confirm (the question). Tags: the window's group, with the actions
---- toggle_manager, mark, fold, rename_row, export_book, import_book, the toggles'
+--- toggle_manager, mark, grab (and drop: row_grip.lua), fold, rename_row, export_book, import_book, the toggles'
 --- names and the buttons' actions.
 local ROOT = require("scripts.tree").ROOT
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
+local row_grip = require("scripts.gui.row_grip")
 
 local lib = {}
 
@@ -115,6 +116,13 @@ function lib.of(spec)
     --- @param depth integer
     local function add_rows(grid, player, controller, node, depth)
         local id, nodes = node.id --[[@as integer]], controller[spec.nodes]
+        --- The tags of a part of the row: other rows can be dropped on it.
+        local function tags(own, into) return row_grip.target(own, spec.group, id, into) end
+        if id == ROOT then
+            grid.add { type = "empty-widget" }
+        else
+            row_grip.add(grid, P .. "grip_" .. id, spec.group, id, node.children and "row-grip-folder" or "row-grip")
+        end
         local row = grid.add { type = "flow", name = P .. "row_" .. id, direction = "horizontal" }
         row.style.vertical_align = "center"
         row.style.horizontal_spacing = 0
@@ -122,7 +130,7 @@ function lib.of(spec)
         row.style.left_padding = depth * lib.INDENT
         if node.children and id ~= ROOT then
             local arrow = tool(row, P .. "arrow_" .. id, node.collapsed and "utility/hint_arrow_right" or "utility/hint_arrow_down",
-                { "tooltip.drawing-fold" }, { action = "fold", id = id }, { style = "frame_action_button" })
+                { "tooltip.drawing-fold" }, tags { action = "fold", id = id }, { style = "frame_action_button", raise_hover_events = true })
             arrow.style.size = 20
         elseif id ~= ROOT then
             row.style.left_padding = depth * lib.INDENT + 20
@@ -130,20 +138,22 @@ function lib.of(spec)
         local says = spec.describe(player, node)
         if controller.ui[spec.rename] == id then
             local field = row.add { type = "textfield", name = P .. "name_" .. id, text = node.name,
-                tooltip = { "tooltip.drawing-name" }, tags = { group = spec.group, action = "rename_row", id = id } }
+                tooltip = { "tooltip.drawing-name" }, tags = tags({ group = spec.group, action = "rename_row", id = id }, node.children ~= nil),
+                raise_hover_events = true }
             field.style.horizontally_stretchable = true
             field.style.maximal_width = 1000
             field.focus()
             field.select_all()
         else
             local label = row.add { type = "button", name = P .. "label_" .. id, style = "list_box_item",
-                caption = says.caption or node.name, tooltip = says.tooltip, tags = { group = spec.group, action = "mark", id = id } }
+                caption = says.caption or node.name, tooltip = says.tooltip, tags = tags({ group = spec.group, action = "mark", id = id }, node.children ~= nil),
+                raise_hover_events = true }
             label.style.horizontally_stretchable = true
             label.style.horizontally_squashable = true
             if says.grey then label.style.font_color = GREY end
             show_row(grid, controller, id)
         end
-        local info = grid.add { type = "label", caption = says.note or "", tooltip = says.tooltip }
+        local info = grid.add { type = "label", caption = says.note or "", tooltip = says.tooltip, tags = tags {}, raise_hover_events = true }
         info.style.font_color = GREY
         info.style.maximal_width = 110
         for _, toggle in ipairs(spec.toggles) do
@@ -151,8 +161,8 @@ function lib.of(spec)
             if on == nil then
                 grid.add { type = "empty-widget" }
             else
-                tool(grid, P .. toggle.name .. "_" .. id, toggle.sprite, tooltip, { action = toggle.name, id = id },
-                    { auto_toggle = true, toggled = on, enabled = enabled ~= false })
+                tool(grid, P .. toggle.name .. "_" .. id, toggle.sprite, tooltip, tags { action = toggle.name, id = id },
+                    { auto_toggle = true, toggled = on, enabled = enabled ~= false, raise_hover_events = true })
             end
         end
         if node.collapsed then return end
@@ -194,7 +204,7 @@ function lib.of(spec)
         if grid then
             grid.clear()
         else
-            grid = pane.add { type = "table", name = spec.window .. "_table", column_count = 2 + #spec.toggles, style = "bezierio_striped_table" }
+            grid = pane.add { type = "table", name = spec.window .. "_table", column_count = 3 + #spec.toggles, style = "bezierio_striped_table" }
             grid.style.vertical_align = "center"
             grid.style.horizontally_stretchable = true
             grid.style.horizontal_spacing = 4

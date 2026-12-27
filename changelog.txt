@@ -20,6 +20,7 @@ Date: 00.00.0000
     - Hiding the selected preset in the preset manager no longer switches to another one.
     - Load from generated blueprint makes a new drawing instead of replacing the curve.
     - The preview's object limit counts all of a player's previews together, is higher (100000), and is a map setting now.
+    - Layers, presets and drawings are reordered by dragging: press the grip at the left of a row and let go on another row. In the managers, let go on a folder's name to put it in the folder, or on its grip to put it beside it. The up and down buttons are gone. Layers can be reordered in the narrow window too.
     - Needs base 2.1.28.
   Optimizations:
     - Undoing or redoing a large build no longer freezes the game: it's spread over several ticks.

@@ -3,6 +3,7 @@ local debug = require("scripts.debug")
 local state = require("scripts.state")
 local registry = require("scripts.layers.registry")
 local layer_view = require("scripts.gui.layer_view")
+local row_grip = require("scripts.gui.row_grip")
 
 local lib = {}
 
@@ -62,31 +63,27 @@ lib["new_layer"] = function(e)
     if player then layer_view.open_settings(player, key, true) end
 end
 
---- Swap a layer with its neighbour; the selection follows the moved layer.
+--- A row's grip was pressed: its layer is selected.
 --- @param e EventData.on_gui_click
-lib["move"] = function(e)
-    local layers = state.layers(e.player_index)
-    local idx = tonumber(e.element.tags.idx)
-    local direction = tonumber(e.element.tags.direction)
-    if not idx or not direction then return end
+lib["grab"] = function(e)
     local player = game.get_player(e.player_index)
-    if player then layer_view.accept(player) end
+    if player then layer_view.select(player, row_grip.start(e)) end
+end
 
-    local other = idx + direction
-    local layer_a, layer_b = layers[idx], layers[other]
-    if not layer_a or not layer_b then return end
-
-    layer_a.idx = other
-    layer_b.idx = idx
-    layers[idx] = layer_b
-    layers[other] = layer_a
-    local ui = state.ui(e.player_index)
-    if ui.selected_layer == idx then
-        ui.selected_layer = other
-    elseif ui.selected_layer == other then
-        ui.selected_layer = idx
+--- A row was dropped on another: its layer takes that place, those between move over.
+--- @param player LuaPlayer
+--- @param from integer
+--- @param to integer
+function lib.drop(player, from, to)
+    local layers = state.layers(player.index)
+    if not (layers[from] and layers[to]) then return end
+    local step = to > from and 1 or -1
+    for k = from, to - step, step do
+        layers[k], layers[k + step] = layers[k + step], layers[k]
+        layers[k].idx, layers[k + step].idx = k, k + step
     end
-    layers_changed(e.player_index)
+    state.ui(player.index).selected_layer = to
+    layers_changed(player.index)
 end
 
 --- Remove a layer; the layers further out move one step inward.

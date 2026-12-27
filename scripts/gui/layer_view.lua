@@ -9,6 +9,7 @@ local registry = require("scripts.layers.registry")
 local state = require("scripts.state")
 local palette = require("scripts.palette")
 local window = require("scripts.gui.window")
+local row_grip = require("scripts.gui.row_grip")
 local unlocks = require("scripts.unlocks")
 
 local lib = {}
@@ -351,15 +352,16 @@ end
 --- Height of the layer list before it scrolls (about eight rows).
 lib.LIST_HEIGHT = 340
 
---- One layer: a row of cells in the layer table: placed / shown in the preview
---- toggles, the item, the layer number and its settings. Wide: also move up / down
---- and delete.
+--- One layer: a row of cells in the layer table: its grip, placed / shown in the
+--- preview toggles, the item, the layer number and its settings. Wide: also delete.
+--- Any of them is a place to drop another row.
 --- @param list LuaGuiElement  # the table
 --- @param layer Layer
 --- @param selected boolean
 --- @param narrow boolean
 local function add_row(list, layer, selected, narrow)
     local k = layer.idx
+    row_grip.add(list, "layer_grip_" .. k, "layer", k, "row-grip")
     local place = list.add {
         type = "sprite-button",
         name = "layer_place_" .. k,
@@ -368,7 +370,8 @@ local function add_row(list, layer, selected, narrow)
         auto_toggle = true,
         toggled = layer.place ~= false,
         enabled = layer.placed_by ~= nil,
-        tags = { group = "layer", action = "toggle_place", idx = k },
+        tags = row_grip.target({ group = "layer", action = "toggle_place", idx = k }, "layer", k),
+        raise_hover_events = true,
         style = "tool_button",
     }
     place.style.size = 24
@@ -379,7 +382,8 @@ local function add_row(list, layer, selected, narrow)
         tooltip = { "tooltip.layer-preview" },
         auto_toggle = true,
         toggled = layer.preview ~= false,
-        tags = { group = "layer", action = "toggle_preview", idx = k },
+        tags = row_grip.target({ group = "layer", action = "toggle_preview", idx = k }, "layer", k),
+        raise_hover_events = true,
         style = "tool_button",
     }
     eye.style.size = 24
@@ -387,7 +391,8 @@ local function add_row(list, layer, selected, narrow)
         type = "sprite-button",
         name = "layer_select_" .. k,
         sprite = layer.placed_by and ("item/" .. layer.placed_by) or nil,
-        tags = { group = "layer", action = "select", idx = k },
+        tags = row_grip.target({ group = "layer", action = "select", idx = k }, "layer", k),
+        raise_hover_events = true,
         tooltip = { "tooltip.layer-settings" },
         toggled = selected,
         style = "slot_button",
@@ -404,6 +409,8 @@ local function add_row(list, layer, selected, narrow)
         name = "layer_label_" .. k,
         caption = narrow and ("L" .. k) or { "label.layer-row", tostring(k), tostring(registry.thickness(layer)) },
         tooltip = tooltip,
+        tags = row_grip.target({}, "layer", k),
+        raise_hover_events = true,
     }
     -- (a layer that isn't placed: greyed, its tooltip says why)
     if layer.place == false then
@@ -417,30 +424,24 @@ local function add_row(list, layer, selected, narrow)
         name = "layer_settings_" .. k,
         sprite = "utility/list_view",
         tooltip = { "tooltip.layer-settings" },
-        tags = { group = "layer", action = "select", idx = k },
+        tags = row_grip.target({ group = "layer", action = "select", idx = k }, "layer", k),
+        raise_hover_events = true,
         style = "tool_button",
     }
     settings.style.size = 24
     if narrow then return end
 
-    local buttons = {
-        { name = "layer_move_up_" .. k, sprite = "utility/hint_arrow_up", tooltip = "move-layer-up", action = "move", direction = 1 },
-        { name = "layer_move_down_" .. k, sprite = "utility/hint_arrow_down", tooltip = "move-layer-down", action = "move", direction = -1 },
-        { name = "layer_delete_" .. k, sprite = "utility/trash", tooltip = "delete-layer", action = "delete" },
+    local delete = list.add {
+        type = "sprite-button",
+        name = "layer_delete_" .. k,
+        sprite = "utility/trash",
+        tooltip = { "tooltip." .. (k == 0 and "delete-layer-0" or "delete-layer") },
+        tags = row_grip.target({ group = "layer", action = "delete", idx = k }, "layer", k),
+        raise_hover_events = true,
+        style = "tool_button",
+        enabled = k ~= 0,
     }
-    for _, b in ipairs(buttons) do
-        local fixed = b.action == "delete" and k == 0
-        local button = list.add {
-            type = "sprite-button",
-            name = b.name,
-            sprite = b.sprite,
-            tooltip = { "tooltip." .. (fixed and "delete-layer-0" or b.tooltip) },
-            tags = { group = "layer", action = b.action, direction = b.direction, idx = k },
-            style = "tool_button",
-            enabled = not fixed,
-        }
-        button.style.size = 24
-    end
+    delete.style.size = 24
 end
 
 --- @param parent LuaGuiElement
@@ -484,11 +485,15 @@ function lib.fill(column, player_index)
     local list = rows.add {
         type = "table",
         name = "layer_table",
-        column_count = narrow and 5 or 8,
+        column_count = narrow and 6 or 7,
         style = "bezierio_striped_table",
     }
     list.style.vertical_align = "center"
     list.style.horizontally_stretchable = true
+    if narrow then -- (a row just fits beside the scroll bar)
+        list.style.horizontal_spacing = 0
+        list.style.left_cell_padding, list.style.right_cell_padding = 1, 1
+    end
     local min_layer, max_layer = 0, 0
     for k in pairs(layers) do
         max_layer = math.max(max_layer, k)
@@ -511,6 +516,18 @@ function lib.add(parent, player_index)
     local column = parent.add { type = "flow", name = "layers_column", direction = "vertical" }
     column.style.vertical_spacing = 4
     lib.fill(column, player_index)
+end
+
+--- Select a layer, only changing the rows concerned.
+--- @param player LuaPlayer
+--- @param idx integer
+function lib.select(player, idx)
+    local ui = state.ui(player.index)
+    local before = window.find(player, "layer_select_" .. ui.selected_layer)
+    if before then before.toggled = false end
+    ui.selected_layer = idx
+    local now = window.find(player, "layer_select_" .. idx)
+    if now then now.toggled = true end
 end
 
 --- The layer list and, if open, the settings window (the layer may have become

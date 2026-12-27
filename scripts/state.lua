@@ -31,6 +31,7 @@ local lib = {}
 --- @field grab Grab|nil                 # the move icon or handle pressed last, and its drag (mover.lua)
 --- @field mover Mover|nil               # the handle that moves a folder's drawings (mover.lua)
 --- @field consumed Vector|nil           # where the last press was on a widget or selected another drawing: a pencil drag from there does nothing (custom_input.lua)
+--- @field row_drag RowDrag|nil          # the list row whose grip was pressed (gui/row_grip.lua)
 --- @field narrow boolean|nil            # the window is narrowed (everyday controls only)
 --- @field pinned boolean|nil            # the window stays open when other GUIs open
 --- @field editing {idx: integer, backup: Layer|nil, new: boolean|nil, revision: integer|nil, locked: table<integer, true>|nil}|nil  # layer settings window open (backup: to cancel to; revision: when it opened; locked: main window and preset manager elements greyed out, window.lock_main)

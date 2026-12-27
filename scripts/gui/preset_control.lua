@@ -12,6 +12,7 @@ local preset_manager = require("scripts.gui.preset_manager")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local layer_view = require("scripts.gui.layer_view")
+local row_grip = require("scripts.gui.row_grip")
 local string_window = require("scripts.gui.string_window")
 
 local lib = {}
@@ -287,12 +288,19 @@ action("toggle_manager", function(player)
     if preset_manager.get(player) then preset_manager.close_window(player) else preset_manager.open(player) end
 end)
 
---- A row: marked, and a shown preset selected.
-action("mark", function(player, controller, id)
+--- @param player LuaPlayer
+--- @param controller Controller
+--- @param id integer
+local function mark(player, controller, id)
     presets.mark(controller, id)
     -- (the string shown for another row)
     local open = string_window.get(player)
     if open and open.tags.kind == "presets" then string_window.close_window(player) end
+end
+
+--- A row: marked, and a shown preset selected.
+action("mark", function(player, controller, id)
+    mark(player, controller, id)
     for i, preset in ipairs(controller.presets) do
         if preset.id == id and presets.select(controller, i) then return preset_changed(player) end
     end
@@ -315,11 +323,22 @@ action("new_folder", function(player, controller)
     preset_manager.refresh(player)
 end)
 
-action("move", function(player, controller, id, e)
-    if not presets.move(controller, id, e.element.tags.delta) then return end
-    lib.refresh(player)
+--- A row's grip was pressed: the row is marked.
+action("grab", function(player, controller, _, e)
+    mark(player, controller, row_grip.start(e))
     preset_manager.sync(player)
 end)
+
+--- A row was dropped on another (row_grip.lua).
+--- @param player LuaPlayer
+--- @param id integer
+--- @param to integer
+--- @param into boolean|nil  # into that folder, not beside it
+function lib.drop(player, id, to, into)
+    if not presets.place(state.get(player.index), id, to, into) then return end
+    lib.refresh(player)
+    preset_manager.sync(player)
+end
 
 action("manager_toggle_rename", function(player, controller, id)
     local ui = controller.ui

@@ -83,6 +83,7 @@ scripts/
     view_settings.lua    settings window: colours, curve width, preview opacity, mark time, blueprint source (group "view")
     preset_control.lua   preset bar above the layer list, and the preset manager's actions (group "preset")
     preset_manager.lua   preset manager window (a tree_window): each row with the eye that hides it
+    row_grip.lua         rows dragged by a grip and dropped on another (layer list, managers)
     string_window.lua    import / export window for curve, preset and drawings strings (group "strings")
     layer_view.lua       layer list, and the layer settings window
     layer_control.lua    layer actions (group "layer")
@@ -1094,12 +1095,31 @@ unique across all of them):
   before.
 - **The managers** (`tree_window.lua`) show a tree (`tree.lua`) as rows, indented,
   with their toggles. Clicking a row marks it, and the buttons below the list act on
-  the marked row, so a row stays small: new, new folder, up, down, rename, copy,
-  delete, export and import. Up and down move as in an outline, into an open folder
-  and out past its end (the GUI has no drag and drop). Deleting a folder with
+  the marked row, so a row stays small: new, new folder, rename, copy, delete,
+  export and import. A row is moved by its grip (below): dropped on a folder's name it
+  goes in the folder, at its end (on the top row: out of all folders), anywhere else
+  on a row beside that one (`tree.place`). Deleting a folder with
   something in it takes a second click. New things and imports go in the marked
   folder. `refresh` rebuilds the list when the tree changes; `sync` and
   `sync_toggles` only change the rows concerned. Neither is `player.opened` (no Esc).
+- **Row grips** (`row_grip.lua`; the layer list and the managers): press a row's
+  grip, hold, and let go on another row. The game has no drag events for rows, and
+  no event for letting go of the mouse, so this is told from the hover events. None
+  of it is documented; seen in the real client, 2.1:
+  - an `empty-widget` raises `on_gui_click` when the button goes down;
+  - while it's held only the grip itself raises hover events, so nothing can follow
+    the mouse until it's let go;
+  - then the element under the mouse raises `on_gui_hover`, and right after it the
+    grip `on_gui_leave`, its second in a row (it raised one when the mouse left it).
+    After a plain click there is no second one.
+
+  So every part of a row has `raise_hover_events` and says in its tags which row it
+  is (`row_grip.target`), and `ui.row_drag` follows the drag (`handle_hover` in
+  `interactions.lua`), which calls the group's `drop`. If a game update breaks this,
+  nothing else reorders rows: the up and down buttons are gone.
+  `LuaGuiElement.drag_target` was tried: with the window as the target, put back at
+  every `on_gui_location_changed`, the distance can be read and the rows follow, but
+  the whole window shakes.
 - **Drawing manager** (`bezierio_drawing_window`, the list button beside the
   drawing's name in the Curve section, wide window only): Draw and Preview per row.
   Clicking a drawing on the player's surface selects it. It isn't locked while a

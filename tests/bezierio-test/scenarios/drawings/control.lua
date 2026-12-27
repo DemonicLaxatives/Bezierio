@@ -258,10 +258,11 @@ step("manager: folders, moving and renaming", function(player)
   dev("set_text", P, "drawing_name_" .. f, "North")
   shows(player, "All >>D1 >>D2! >>D3 >>D4 >>D5 >>D6 >>D7 >North*", "named")
   storage.folder = f
-  for _ = 1, 5 do dev("click", P, "drawing_up") end
+  local function drag(id, to) dev("drag", P, "drawing_grip_" .. id, "drawing_" .. to) end
+  drag(f, "preview_" .. controller().nodes[1].children[3])
   shows(player, "All >>D1 >>D2! >North* >>D3 >>D4 >>D5 >>D6 >>D7", "moved up")
   dev("click", P, "drawing_label_" .. storage.second)
-  dev("click", P, "drawing_down")
+  drag(storage.second, "label_" .. f)
   shows(player, "All >>D1 >North >>>D2*! >>D3 >>D4 >>D5 >>D6 >>D7", "down into the folder")
   dev("click", P, "drawing_new")
   check(ui().drawing == nil and ui().node == storage.second and el(player, "drawing_name").caption[1] == "label.drawing-none", "new: let go of, the folder still marked by it")

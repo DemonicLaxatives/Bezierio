@@ -27,7 +27,7 @@ lib.ROOT = tree_lib.ROOT
 local tree = tree_lib.of { nodes = "nodes", next = "next_node", mark = "node", new_folder = function() return { draw = true, preview = true } end }
 lib.parent, lib.each, lib.count, lib.folder = tree.parent, tree.each, tree.count, tree.folder
 lib.mark, lib.toggle_collapsed, lib.new_folder = tree.mark, tree.toggle_collapsed, tree.new_folder
-lib.move, lib.rename, lib.delete = tree.move, tree.rename, tree.delete
+lib.place, lib.rename, lib.delete = tree.place, tree.rename, tree.delete
 
 lib.FORMAT = "bezierio-drawings"
 lib.VERSION = 1

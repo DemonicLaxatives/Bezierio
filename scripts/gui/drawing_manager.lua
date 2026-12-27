@@ -6,7 +6,7 @@
 ---
 --- Element names (the rest: tree_window.lua): drawing_manager_table, per node
 --- drawing_row_<id>, drawing_draw_<id>, drawing_preview_<id>; drawing_new,
---- drawing_new_folder, drawing_up, drawing_down, drawing_move (mover.lua),
+--- drawing_new_folder, drawing_move (mover.lua),
 --- drawing_rename, drawing_copy, drawing_delete, drawing_export, drawing_import
 --- (strings: string_window.lua), drawing_book_export, drawing_book_import
 --- (preset_book.lua).
@@ -55,8 +55,6 @@ local win = tree_window.of {
         { name = "new", sprite = "utility/add", tooltip = { "tooltip.drawing-new" }, action = "new" },
         { name = "new_folder", sprite = "bezierio-new-folder", tooltip = { "tooltip.drawing-new-folder" }, action = "new_folder" },
         {},
-        { name = "up", sprite = "utility/hint_arrow_up", tooltip = { "tooltip.drawing-up" }, action = "move", tags = { delta = -1 } },
-        { name = "down", sprite = "utility/hint_arrow_down", tooltip = { "tooltip.drawing-down" }, action = "move", tags = { delta = 1 } },
         { name = "move", sprite = "utility/move_tag", tooltip = { "tooltip.drawing-move" }, action = "toggle_move", toggle = true },
         { name = "rename", sprite = "utility/rename_icon", tooltip = { "tooltip.drawing-rename" }, action = "toggle_rename", toggle = true },
         { name = "copy", sprite = "utility/copy", tooltip = { "tooltip.drawing-copy" }, action = "copy" },
@@ -69,7 +67,7 @@ local win = tree_window.of {
         local movable = node.id ~= drawings.ROOT
         local any = movable or #node.children > 0
         return {
-            drawing_up = movable, drawing_down = movable, drawing_rename = movable, drawing_copy = movable, drawing_delete = movable,
+            drawing_rename = movable, drawing_copy = movable, drawing_delete = movable,
             drawing_export = any, drawing_book_export = any, drawing_move = any,
         }
     end,

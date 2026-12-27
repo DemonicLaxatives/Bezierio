@@ -7,7 +7,7 @@
 ---
 --- Element names (the rest: tree_window.lua): preset_manager_table, per node
 --- preset_manager_row_<id>, preset_manager_visible_<id>; preset_manager_new,
---- _new_folder, _up, _down, _rename, _copy, _delete, _export, _import (strings:
+--- _new_folder, _rename, _copy, _delete, _export, _import (strings:
 --- string_window.lua); preset_book_export, preset_book_import (preset_book.lua).
 local drawings = require("scripts.drawings")
 local presets = require("scripts.presets")
@@ -43,8 +43,6 @@ local win = tree_window.of {
         { name = "new", sprite = "utility/add", tooltip = { "tooltip.preset-new" }, action = "new" },
         { name = "new_folder", sprite = "bezierio-new-folder", tooltip = { "tooltip.drawing-new-folder" }, action = "new_folder" },
         {},
-        { name = "up", sprite = "utility/hint_arrow_up", tooltip = { "tooltip.drawing-up" }, action = "move", tags = { delta = -1 } },
-        { name = "down", sprite = "utility/hint_arrow_down", tooltip = { "tooltip.drawing-down" }, action = "move", tags = { delta = 1 } },
         { name = "rename", sprite = "utility/rename_icon", tooltip = { "tooltip.drawing-rename" }, action = "manager_toggle_rename", toggle = true },
         { name = "copy", sprite = "utility/copy", action = "manager_copy" },
         { name = "delete", sprite = "utility/trash", action = "manager_delete" },
@@ -58,7 +56,7 @@ local win = tree_window.of {
         local kept = movable and drawings.keeps_preset(controller, id)
         return {
             preset_manager_new = left > 0,
-            preset_manager_up = movable, preset_manager_down = movable, preset_manager_rename = movable,
+            preset_manager_rename = movable,
             preset_manager_copy = movable and count <= left, preset_manager_delete = movable and not kept,
             preset_manager_export = count > 0, preset_book_export = count > 0,
         }, {

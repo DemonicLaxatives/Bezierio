@@ -27,6 +27,8 @@ headless server), checking:
   one deletes a surface (or a platform) the other has drawings on.
 - **Clicks with lag:** selecting a drawing by clicking it with the pencil never draws
   a stroke or moves a point (a press and its drag arrive as separate events).
+- **Dragging rows with lag:** a layer, preset or drawing dragged by its grip lands on
+  the row it was let go on.
 - **Joining and leaving:** a player joining mid-build sees none of the other's
   drawings; a player leaving mid-build stops their build cleanly; rejoining finds
   their drawings and presets.
@@ -46,6 +48,8 @@ player can reproduce it.
   changes with 1,000 of them showing.
 - Dragging a curve or a folder (instead of clicking) relies on the pencil's drag
   events, which the game may drop in multiplayer.
+- Dragging a row by its grip relies on when the game raises hover events, which isn't
+  documented (DEVELOPMENT.md, Row grips); nothing else reorders rows.
 - With scattered land mines, or off the grid, a moved drawing is planned again.
 - A preview cut short by the object limit doesn't grow when other previews are
   hidden, only when it's drawn again.

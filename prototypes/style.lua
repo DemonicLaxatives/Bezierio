@@ -28,6 +28,13 @@ styles.bezierio_striped_chips = {
   right_cell_padding = 2,
 }
 
+-- The grip a row is dragged by (row_grip.lua).
+styles.bezierio_row_grip = {
+  type = "empty_widget_style",
+  parent = "draggable_space",
+  size = { 12, 24 },
+}
+
 -- The add-layer bars above and below the layer list: full width, low.
 styles.bezierio_add_bar = {
   type = "button_style",

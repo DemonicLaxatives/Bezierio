@@ -91,6 +91,19 @@ remote.add_interface("bezierio-dev", {
             button = button or defines.mouse_button_type.left, alt = false, control = false, shift = false,
         }))
     end,
+    --- A row's grip pressed, and let go over another element (nil: over none), with the
+    --- hover events the game raises then (gui/row_grip.lua). clicked: let go of at once,
+    --- the mouse moved over the element only after.
+    drag = function(player_index, grip, target, clicked)
+        local element = find(player_index, grip)
+        interactions.handle_event(event("on_gui_click", player_index, element, {
+            button = defines.mouse_button_type.left, alt = false, control = false, shift = false,
+        }))
+        interactions.handle_hover(event("on_gui_leave", player_index, element))
+        local over = target and find(player_index, target)
+        if over then interactions.handle_hover(event("on_gui_hover", player_index, over)) end
+        interactions.handle_hover(event("on_gui_leave", player_index, clicked and over or element))
+    end,
     set_value = function(player_index, path, value)
         local element = as_player(player_index, find(player_index, path))
         element.slider_value = value

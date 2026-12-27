@@ -33,6 +33,23 @@ local function index_of(list, id)
     return nil
 end
 
+--- Whether node a comes before node b in the tree's order (neither the root).
+--- @param nodes table<integer, table>
+--- @param a integer
+--- @param b integer
+--- @return boolean
+local function is_above(nodes, a, b)
+    local function first(folder)
+        for _, id in ipairs(folder.children) do
+            if id == a or id == b then return id end
+            local found = nodes[id].children and first(nodes[id])
+            if found then return found end
+        end
+        return nil
+    end
+    return first(nodes[lib.ROOT]) == a
+end
+
 --- A name no other in the list has: `base`, else `base 2`, `base 3`, ...
 --- @param list {name: string}[]
 --- @param base string
@@ -188,33 +205,34 @@ function lib.of(fields)
         return true
     end
 
-    --- Move a node a row up (-1) or down (1), as in an outline: past the node next to
-    --- it, into that one if it's an open folder, and at the end of its folder out of it.
+    --- Move a node where a row was dropped: into a folder, at its end (always, for the
+    --- root), or beside another node: after it if that one was further down, else before
+    --- it, so it takes that row's place either way.
     --- @param controller Controller
     --- @param id integer
-    --- @param delta -1|1
+    --- @param to integer         # the node it was dropped on
+    --- @param into boolean|nil   # into that folder, not beside it
     --- @return boolean moved
-    function tree.move(controller, id, delta)
+    function tree.place(controller, id, to, into)
         local nodes = controller[NODES]
-        local node = nodes[id]
-        local folder = node and tree.parent(controller, node)
-        if not folder then return false end
-        local at = index_of(folder.children, id) --[[@as integer]]
-        local other = nodes[folder.children[at + delta]]
-        if other and other.children and not other.collapsed then
-            table.remove(folder.children, at)
-            table.insert(other.children, delta > 0 and 1 or #other.children + 1, id)
-            node.parent = other.id
-        elseif other then
-            folder.children[at], folder.children[at + delta] = other.id, id
-        else
-            local outer = tree.parent(controller, folder)
-            if not outer then return false end
-            table.remove(folder.children, at)
-            table.insert(outer.children, index_of(outer.children, folder.id) + (delta > 0 and 1 or 0), id)
-            node.parent = outer.id
+        local node, target = nodes[id], nodes[to]
+        local from = node and tree.parent(controller, node)
+        if not (from and target) then return false end
+        local above = target -- (not into itself, or anything in it)
+        while above do
+            if above == node then return false end
+            above = tree.parent(controller, above)
         end
-        return true
+        local folder = (to == lib.ROOT or into and target.children) and target or tree.parent(controller, target)
+        local at = index_of(from.children, id) --[[@as integer]]
+        local down = is_above(nodes, id, to)
+        table.remove(from.children, at)
+        local place = folder == target and #folder.children + 1 or index_of(folder.children, to) + (down and 1 or 0)
+        table.insert(folder.children, place, id)
+        node.parent = folder.id
+        -- (a closed folder hides it: the marked row has to be in view)
+        if folder.collapsed and controller.ui[MARK] == id then controller.ui[MARK] = folder.id end
+        return folder ~= from or place ~= at
     end
 
     --- Copy a node, with everything in it, right after it.
