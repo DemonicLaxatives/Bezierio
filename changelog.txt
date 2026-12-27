@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.0.0
-Date: 00.00.0000
+Version: 0.4.0
+Date: 27.12.2026
   Features:
     - Any number of drawings at once, each with its own curve, layer preset, and Draw and Preview toggles. Click a drawing's curve with the pointer to select it; the window, the pointer and the builds act on the selected one. Right-click on empty ground lets go of it, and the next click starts a new drawing.
     - Drawing manager window, opened with the list button beside the drawing's name: every drawing, in folders inside folders, to select, show, hide, move, rename, copy and delete. Switching a folder off hides everything in it.
