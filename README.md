@@ -3,8 +3,9 @@
 A Factorio 2.1 mod for building walls, floors, power lines, turrets, belts, pipes
 and rails along a curve.
 
-**Using the mod:** see [mod-portal/description.md](mod-portal/description.md), the
-player's guide. It is also the mod portal page.
+**Using the mod:** see [mod-portal/faq.md](mod-portal/faq.md), the player's guide. It
+is the mod portal's FAQ tab; the page itself is
+[mod-portal/description.md](mod-portal/description.md).
 
 This README is for working on the mod.
 
