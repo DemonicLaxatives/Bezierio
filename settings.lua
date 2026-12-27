@@ -36,4 +36,14 @@ local preview_limit = {
   maximum_value = 2000000,
   order = "c",
 }
-data:extend { work_budget, pencil, preview_limit }
+---@type ModBoolSettingPrototype
+local spread_undo = {
+  -- Large builds are recorded as several undo items, undone and redone one per tick
+  -- by script (scripts/build/undo.lua). Off: one item per build and no undo events.
+  type = "bool-setting",
+  name = "bezierio-spread-undo",
+  setting_type = "runtime-global",
+  default_value = true,
+  order = "d",
+}
+data:extend { work_budget, pencil, preview_limit, spread_undo }

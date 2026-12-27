@@ -1,13 +1,14 @@
 --- The settings window (group = "view"), opened with the gear in the main window's
 --- title bar: how this player's curve, points and preview are drawn (and whether
 --- on the map too, each its own checkbox, whether Freehand's strokes stay on show), and the
---- player's other settings (how long unpowered / unfed marks stay, whether
+--- player's other settings (how long unpowered / unfed marks stay, how many undo items a build may take, whether
 --- blueprints carry their curve and preset, whether switching definition tabs carries the shape, whether whole curves move on the grid, whether the pointer button gives the plain pointer instead of the pencil).
 local palette = require("scripts.palette")
 local state = require("scripts.state")
 local window = require("scripts.gui.window")
 local debug = require("scripts.debug")
 local curve_control = require("scripts.gui.curve_control")
+local undo = require("scripts.build.undo")
 
 local lib = {}
 
@@ -114,6 +115,17 @@ local function fill(pane, player_index)
         tags = { group = "view", action = "set_seconds" },
     }
     seconds.style.width = 60
+    builds.add { type = "label", caption = { "label.setting-undo-items" }, tooltip = { "tooltip.setting-undo-items" } }
+    builds.add {
+        type = "textfield",
+        name = "setting_undo_items",
+        text = tostring(state.setting(player_index, "undo_items")),
+        numeric = true,
+        allow_decimal = false,
+        allow_negative = false,
+        tooltip = { "tooltip.setting-undo-items" },
+        tags = { group = "view", action = "set_undo_items" },
+    }.style.width = 60
     builds.add { type = "label", caption = { "label.setting-blueprint-source" }, tooltip = { "tooltip.setting-blueprint-source" } }
     builds.add {
         type = "checkbox",
@@ -280,6 +292,15 @@ lib["set_seconds"] = function(e)
     local value = math.floor(tonumber(e.element.text) or 0)
     value = math.max(0, math.min(3600, value))
     state.set_setting(e.player_index, "highlight_seconds", value)
+    e.element.text = tostring(value)
+end
+
+--- How many undo items a build may be split into (1: never split).
+--- @param e EventData.on_gui_confirmed
+lib["set_undo_items"] = function(e)
+    local value = math.floor(tonumber(e.element.text) or state.SETTING_DEFAULTS.undo_items)
+    value = math.max(1, math.min(undo.MAX_ITEMS, value))
+    state.set_setting(e.player_index, "undo_items", value)
     e.element.text = tostring(value)
 end
 

@@ -109,7 +109,7 @@ function lib.new_job(player, plan, mode, cover_tiles, surface)
         chain_keys = chain_keys,
         chain_cursor = 1,
         tile_batch = {},
-        undo = {},
+        undo = undo.new(player, #plan.tiles + #plan.entities),
         result = { placed = 0, existing = 0, updated = 0, blocked = 0, covered = 0 },
         cover_tiles = cover_tiles,
     }
@@ -125,14 +125,15 @@ function lib.progress(job)
     return done / total
 end
 
---- Run one output action inside the job's undo item. `arg` is the action's subject
+--- Run one output action inside the job's undo items. `arg` is the action's subject
 --- (tile, entity, obstacle) or nil for actions without one.
 --- @param job BuildJob
 --- @param player LuaPlayer
 --- @param fn function
 --- @param arg any
+--- @param actions integer|nil  # how many undo actions it is (1)
 --- @return any
-local function with_undo(job, player, fn, arg)
+local function with_undo(job, player, fn, arg, actions)
     local index = undo.index(job.undo, player)
     local result
     if arg == nil then
@@ -140,7 +141,7 @@ local function with_undo(job, player, fn, arg)
     else
         result = fn(job, player, arg, index)
     end
-    undo.after(job.undo, player)
+    undo.after(job.undo, player, actions or 1)
     return result
 end
 
@@ -926,7 +927,7 @@ function lib.step(job, budget)
             job.cursor = job.cursor + 1
             used = used + lib.COST.tile
         end
-        with_undo(job, player, output.flush)
+        with_undo(job, player, output.flush, nil, #job.tile_batch)
         if job.cursor > #plan.tiles then
             job.stage, job.cursor = "entities", 1
         end

@@ -1,6 +1,7 @@
 --- Lifecycle: storage setup, migrations, per-player setup.
 local mod_gui = require("mod-gui")
 local state = require("scripts.state")
+local undo = require("scripts.build.undo")
 
 local lib = {}
 
@@ -28,14 +29,18 @@ end
 
 script.on_init(function()
     state.init()
+    undo.editor_toggled()
     for _, player in pairs(game.players) do
         lib.setup_player(player)
     end
 end)
 
+script.on_load(function() undo.listen() end)
+
 -- Runs after the game applied any migrations/ files to this save.
 script.on_configuration_changed(function()
     state.on_configuration_changed()
+    undo.editor_toggled()
     for _, player in pairs(game.players) do
         lib.setup_player(player)
     end

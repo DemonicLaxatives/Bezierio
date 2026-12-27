@@ -17,6 +17,7 @@ local layer_view = require("scripts.gui.layer_view")
 local presets = require("scripts.presets")
 local rails = require("scripts.build.rails")
 local widgets = require("scripts.widgets")
+local undo = require("scripts.build.undo")
 
 -- (the scenarios count presets: test players start with "Default" only)
 state.with_builtin_presets = false
@@ -232,6 +233,12 @@ remote.add_interface("bezierio-dev", {
     --- The work budget map setting (the mod's own, so it may change it).
     set_budget = function(value)
         settings.global["bezierio-work-budget"] = { value = value }
+    end,
+    --- The spread undo map setting, and the smallest undo item builds are split into.
+    set_spread_undo = function(value, min_actions)
+        settings.global["bezierio-spread-undo"] = { value = value }
+        custom_input.on_setting_changed({ setting = "bezierio-spread-undo", setting_type = "runtime-global" })
+        undo.MIN_ACTIONS = min_actions or undo.MIN_ACTIONS
     end,
     --- The pencil map setting (the handler is called too, in case the game raises
     --- no event for a script's change; it does no harm twice).

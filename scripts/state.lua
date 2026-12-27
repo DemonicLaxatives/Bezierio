@@ -53,6 +53,8 @@ local lib = {}
 --- @class Work  # a player's jobs (a drawing's own plan and progress: drawings.lua, DrawingWork)
 --- @field builds {id: integer, mode: BezierioBuildMode|"blueprint"}[]  # builds requested, waiting for their drawing's plan and the builds before them
 --- @field build BuildJob|BlueprintJob|nil
+--- @field undo UndoJob|nil               # a build being undone or redone, item by item (build/undo.lua)
+--- @field undo_seen UndoSeen|nil         # their undo and redo stacks at the end of the last tick
 --- @field status string|nil              # last status line shown (to update only on change)
 --- @field totals_revision integer|nil    # the selected drawing's revision whose totals are shown
 --- @field marks_revision integer|nil     # ... whose warning marks were shown by default
@@ -133,8 +135,9 @@ end
 --- @field carry_shape boolean         # switching definition tabs fills the new tab from the shape (curve/tabs.lua switch)
 --- @field keep_stroke boolean         # Freehand: the strokes drawn stay on show beside the curve made from them (draw.live_trail)
 --- @field use_pointer boolean         # the pointer button gives the plain pointer, not the pencil (not in Freehand; the map setting off: always; curve_control.tool)
+--- @field undo_items integer          # how many undo items a build may be split into, at most (build/undo.lua)
 --- (cover_tiles: none set means each tile's own default cover, build/cover.lua)
-lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, preview_on_map = true, move_on_grid = true, ghosts_only = false, carry_shape = true, keep_stroke = true, use_pointer = false }
+lib.SETTING_DEFAULTS = { highlight_seconds = 60, blueprint_source = true, cover_tiles = nil, draw_on_map = true, preview_on_map = true, move_on_grid = true, ghosts_only = false, carry_shape = true, keep_stroke = true, use_pointer = false, undo_items = 25 }
 
 --- A player's setting (its default if never set).
 --- @param player_index integer

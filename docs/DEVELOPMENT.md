@@ -5,7 +5,7 @@
 ```
 info.json, data.lua, control.lua   mod entry points
 data-final-fixes.lua     records each pipe's max_pipeline_extent (not readable at runtime) in mod-data
-settings.lua             map settings: work budget per tick, the previews' object limit, the pencil
+settings.lua             map settings: work budget per tick, the previews' object limit, the pencil, spread undo
 migrations/              storage upgrades, run by the game once per save (see Storage)
 prototypes/
   items.lua              bezierio-pointer: cursor-only item for placing control points
@@ -68,7 +68,7 @@ scripts/
     rails.lua            rail track fitted to a line, signals' sides, elevated supports
     rail_data.lua        the game's rail planner data, generated (tests/gen-rail-data.sh): don't edit
     smart_poles.lua      pole lines as far apart as reach allows, powering what needs it
-    undo.lua             keeps a whole build in one undo item
+    undo.lua             keeps a build together in the undo stack; undoes / redoes large ones over many ticks
     outputs/ghost.lua    ... as ghosts
     outputs/instant.lua  ... as real entities (map editor, cheat mode)
   gui/
@@ -243,6 +243,7 @@ storage.controllers[player_index]
               highlight, book, widget, and what the window shows
 storage.sprites[player_index]   LuaRenderObjects: drawings[id] = {curve, preview}, control_points,
                                 widget, highlight_<kind>; trash: retired caches (arrays), emptied from the end
+storage.in_editor               someone is in the map editor (build/undo.lua listens for undos then)
 storage.item_filter             ItemPrototypeFilter for the layer pickers
 storage.rebuild_needed          set by migrations: rebuild derived data on next access
 ```
@@ -954,15 +955,49 @@ After the entities, the executor connects each pole chain's consecutive poles
 *Red wire* / *Green wire* say. Then it wires `plan.links` (land mines). The
 blueprint writer walks the wires the same way (`build/wires.lua`).
 
-Every action carries an `undo_index`, so a build spread over many ticks is still
-one undo item (`build/undo.lua`). Items are addressed from the top of the stack,
-which holds at most 100: once full, a new item drops the oldest and the size
-stops growing, so counting can't find the build's item (every action became an
-item of its own). The item is tagged instead (`bezierio_build` on its first
-action) and looked for from where it was last seen, as the player's own actions
-push it down. To recognise the new item, the top item gets a `bezierio_seen` tag
-before an action that may start it. Ghosts revived by an instant build aren't in
-the item (`LuaEntity.revive` takes no undo index).
+Every action carries an `undo_index`, so a build spread over many ticks stays
+together in the undo stack (`build/undo.lua`). Items are addressed from the top of the
+stack, which holds at most 100: once full, a new item drops the oldest and the size
+stops growing, so counting can't find the build's items. They are tagged instead
+(`bezierio_build` on their first action: the build's id, `#`, and what tells the item from its others) and looked
+for from where the newest was last seen, as the player's own actions push it down. To
+recognise a new item, the top item gets a `bezierio_seen` tag before an action that
+may start one. Ghosts revived by an instant build aren't in them
+(`LuaEntity.revive` takes no undo index).
+
+**Spread undo.** The engine undoes an item in one go, about 1.5 µs per action, and a
+script can only apply whole items (`LuaUndoRedoStack.undo`, 2.1.28). So a large build
+is recorded as several items: up to the player's `undo_items` setting (25 at most, of
+their 100), none planned smaller than `undo.MIN_ACTIONS`. Each tick, `undo.notice`
+compares the player's stacks with how the last tick left them (`undo.remember`): when
+one of the build's items moved from one to the other, they undid it, and that starts a
+job (`work.undo`). `undo.step` then undoes one more per tick
+while the top item has the build's id. Redo likewise. The rules:
+- Undo pressed again takes the next item (faster, no further than the build); redo
+  pressed during an undo turns the job round.
+- Something of the player's on top ends the job; undoing that and pressing undo
+  again goes on with the rest. While building, it makes the build put all the rest in
+  its newest item (a new one would land above the player's).
+- Builds wait while a job runs, then go on with a new id.
+- With the ticks paused (the map editor can), nothing runs per tick: there
+  `on_undo_applied` / `on_redo_applied` tell, and all of the build goes at once. They are
+  listened to only while someone is in the editor (`storage.in_editor`).
+- The map setting `bezierio-spread-undo`, off: one item per build, nothing watched.
+
+What the engine does, checked by `bench-undo` (its `FACT` lines):
+- tags are lost when an item moves to the other stack, so they are set again;
+- `undo()` skips items with nothing left to undo (their ghosts are gone) and applies
+  the next one, which may be the player's own: `undo.step` then puts that back;
+- wires between poles in different items come back on redo;
+- for the events, every action is copied to each mod that listens. With 407,000 actions
+  in one item an undo took 1,040 ms instead of 660, a redo 1,510 instead of 650, whoever
+  built it; hence the comparing instead (which costs nothing measurable). In the
+  editor that price is still paid.
+
+Measured (407,000 ghosts, 25 items): 590 ms in one tick becomes about 60 ms at
+the key press, then 23 ticks of about 35 ms. Placed pipes that all connect are far
+slower than the rest, in proportion to their number squared: 20,000 take 3.8 s, 0.3 s
+at worst when split.
 
 It then hands off to an output module:
 - `ghost` places ghosts and marks obstacles for deconstruction;
@@ -1219,12 +1254,14 @@ tests/run.sh types                                     # turrets, lamps, mines, 
 tests/run.sh paths                                     # belts and pipes: real entities flow, undergrounds pair, turned ones turned back in place (instant and ghost builds), Ghosts only (debug mode), pumps split segments, the pump picker
 tests/run.sh feeds                                     # inserters feed turrets, flamethrowers piped (straight, diagonal), gates over rails
 tests/run.sh rails                                     # continuous track, signal sides, ghosts, blueprints, gates across walls (blueprints of track on the rail grid and stamping onto the plan wherever the build lies; smoothing: fewer turns, one continuous track; elevated with the DLC: every piece carried by the supports, every signal one a player could place there, none of the supports needless, 20 apart on a straight; walls right beside them all built)
+tests/run.sh undo                                      # large builds undone and redone over ticks: undo spam, turned round, the player acting meanwhile, both settings, a full stack
 tests/run.sh build space-age quality elevated-rails    # same, with DLC mods enabled
 tests/gen-rail-data.sh space-age elevated-rails quality # regenerate scripts/build/rail_data.lua
 python3 tests/gen-colormaps.py                         # regenerate scripts/colormap_data.lua (needs matplotlib)
 tests/migrate-save.sh                                  # the game applies migrations/ to a real save
 tests/run.sh bench                                     # timing (read the BENCH lines in the log)
 tests/run.sh bench-drawings                            # timing with 1,000 drawings (BENCH lines too)
+tests/run.sh bench-undo                                # what undo and redo cost the engine, by kind and number (BENCH lines), and what it does with tags and wires (FACT lines)
 tests/screens.sh                                       # screenshots of the narrow window, every curve type and tab, the drawing manager and the widgets (opens the game in a window)
 ```
 

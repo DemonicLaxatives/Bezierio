@@ -34,6 +34,7 @@ DLC = `space-age quality elevated-rails`.
 | `tree.lua`, `gui/tree_window.lua` | `drawings` and `layers` |
 | `gui/layer_*.lua`, `gui/preset_*.lua`, `gui/view_settings.lua`, `presets.lua`, `preset_book.lua` | `layers` |
 | `draw.lua`, `jobs.lua`, `build/executor.lua`, `build/outputs/`, `build/blueprint.lua`, `build/wires.lua`, `build/undo.lua` | `build`, and `build` with DLC |
+| `build/undo.lua`, or what calls it | `undo` too |
 | `layers/` (turrets, lamps, mines, radars, ...), `build/plan/spaced.lua` | `types`, and `types` with DLC |
 | `build/paths.lua`, `build/plan/lines.lua`, `layers/belt.lua`, `layers/pipe.lua` | `paths` |
 | `build/feeds.lua`, `build/insert_plan.lua` | `feeds` |

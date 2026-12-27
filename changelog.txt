@@ -12,13 +12,17 @@ Date: 00.00.0000
     - Putting drawings or presets in a blueprint book shows its progress.
     - Drawings can be exported and imported, one, a folder or all of them: as a string with the presets they use, or as a blueprint book with a blueprint of everything each drawing builds, every folder a book in the book.
     - Builds wait in line: Build can be pressed for several drawings, one after another.
+    - Setting Undo steps per build (25 by default, at most): how many of the game's 100 undo steps a large build may take. 1 never splits a build.
+    - Map setting Spread undo (on by default): turn it off if another mod that changes undo or redo clashes with it.
   Changes:
     - A drawing stays on the surface it was drawn on. Going to another surface lets go of it.
     - Editing a preset changes every drawing that uses it, and a preset another drawing uses can't be deleted.
     - Hiding the selected preset in the preset manager no longer switches to another one.
     - Load from generated blueprint makes a new drawing instead of replacing the curve.
     - The preview's object limit counts all of a player's previews together, is higher (100000), and is a map setting now.
+    - Needs base 2.1.28.
   Optimizations:
+    - Undoing or redoing a large build no longer freezes the game: it's spread over several ticks.
     - Curves are drawn with longer lines where they run straight: far fewer render objects.
     - The preview joins rows of walls or tiles into blocks: about 30% fewer render objects.
 ---------------------------------------------------------------------------------------------------

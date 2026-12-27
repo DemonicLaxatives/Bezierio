@@ -22,7 +22,7 @@ jobs:
     env:
       LUALS_VERSION: "3.19.2"
       FMTK_VERSION: "2.1.9"
-      FACTORIO_DOCS: "2.1.25"
+      FACTORIO_DOCS: "2.1.28"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

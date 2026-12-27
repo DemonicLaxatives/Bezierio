@@ -21,7 +21,8 @@ headless server), checking:
   a click never selects the other's drawing. Neither sees the other's widgets.
 - **Working at once:** both plan and preview big curves together (the work budget is
   per player: watch the update time); both build together, also over each other's
-  spots; each build is one undo item in its own player's undo stack.
+  spots; each build's undo items are in its own player's undo stack, and one player
+  undoing a large build doesn't touch the other's.
 - **Many drawings:** both with a few hundred drawings, some on another surface;
   one deletes a surface (or a platform) the other has drawings on.
 - **Clicks with lag:** selecting a drawing by clicking it with the pencil never draws
@@ -49,6 +50,9 @@ player can reproduce it.
 - A preview cut short by the object limit doesn't grow when other previews are
   hidden, only when it's drawn again.
 - Deleting a drawing can't be undone.
+- Spread undo covers what Bézierio built, not large blueprints. While someone is in
+  the map editor, those are undone slower (DEVELOPMENT.md, Spread undo). A player's action while a
+  build runs puts the rest of the build in one undo item, undone in one tick.
 - Ghosts revived by an instant build (cheat mode, map editor) aren't in the build's
   undo item: `LuaEntity.revive` takes no undo index.
 - Planning: `paths.pieces` and `join_corners` work on one whole line part or

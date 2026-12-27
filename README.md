@@ -55,7 +55,7 @@ uv run pytest tests/lint                     # the lint scripts' tests
 CI (`.github/workflows/ci.yml`) runs the unit tests, the lint and the Python tests
 on pushes to `main` and on pull requests. For the lint locally: `LUALS=` the
 `lua-language-server` binary (the VS Code extension has one), `LUALS_LIBRARY=` a
-folder made with `npx factoriomod-debug luals-addon --online 2.1.25 <folder>`.
+folder made with `npx factoriomod-debug luals-addon --online 2.1.28 <folder>`.
 
 The game tests need a local Factorio 2.1 (`FACTORIO=/path/to/bin/x64/factorio`,
 default `~/Games/factorio/bin/x64/factorio`) and run in a throwaway config and mod

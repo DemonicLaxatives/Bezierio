@@ -49,7 +49,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - belts and pipes as continuous lines, with undergrounds and pumps;
     - rails following the curve as best they can, with signals; elevated rails supported.
 - **Presets:** save layer stacks, and share them (or curves, or drawings) as strings or plain JSON. A preset manager to keep them in folders, rename and hide them, and to share a whole collection as a string or a blueprint book. Drawings that use the same preset all change with it.
-- **Builds** like the game's: Build, Force build and Super force build. One build order is just one undo step.
+- **Builds** like the game's: Build, Force build and Super force build. One undo takes back a whole build order; for large ones, over several ticks, so the game doesn't freeze.
 - **Blueprints** that snap onto the preview and remember the curve and preset they were made from.
 - Calculations, planning and building are all spread over many ticks, so the game keeps running smoothly.
 
@@ -99,7 +99,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 
     In the map editor or cheat mode, the build is real straight away. While it plans or builds, the summary shows the progress; its ✕ cancels it. You can press Build for several drawings; they're built one after another.
 
-Planning, preview and building take a moment for big curves; *Work per tick* in the map settings trades speed against smoothness, and another map setting limits how many objects previews may draw.
+Planning, preview and building take a moment for big curves; *Work per tick* in the map settings trades speed against smoothness, and another map setting limits how many objects previews may draw. If another mod that changes undo clashes with Bézierio's, turn off *Spread undo* there.
 
 ## Known issues
 Some build mistakes will crop up, not everything gets a warning, so some manual inspection and intervention is expected.
@@ -115,7 +115,7 @@ Claude opus 5.5 was heavily used in the development. If it's any consolation, th
 
 ## Compatibility
 
-- Factorio 2.1.22 or newer.
+- Factorio 2.1.28 or newer.
 - Space Age: works on every surface.
 - Elevated rails are supported.
 - Quality: quality items can be selected and will be used in the plan.

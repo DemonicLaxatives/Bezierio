@@ -44,6 +44,7 @@ local drawings = require("scripts.drawings")
 local drawing_control = require("scripts.gui.drawing_control")
 local mover = require("scripts.mover")
 local widgets = require("scripts.widgets")
+local undo = require("scripts.build.undo")
 
 local lib = {}
 
@@ -438,12 +439,13 @@ end
 --- The map setting allowing the pencil changed: every player's tool and Freehand
 --- follow. A stroke or drag under way ends here (off, no event would end it: its
 --- cancel may be lost, and the trail would stay). The previews' limit changed:
---- they are drawn again.
+--- they are drawn again. Spread undo changed: its events are needed, or not.
 --- @param e EventData.on_runtime_mod_setting_changed
 function lib.on_setting_changed(e)
     if e.setting == "bezierio-preview-limit" then -- (previews may have more room, or too much)
         for _, player in pairs(game.players) do state.request_redraw(player.index) end
     end
+    if e.setting == "bezierio-spread-undo" then undo.listen() end
     if e.setting ~= "bezierio-pencil" then return end
     for _, player in pairs(game.players) do
         local ui = state.ui(player.index)

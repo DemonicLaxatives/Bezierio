@@ -16,7 +16,8 @@
 ---      b. draw what the planner has produced so far (capped share of the budget)
 ---      c. advance the planner: up to the curve samples if only the curve is shown,
 ---         the whole plan if the preview is on or a build is waiting for it
----   2. start the next waiting build once its plan is done, and advance a running one
+---   2. undo or redo one more item of a build being undone (build/undo.lua); with
+---      none, start the next waiting build once its plan is done, and advance a running one
 ---   3. update the window's status and totals lines and the widgets (the selected
 ---      drawing's)
 ---
@@ -34,6 +35,7 @@ local drawings = require("scripts.drawings")
 local draw = require("scripts.draw")
 local planner = require("scripts.build.planner")
 local executor = require("scripts.build.executor")
+local undo = require("scripts.build.undo")
 local blueprint = require("scripts.build.blueprint")
 local curve_lib = require("scripts.curve.curve")
 local export_string = require("scripts.export_string")
@@ -585,9 +587,11 @@ function lib.update(player, controller)
     end
     if budget > 0 then budget = budget - step_queue(player, controller, selected, budget) end
 
-    start_build(player, controller)
+    undo.notice(player, work)
+    -- (builds wait for an undo under way: what they place would land on top of what's left to undo)
+    if work.undo then undo.step(player, work) else start_build(player, controller) end
 
-    local build = work.build
+    local build = not work.undo and work.build
     if build and budget > 0 then
         local done, used = runner(build).step(build, budget)
         budget = budget - (used or 0)
@@ -596,6 +600,7 @@ function lib.update(player, controller)
             work.build = nil
         end
     end
+    undo.remember(player, work)
 
     if work.highlight and budget > 0 then
         budget = budget - highlight.step(player, controller, budget)
@@ -621,7 +626,7 @@ end
 --- @return boolean
 function lib.is_idle(player_index, controller)
     local work, d = controller.work, state.drawing(player_index)
-    if controller.redraw_points or work.builds[1] or work.build or work.book or highlight.pending(controller) then return false end
+    if controller.redraw_points or work.builds[1] or work.build or work.undo or work.book or highlight.pending(controller) then return false end
     local sprites = storage.sprites and storage.sprites[player_index]
     if sprites and sprites.trash and #sprites.trash > 0 then return false end
     if controller.queue[1] then return false end
