@@ -26,7 +26,7 @@ lib.INDENT = 14
 local GREY = { 0.55, 0.55, 0.55 }
 
 --- @class TreeRow  # what a node's row says
---- @field tooltip LocalisedString
+--- @field tooltip LocalisedString|nil
 --- @field caption LocalisedString|nil  # (nil: its name)
 --- @field note LocalisedString|nil     # beside the name
 --- @field grey boolean|nil
@@ -130,7 +130,7 @@ function lib.of(spec)
         row.style.left_padding = depth * lib.INDENT
         if node.children and id ~= ROOT then
             local arrow = tool(row, P .. "arrow_" .. id, node.collapsed and "utility/hint_arrow_right" or "utility/hint_arrow_down",
-                { "tooltip.drawing-fold" }, tags { action = "fold", id = id }, { style = "frame_action_button", raise_hover_events = true })
+                nil, tags { action = "fold", id = id }, { style = "frame_action_button", raise_hover_events = true })
             arrow.style.size = 20
         elseif id ~= ROOT then
             row.style.left_padding = depth * lib.INDENT + 20

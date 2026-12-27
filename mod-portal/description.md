@@ -49,7 +49,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
     - belts and pipes as continuous lines, with undergrounds and pumps;
     - rails following the curve as best they can, with signals; elevated rails supported.
 - **Presets:** save layer stacks, and share them (or curves, or drawings) as strings or plain JSON. A preset manager to keep them in folders, rename and hide them, and to share a whole collection as a string or a blueprint book. Drawings that use the same preset all change with it.
-- **Builds** like the game's: Build, Force build and Super force build. One undo takes back a whole build order; for large ones, over several ticks, so the game doesn't freeze.
+- **Builds** like the game's: Build, Force build and Super-forced build. One undo takes back a whole build order; for large ones, over several ticks, so the game doesn't freeze.
 - **Blueprints** that snap onto the preview and remember the curve and preset they were made from.
 - Calculations, planning and building are all spread over many ticks, so the game keeps running smoothly.
 
@@ -94,7 +94,7 @@ Draw a curve, stack up layers of walls, floors, power lines, turrets, belts, pip
 
     - **Build** places ghosts wherever nothing is in the way;
     - **Force build** also marks trees, rocks and cliffs in the way for deconstruction, and lays landfill (on water), foundation (on lava) and so on where the ground can't take what's planned;
-    - **Super force build** also marks for deconstruction your own buildings that are in the way;
+    - **Super-forced build** also marks for deconstruction your own buildings that are in the way;
     - **Generate blueprint** puts the build in your cursor, snapping onto the preview. **Load from generated blueprint** makes a new drawing with the curve and preset from it.
 
     In the map editor or cheat mode, the build is real straight away. While it plans or builds, the summary shows the progress; its ✕ cancels it. You can press Build for several drawings; they're built one after another.

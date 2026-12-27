@@ -11,6 +11,7 @@ local palette = require("scripts.palette")
 local window = require("scripts.gui.window")
 local row_grip = require("scripts.gui.row_grip")
 local unlocks = require("scripts.unlocks")
+local tooltip_of = require("scripts.gui.tooltip").of
 
 local lib = {}
 
@@ -40,7 +41,7 @@ function lib.add_slider_field(flow, layer, field)
     local label = frame.add {
         type = "label",
         caption = { "slider-caption." .. key },
-        tooltip = { "tooltip." .. key },
+        tooltip = tooltip_of("tooltip", key),
     }
     label.style.width = 110
 
@@ -116,7 +117,7 @@ local function add_checkbox_field(flow, layer, field)
         type = "checkbox",
         name = field.name,
         caption = { "checkbox." .. locale_key(field.name) },
-        tooltip = { "tooltip." .. locale_key(field.name) },
+        tooltip = tooltip_of("tooltip", locale_key(field.name)),
         state = layer[field.name] == true,
         tags = { group = "layer", action = "set_flag", field = field.name, idx = layer.idx },
     }
@@ -131,7 +132,7 @@ local function add_choice_field(flow, layer, field)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
     frame.style.horizontal_spacing = 8
-    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
+    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = tooltip_of("tooltip", key) }
     label.style.width = 110
     local items, selected = {}, 1
     for i, option in ipairs(field.options) do
@@ -143,7 +144,7 @@ local function add_choice_field(flow, layer, field)
         name = field.name,
         items = items,
         selected_index = selected,
-        tooltip = { "tooltip." .. key },
+        tooltip = tooltip_of("tooltip", key),
         tags = { group = "layer", action = "set_choice", field = field.name, idx = layer.idx },
     }
 end
@@ -177,9 +178,9 @@ local function add_swatch_field(flow, layer, field)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
     frame.style.horizontal_spacing = 8
-    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
+    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = tooltip_of("tooltip", key) }
     label.style.width = 110
-    local bars = frame.add { type = "flow", name = field.name, direction = "horizontal", tooltip = { "tooltip." .. key } }
+    local bars = frame.add { type = "flow", name = field.name, direction = "horizontal", tooltip = tooltip_of("tooltip", key) }
     bars.style.horizontal_spacing = 0
     fill_swatch(bars, layer, field)
 end
@@ -218,7 +219,7 @@ local function add_targets_field(flow, layer, field)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
     frame.style.horizontal_spacing = 8
-    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
+    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = tooltip_of("tooltip", key) }
     label.style.width = 110
     local slots = frame.add { type = "table", name = field.name .. "_slots", column_count = 5 }
     slots.style.horizontal_spacing = 4
@@ -232,7 +233,7 @@ local function add_targets_field(flow, layer, field)
             elem_type = "entity",
             elem_filters = filters,
             -- (picked: that entity's own tooltip)
-            tooltip = not list[i] and { "tooltip." .. key } or nil,
+            tooltip = not list[i] and tooltip_of("tooltip", key) or nil,
             tags = { group = "layer", action = "set_target", field = field.name, idx = layer.idx, index = i },
         }
         picker.elem_value = list[i]
@@ -266,7 +267,7 @@ local function add_item_field(flow, layer, field)
     local frame = flow.add { type = "flow", name = field.name .. "_frame", direction = "horizontal" }
     frame.style.vertical_align = "center"
     frame.style.horizontal_spacing = 8
-    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = { "tooltip." .. key } }
+    local label = frame.add { type = "label", caption = { "slider-caption." .. key }, tooltip = tooltip_of("tooltip", key) }
     label.style.width = 110
     local picker = frame.add {
         type = "choose-elem-button",
@@ -299,7 +300,7 @@ local function fill_detail(detail, layer)
     header.style.vertical_align = "center"
     header.style.horizontal_spacing = 8
     -- (the window's title says which layer)
-    local label = header.add { type = "label", caption = { "slider-caption.layer-item" }, tooltip = { "tooltip.layer-type" } }
+    local label = header.add { type = "label", caption = { "slider-caption.layer-item" } }
     label.style.width = 110
 
     local picker = header.add {
@@ -308,11 +309,9 @@ local function fill_detail(detail, layer)
         tags = { group = "layer", action = "type", idx = layer.idx },
         elem_type = "item-with-quality",
         elem_filters = unlocks.filter(detail.gui.player.force --[[@as LuaForce]], state.layer_items(), layer.placed_by),
-        -- (picked: the item's own tooltip, as the game shows it elsewhere; the
-        -- label beside it still says what the picker is for)
-        tooltip = not layer.placed_by and { "tooltip.layer-type" } or nil,
     }
     if layer.placed_by then
+        -- (the item's own tooltip, as the game shows it elsewhere)
         picker.elem_value = { name = layer.placed_by, quality = layer.quality or "normal" }
         picker.elem_tooltip = { type = "item-with-quality", name = layer.placed_by, quality = layer.quality or "normal" }
     else
@@ -648,7 +647,6 @@ function lib.open_settings(player, idx, new)
         type = "button",
         name = "layer_cancel",
         caption = { "button.layer-cancel" },
-        tooltip = { "tooltip.layer-cancel" },
         style = "back_button",
         tags = { group = "layer", action = "cancel" },
     }
@@ -660,7 +658,6 @@ function lib.open_settings(player, idx, new)
         type = "button",
         name = "layer_ok",
         caption = { "button.layer-ok" },
-        tooltip = { "tooltip.layer-ok" },
         style = "confirm_button",
         tags = { group = "layer", action = "ok" },
     }

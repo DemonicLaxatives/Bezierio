@@ -4,7 +4,7 @@ Date: 00.00.0000
   Features:
     - Any number of drawings at once, each with its own curve, layer preset, and Draw and Preview toggles. Click a drawing's curve with the pointer to select it; the window, the pointer and the builds act on the selected one. Right-click on empty ground lets go of it, and the next click starts a new drawing.
     - Drawing manager window, opened with the list button beside the drawing's name: every drawing, in folders inside folders, to select, show, hide, move, rename, copy and delete. Switching a folder off hides everything in it.
-    - Icons beside the selected drawing while you hold the pointer: Move, Draw, Preview, Build, Force build, Super force build and Generate blueprint. Click them with the pointer; drag Move with the pencil to move the whole curve.
+    - Icons beside the selected drawing while you hold the pointer: Move, Draw, Preview, Build, Force build, Super-forced build and Generate blueprint. Click them with the pointer; drag Move with the pencil to move the whole curve.
     - Move a whole folder of drawings at once: the drawing manager's move button shows an icon in the middle of them, to drag or click into place.
     - Setting Move on the grid (on by default): whole curves move by whole tiles, by two with rails, and their plan and preview move along instead of being made again.
     - The build preview shows on the map too. A setting turns this off.
@@ -21,6 +21,7 @@ Date: 00.00.0000
     - Load from generated blueprint makes a new drawing instead of replacing the curve.
     - The preview's object limit counts all of a player's previews together, is higher (100000), and is a map setting now.
     - Layers, presets and drawings are reordered by dragging: press the grip at the left of a row and let go on another row. In the managers, let go on a folder's name to put it in the folder, or on its grip to put it beside it. The up and down buttons are gone. Layers can be reordered in the narrow window too.
+    - Shorter tooltips, in the game's own words where it has the same feature, and none where the caption says it all. Super force build is called Super-forced build, as in the game.
     - Needs base 2.1.28.
   Optimizations:
     - Undoing or redoing a large build no longer freezes the game: it's spread over several ticks.

@@ -1258,7 +1258,13 @@ as text.
 
 Keys built at runtime (`"tooltip." .. field.name`, `"label.command-" .. mode`,
 `"bezierio-message." .. error`) don't show up in a search for the full key:
-adding a mode, field or error means adding its key.
+adding a mode, field or error means adding its key. A layer field or a shape's
+value whose caption says it all has no tooltip: it's listed in `gui/tooltip.lua`
+instead (`tests/unit/locale.lua` checks that each has one or the other).
+
+Keep tooltips short: what the caption or icon doesn't say, not how the game works.
+Where the game has the same feature, use its own text (`data/core/locale/en`), and
+say in the comment which key it's from.
 
 ## Testing
 

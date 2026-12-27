@@ -11,6 +11,7 @@ local window = require("scripts.gui.window")
 local string_window = require("scripts.gui.string_window")
 local drawing_manager = require("scripts.gui.drawing_manager")
 local export_string = require("scripts.export_string")
+local tooltip_of = require("scripts.gui.tooltip").of
 
 local lib = {}
 
@@ -343,7 +344,7 @@ local function add_options(parent, player_index)
     grid.style.top_margin = 4
     for _, option in ipairs(list) do
         local tags = { group = "curve", action = "set_option", option = option.name }
-        local caption, tooltip = { "bezierio-option." .. option.name }, { "bezierio-option-description." .. option.name }
+        local caption, tooltip = { "bezierio-option." .. option.name }, tooltip_of("bezierio-option-description", option.name)
         local value = values[option.name]
         if option.widget == "checkbox" then
             -- (its caption beside it, in the controls' column: fits the narrow window)
@@ -404,7 +405,7 @@ local function fill_definition(parent, player_index, def)
     for i, step in ipairs(def.steps) do first[step.sets[1]] = i end
     local grid = add_grid(parent, "param_table")
     for _, param in ipairs(def.params) do
-        local row = add_row(grid, { "bezierio-param." .. param.name }, { "bezierio-param-description." .. param.name }, ui.narrow)
+        local row = add_row(grid, { "bezierio-param." .. param.name }, tooltip_of("bezierio-param-description", param.name), ui.narrow)
         local i = first[param.name]
         if i then
             local step = def.steps[i]
@@ -611,7 +612,6 @@ function lib.add(parent, player)
         name = "curve_kind",
         items = kind_items(curve),
         selected_index = kind_index(curve),
-        tooltip = { "tooltip.curve-kind" },
         tags = { group = "curve", action = "kind" },
     }
     -- (narrow: the closed loop toggle goes on the second row, so names like "Circular arc" fit)
@@ -650,7 +650,7 @@ function lib.add(parent, player)
         type = "sprite-button",
         name = "control_points_clear",
         tags = { group = "curve", action = "clear" },
-        tooltip = { "button.clear-all" },
+        tooltip = { "tooltip.clear-all" },
         sprite = "utility/trash",
         style = "tool_button",
     }

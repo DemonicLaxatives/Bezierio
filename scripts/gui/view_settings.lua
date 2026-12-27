@@ -194,7 +194,6 @@ local function fill(pane, player_index)
         type = "button",
         name = "view_reset",
         caption = { "button.view-reset" },
-        tooltip = { "tooltip.settings-reset" },
         tags = { group = "view", action = "reset" },
     }
 end

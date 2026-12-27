@@ -26,8 +26,8 @@ end
 --- @param node DrawingNode
 --- @return TreeRow
 local function describe(player, node)
-    if node.id == drawings.ROOT then return { caption = { "label.drawing-root" }, tooltip = { "tooltip.drawing-root" } } end
-    if node.children then return { tooltip = { "tooltip.drawing-folder" } } end
+    if node.id == drawings.ROOT then return { caption = { "label.drawing-root" } } end
+    if node.children then return {} end
     local d = node --[[@as Drawing]]
     local kind = { "bezierio-curve-kind." .. d.curve.kind }
     if not (d.surface and d.surface.valid) then

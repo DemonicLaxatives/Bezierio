@@ -19,15 +19,10 @@ local win = tree_window.of {
     max_height = 420, side = -1,
     selected = function(controller) return presets.selected(controller).id end,
     describe = function(player, node)
-        if node.id == presets.ROOT then return { caption = { "label.preset-root" }, tooltip = { "tooltip.preset-root" } } end
+        if node.id == presets.ROOT then return { caption = { "label.preset-root" } } end
         local controller = storage.controllers[player.index]
         local shown = presets.shown(controller, node)
-        if node.children then return { tooltip = { "tooltip.preset-folder" }, grey = not shown } end
-        local selected = node == presets.selected(controller)
-        return {
-            tooltip = { "tooltip.preset-manager-" .. (selected and "selected" or shown and "select" or "hidden") },
-            grey = not shown,
-        }
+        return { tooltip = not shown and not node.children and { "tooltip.preset-manager-hidden" } or nil, grey = not shown }
     end,
     toggles = { {
         name = "visible",
@@ -35,8 +30,7 @@ local win = tree_window.of {
         show = function(controller, node)
             if node.id == presets.ROOT then return nil, "" end
             local can = node.hidden or presets.can_hide(controller, node.id)
-            return not node.hidden, { not can and "tooltip.preset-hide-last" or node.children and "tooltip.preset-folder-visible"
-                or node.hidden and "tooltip.preset-show" or "tooltip.preset-hide" }, can
+            return not node.hidden, { can and "tooltip.preset-show" or "tooltip.preset-hide-last" }, can
         end,
     } },
     buttons = {

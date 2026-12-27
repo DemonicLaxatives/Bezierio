@@ -149,8 +149,7 @@ step("layer settings window: locks the main window, OK keeps, Cancel and Esc rev
   dev("click", P, "add_layer_above")
   check(layers()[top + 1] and player.gui.screen.bezierio_layer_window, "a new layer opens its settings")
   local empty = el(player, "layer_type")
-  check(empty.elem_tooltip == nil and type(empty.tooltip) == "table" and empty.tooltip[1] == "tooltip.layer-type",
-    "nothing picked yet: the picker says what it's for")
+  check(empty.elem_value == nil and empty.elem_tooltip == nil, "nothing picked yet")
   dev("click", P, "layer_cancel")
   check(layers()[top + 1] == nil and not el(player, "layer_select_" .. (top + 1)), "Cancel removes the new layer")
 end)
