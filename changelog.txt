@@ -16,6 +16,8 @@ Date: 00.00.0000
     - Map setting Spread undo (on by default): turn it off if another mod that changes undo or redo clashes with it.
   Changes:
     - A drawing stays on the surface it was drawn on. Going to another surface lets go of it.
+    - The built-in presets are in a folder, Built-in. New players start with just that, without the empty Default preset. Everyone else gets it beside the presets they have, which stay as they are.
+    - Up to 200 presets, instead of 50. The ones in the Built-in folder don't count.
     - Editing a preset changes every drawing that uses it, and a preset another drawing uses can't be deleted.
     - Hiding the selected preset in the preset manager no longer switches to another one.
     - Load from generated blueprint makes a new drawing instead of replacing the curve.

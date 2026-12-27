@@ -388,7 +388,7 @@ function lib.from_data(controller, data, surface, make_layer)
         nodes[i] = node
     end
     if not nodes[1] then return nil, "not-drawings" end
-    if #controller.presets + #added > presets_lib.MAX_PRESETS then return nil, "too-many" end
+    if #added > presets_lib.room(controller) then return nil, "too-many" end
 
     for _, preset in ipairs(added) do presets_lib.add(controller, preset) end
     local folder, ids = lib.folder(controller), {}

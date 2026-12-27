@@ -10,6 +10,9 @@
 --- or move that leaves none shown shows the selected one. Export data leaves
 --- `hidden` out (it's about the list, not the preset), so imports are shown.
 ---
+--- What a player adds (new, copied, imported) doesn't go in the folder of built-in
+--- presets, but in the root (tree.lua, closed): only dragging puts it in there.
+---
 --- Export strings hold the layers as plain data: per layer the item, quality,
 --- offset and the type's own settings (not derived values like size or wire reach,
 --- which come from the prototypes when importing). Import rebuilds every layer the
@@ -29,7 +32,8 @@ lib.TREE_FORMAT = "bezierio-presets"
 lib.TREE_VERSION = 1
 --- Folders in folders an import may have.
 lib.MAX_DEPTH = 100
-lib.MAX_PRESETS = 50
+--- A player's own presets, at most: those in the built-in folder don't count (lib.room).
+lib.MAX_PRESETS = 200
 --- Layers further out than this are dropped on import.
 lib.MAX_LAYER = 50
 
@@ -62,9 +66,18 @@ lib.unique_name = tree_lib.unique_name
 lib.ROOT = tree_lib.ROOT
 
 --- The operations of the presets' tree.
-local tree = tree_lib.of { nodes = "preset_nodes", next = "next_preset_node", mark = "preset_node", new_folder = function() return {} end }
+local tree = tree_lib.of { nodes = "preset_nodes", next = "next_preset_node", mark = "preset_node", closed = "builtin_folder", new_folder = function() return {} end }
 lib.each, lib.count, lib.mark, lib.rename = tree.each, tree.count, tree.mark, tree.rename
 lib.toggle_collapsed, lib.new_folder = tree.toggle_collapsed, tree.new_folder
+
+--- How many more presets fit under the limit (negative: over it). The built-in
+--- folder's are left out: updates add to it, which mustn't use up a player's places.
+--- @param controller Controller
+--- @return integer
+function lib.room(controller)
+    local folder = controller.builtin_folder
+    return lib.MAX_PRESETS - #controller.presets + (folder and tree.count(controller, folder) or 0)
+end
 
 --- Whether a preset is shown in the drop-down: neither it nor a folder it's in is hidden.
 --- @param controller Controller
@@ -148,7 +161,7 @@ end
 --- @param controller Controller
 --- @return boolean added  # false when the list is full
 function lib.new(controller)
-    if #controller.presets >= lib.MAX_PRESETS then return false end
+    if lib.room(controller) <= 0 then return false end
     local preset = { name = "Preset", layers = { [0] = registry.new_empty(0) } }
     lib.add(controller, preset)
     sync(controller, preset)
@@ -161,12 +174,18 @@ end
 --- @param id integer
 --- @return boolean
 function lib.can_hide(controller, id)
-    local node = controller.preset_nodes[id]
-    if not node or node.hidden or id == lib.ROOT then return false end
-    node.hidden = true
-    local left = #lib.visible(controller)
-    node.hidden = nil
-    return left > 0
+    local nodes = controller.preset_nodes
+    if not nodes[id] or nodes[id].hidden or id == lib.ROOT then return false end
+    -- (the preset manager asks for every row: stop at the first one found)
+    local function shown_elsewhere(node)
+        if node.id == id or node.hidden then return false end
+        if not node.children then return true end
+        for _, child in ipairs(node.children) do
+            if shown_elsewhere(nodes[child]) then return true end
+        end
+        return false
+    end
+    return shown_elsewhere(nodes[lib.ROOT])
 end
 
 --- Hide a preset or a folder from the drop-down, or show it again.
@@ -201,7 +220,7 @@ end
 --- @param id integer
 --- @return integer|nil id  # nil when they don't fit in the list
 function lib.copy(controller, id)
-    if #controller.presets + tree.count(controller, id) > lib.MAX_PRESETS then return nil end
+    if tree.count(controller, id) > lib.room(controller) then return nil end
     local copy = tree.copy(controller, id, function(preset)
         return { name = lib.unique_name(controller.presets, preset.name), layers = copy_layers(preset.layers) }
     end)
@@ -376,7 +395,7 @@ function lib.import_data(controller, data, make_layer)
     else
         data = { data or false }
     end
-    local names, seen, last = {}, {}, nil
+    local names, seen, room, last = {}, {}, lib.room(controller), nil
     for i, preset in ipairs(controller.presets) do names[i] = preset end
     --- @return table|nil node
     local function node_of(entry, depth)
@@ -387,7 +406,7 @@ function lib.import_data(controller, data, make_layer)
             local name = tree_lib.clean_name(type(entry.name) == "string" and entry.name or "")
             return { name = name ~= "" and name or "Imported", children = children }
         end
-        if #names >= lib.MAX_PRESETS then
+        if result.imported >= room then
             result.full = true
             return nil
         end
@@ -454,6 +473,19 @@ function lib.builtin()
         if preset then out[#out + 1] = preset end
     end
     return out
+end
+
+--- Add the built-in presets, in a folder of their own; the selection stays.
+--- @param controller Controller
+function lib.add_builtin(controller)
+    local root = controller.preset_nodes[lib.ROOT]
+    local folder = { name = tree.free_name(controller, root, "Built-in"), children = {} }
+    controller.builtin_folder = tree.insert(controller, folder, root)
+    for _, preset in ipairs(lib.builtin()) do
+        preset.name = lib.unique_name(controller.presets, preset.name)
+        tree.insert(controller, preset, folder)
+        sync(controller)
+    end
 end
 
 --- Add the presets of an export string (encoded, or plain JSON).

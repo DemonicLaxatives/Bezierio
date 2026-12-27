@@ -22,6 +22,7 @@ lib.ROOT = 1
 --- @field next string      # controller[next]: the next id
 --- @field mark string      # controller.ui[mark]: the marked row (nil: ROOT)
 --- @field new_folder fun(): table  # a folder's own fields, without children
+--- @field closed string|nil  # controller[closed]: a folder that new nodes and copies don't go in, but in the root
 
 --- @param list integer[]
 --- @param id integer
@@ -116,14 +117,29 @@ function lib.of(fields)
         return n
     end
 
-    --- The folder new nodes go in: the marked one, or the marked leaf's.
+    --- Where a new node meant for a folder goes: there, or in the root if that's the
+    --- closed folder, or in it.
+    --- @param controller Controller
+    --- @param folder table
+    --- @return table folder
+    local function open_folder(controller, folder)
+        local closed = fields.closed and controller[fields.closed]
+        local above = folder --[[@as table|nil]]
+        while closed and above do
+            if above.id == closed then return controller[NODES][lib.ROOT] end
+            above = tree.parent(controller, above)
+        end
+        return folder
+    end
+
+    --- The folder new nodes go in: the marked one, or the marked leaf's (open_folder).
     --- @param controller Controller
     --- @return table folder
     function tree.folder(controller)
         local nodes = controller[NODES]
         local node = nodes[controller.ui[MARK] or lib.ROOT]
-        if node and not node.children then return tree.parent(controller, node) --[[@as table]] end
-        return node or nodes[lib.ROOT]
+        if node and not node.children then return open_folder(controller, tree.parent(controller, node) --[[@as table]]) end
+        return open_folder(controller, node or nodes[lib.ROOT])
     end
 
     --- A name no other node in the folder has.
@@ -235,7 +251,8 @@ function lib.of(fields)
         return folder ~= from or place ~= at
     end
 
-    --- Copy a node, with everything in it, right after it.
+    --- Copy a node, with everything in it, right after it (one in the closed folder:
+    --- to the end of the root).
     --- @param controller Controller
     --- @param id integer
     --- @param copy_leaf fun(leaf: table): table
@@ -253,8 +270,9 @@ function lib.of(fields)
             return copy
         end
         local copy = copy_of(nodes[id])
-        copy.name = tree.free_name(controller, folder, copy.name)
-        return tree.insert(controller, copy, folder, index_of(folder.children, id) + 1)
+        local to = open_folder(controller, folder)
+        copy.name = tree.free_name(controller, to, copy.name)
+        return tree.insert(controller, copy, to, to == folder and index_of(folder.children, id) + 1 or nil)
     end
 
     --- Delete a node and everything in it (not the root). The marked row, if it was

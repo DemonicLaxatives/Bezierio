@@ -237,6 +237,7 @@ storage.controllers[player_index]
               the presets of preset_nodes, in the tree's order (presets.lua: sync)
     preset_nodes  {[id] = Folder | Preset} (1: the root folder), next_preset_node
               folder:  {id, name, parent, children = {ids}, hidden, collapsed}
+    builtin_folder  the id of the folder of built-in presets this player was given (nil: not yet)
     view      colours (names from palette.NAMED), curve_width, preview_opacity
     settings  the player's other settings, only where changed (state.SETTING_DEFAULTS)
     redraw_points   the point markers need redrawing
@@ -1146,6 +1147,21 @@ unique across all of them):
   a preset's data or `{name, children}`. `presets.import_data` takes either: what
   can't be read, or doesn't fit under `MAX_PRESETS`, is left out.
 
+  **Built-in presets** (`scripts/builtin_presets.lua`, export strings) are in a
+  folder, `Built-in` (`presets.add_builtin`). It's all a new player has: there's a
+  `Default` only if none can be read. Players from before it get it beside their own
+  presets, on the next configuration change (`state.on_configuration_changed`), names
+  already taken numbered. `controller.builtin_folder` remembers that they had it, so
+  it doesn't come back once deleted. What's in it doesn't count towards `MAX_PRESETS`
+  (`presets.room`). What a player adds while a row in it is marked (new, copied,
+  imported, a folder) goes in the root instead (`tree.lua`, `closed`); only dragging
+  puts something in there.
+
+  Presets showing what a release brings go in it too, in
+  `release showcase/vX.Y.Z` (CLAUDE.md). There are none yet. The first ones need
+  code: `builtin_presets.lua` is a flat list, and players who have the folder aren't
+  given what's added to it later.
+
   Its blueprint book buttons (`preset_book.lua`) put the shown presets in the marked
   row in a blueprint book in the cursor, folders as books in it, and add the presets
   a held book or single blueprint carries. Each preset's blueprint is a slice: the
@@ -1321,7 +1337,7 @@ parallel on 24 threads):
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
 | `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
 | `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses, arcs, rectangles and polygons (corners hit, rounded corners turning smoothly), spirals and waves; snapping of partly used handles; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam; the new shapes plan. |
-| `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, the presets of schema 11 in a tree, current data untouched, newer data reset. |
+| `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, the presets of schema 11 in a tree, the built-in presets given once, current data untouched, newer data reset. |
 
 `helpers.plan` is the only place the tests touch the planner API.
 

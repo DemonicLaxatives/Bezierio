@@ -57,6 +57,34 @@ local function outline(ctl, at)
     return table.concat(out, ",")
 end
 
+-- What a player adds stays out of the folder of built-in presets, and folders in it
+do
+    local c = list("Mine", "Wall", "Rail")
+    local root = c.preset_nodes[presets.ROOT]
+    c.builtin_folder = presets.new_folder(c)
+    presets.rename(c, c.builtin_folder, "Built-in")
+    presets.place(c, id(c, "Wall"), c.builtin_folder, true)
+    c.ui.preset_node = root.id
+    local inner = presets.new_folder(c)
+    presets.rename(c, inner, "Inner")
+    presets.place(c, inner, c.builtin_folder, true)
+    presets.place(c, id(c, "Rail"), inner, true)
+    local builtin = "Mine,Built-in[Wall,Inner[Rail]]"
+    check(outline(c) == builtin, "dragged in: " .. outline(c))
+    presets.select(c, 2)
+    check(presets.new(c) and outline(c) == builtin .. ",Preset", "a new one, a built-in one marked: " .. outline(c))
+    presets.select(c, 3)
+    check(presets.duplicate(c) and outline(c) == builtin .. ",Preset,Rail 2" and presets.selected(c).name == "Rail 2", "a copy: " .. outline(c))
+    presets.mark(c, c.builtin_folder)
+    presets.new_folder(c)
+    check(outline(c) == builtin .. ",Preset,Rail 2,Folder[]", "a folder: " .. outline(c))
+    presets.mark(c, inner)
+    presets.import_data(c, { format = "bezierio-preset", version = 1, name = "Got", layers = {} }, make_layer)
+    check(outline(c) == builtin .. ",Preset,Rail 2,Folder[],Got", "an import: " .. outline(c))
+    presets.copy(c, inner)
+    check(outline(c) == builtin .. ",Preset,Rail 2,Folder[],Got,Inner[Rail 3]", "a folder's copy: " .. outline(c))
+end
+
 -- duplicate / rename / select / delete
 local c = list("Default")
 check(presets.duplicate(c) and #c.presets == 2 and c.ui.preset_index == 2 and c.presets[2].name == "Default 2", "copy selected, named uniquely")
@@ -72,6 +100,24 @@ check(not presets.delete(c, c.presets[1].id), "the last preset stays")
 c = list("Default")
 for _ = 1, presets.MAX_PRESETS + 3 do presets.duplicate(c) end
 check(#c.presets == presets.MAX_PRESETS and not presets.new(c), "list capped")
+
+-- The built-in folder's presets don't count towards the limit
+do
+    local one = { format = "bezierio-preset", version = 1, name = "Got", layers = {} }
+    c.builtin_folder = presets.new_folder(c)
+    presets.place(c, c.presets[1].id, c.builtin_folder, true)
+    presets.place(c, c.presets[1].id, c.builtin_folder, true)
+    check(presets.room(c) == 2, "two built-in: room for two more, not " .. presets.room(c))
+    check(presets.copy(c, c.builtin_folder) and presets.room(c) == 0, "a copy of them counts")
+    check(not presets.new(c) and not presets.copy(c, c.presets[1].id) and presets.import_data(c, one, make_layer).full, "then it's full")
+    check(presets.delete(c, c.preset_nodes[c.builtin_folder].children[1]) and presets.room(c) == 0, "a built-in one deleted: no room gained")
+    check(presets.delete(c, c.presets[#c.presets].id) and presets.room(c) == 1, "another deleted: room for one")
+    local two = { format = "bezierio-presets", version = 1, nodes = { one, one } }
+    local got = presets.import_data(c, two, make_layer)
+    check(got.imported == 1 and got.full and presets.room(c) == 0, "an import fills what's left")
+    presets.delete(c, c.builtin_folder)
+    check(presets.room(c) == 0 and not presets.new(c), "the built-in folder deleted: no room gained")
+end
 
 -- the preset manager: reorder, copy in place, hide, delete
 c = list("A", "B", "C", "D")

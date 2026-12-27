@@ -44,6 +44,9 @@ local function verify(when)
   check(d and d.surface == game.surfaces[1] and d.preset.name == "Default", "on the first surface (there is no player), with its preset")
   check(d and d.work and d.work.draw, "its work made anew")
   check(c and c.preset_nodes and c.preset_nodes[2] and c.preset_nodes[2].name == "Default" and c.presets[1].id == 2, "the preset in a tree")
+  local builtin = c and c.preset_nodes[c.builtin_folder]
+  check(builtin and builtin.name == "Built-in" and #builtin.children == 3 and #c.preset_nodes[1].children == 2 and c.ui.preset_index == 1,
+    "the built-in presets in a folder beside it")
   check(s.rebuild_needed == nil, "rebuilt")
   if #problems == 0 then
     log("MIGRATION PASS (" .. when .. ")")

@@ -73,6 +73,7 @@ local lib = {}
 --- @field presets Preset[]             # all of them, in the tree's order (presets.lua keeps it so)
 --- @field preset_nodes table<integer, PresetNode>  # ... and with their folders, by id
 --- @field next_preset_node integer
+--- @field builtin_folder integer|nil    # the folder of built-in presets they were given (nil: not yet; its node is gone once deleted)
 --- @field view ViewSettings             # how this player's drawings look
 --- @field redraw_points boolean|nil       # the point markers changed
 --- @field work Work
@@ -97,28 +98,34 @@ function lib.new_work()
     return { builds = {}, build = nil }
 end
 
---- New players get the built-in presets after "Default" (the test mod turns
---- this off: its scenarios count presets).
+--- Every player gets the built-in presets, once (the test mod turns this off: its
+--- scenarios count presets).
 lib.with_builtin_presets = true
+
+--- Give a player the folder of built-in presets, unless they had it before (they may
+--- have deleted it).
+--- @param controller Controller
+local function give_builtin_presets(controller)
+    -- (in the game only: reading them needs the game's helpers and prototypes)
+    if not lib.with_builtin_presets or controller.builtin_folder or not (helpers and helpers.decode_string and prototypes) then return end
+    presets_lib.add_builtin(controller)
+end
 
 --- @return Controller
 function lib.new_controller()
-    local presets = { { name = "Default", layers = { [0] = registry.new_empty(0) } } }
-    -- (in the game only: reading them needs the game's helpers and prototypes)
-    if lib.with_builtin_presets and helpers and helpers.decode_string and prototypes then
-        for _, preset in ipairs(presets_lib.builtin()) do
-            preset.name = presets_lib.unique_name(presets, preset.name)
-            presets[#presets + 1] = preset
-        end
-    end
     local controller = {
         ui = { preset_index = 1, selected_point = nil, selected_layer = 0 },
         view = lib.default_view(),
-        presets = presets,
-        draft = drawings.new(presets[1]),
+        presets = {},
         work = lib.new_work(),
     }
     presets_lib.init(controller)
+    give_builtin_presets(controller)
+    -- (there's always a preset: none built in, or none that could be read)
+    if not controller.presets[1] then
+        presets_lib.add(controller, { name = "Default", layers = { [0] = registry.new_empty(0) } })
+    end
+    controller.draft = drawings.new(controller.presets[1])
     drawings.init(controller)
     return controller
 end
@@ -242,7 +249,7 @@ end
 --- Mods, prototypes, startup settings or migrations changed
 --- (script.on_configuration_changed). Rebuild everything derived: running jobs
 --- refer to plans for prototypes that may be gone, and drawings may be stale. Fill
---- in settings added since the data was saved.
+--- in settings, and the built-in presets, added since the data was saved.
 function lib.on_configuration_changed()
     storage.rebuild_needed = nil
     if storage.schema_version ~= lib.SCHEMA_VERSION then
@@ -255,6 +262,7 @@ function lib.on_configuration_changed()
     storage.item_filter = nil -- (kept in storage before schema 9; now derived on use)
     for _, controller in pairs(storage.controllers) do
         for _, preset in pairs(controller.presets) do lib.refresh_layers(preset.layers) end
+        give_builtin_presets(controller)
         local book = controller.work and controller.work.book
         if book and book.items and book.items.valid then book.items.destroy() end -- (blueprints made for it)
         controller.work = lib.new_work()

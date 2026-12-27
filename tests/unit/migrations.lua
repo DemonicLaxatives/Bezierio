@@ -5,6 +5,7 @@
 --   lua5.4 tests/unit/migrations.lua
 local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/unit/helpers.lua")
 local state = require("scripts.state")
+local registry = require("scripts.layers.registry")
 
 local failures, checks = 0, 0
 local function check(cond, msg)
@@ -179,6 +180,47 @@ do
     check(c.ui.preset_index == 2 and c.presets[2].hidden and c.ui.manager_rename == nil, "11 -> 12: the selected one hidden, still selected")
     require("scripts.presets").new(c)
     check(#c.presets == 4 and c.preset_nodes[5] == c.presets[4], "11 -> 12: and another added")
+end
+
+-- The built-in presets, in a folder: all a new player gets; beside their own for a
+-- player from before it, once
+do
+    local presets = require("scripts.presets")
+    local builtin = presets.builtin
+    -- (reading the real ones needs the game: tests/run.sh layers, tests/migrate-save.sh)
+    presets.builtin = function()
+        return { { name = "wall", layers = { [0] = registry.new_empty(0) } }, { name = "rail", layers = { [0] = registry.new_empty(0) } } }
+    end
+    local function outline(c, id)
+        local out = {}
+        for i, child in ipairs(c.preset_nodes[id or 1].children) do
+            local node = c.preset_nodes[child]
+            out[i] = node.name .. (node.children and "[" .. outline(c, child) .. "]" or "")
+        end
+        return table.concat(out, ",")
+    end
+    storage = {}
+    state.init()
+    local old = state.new_controller()
+    old.presets[2] = { name = "wall", layers = { [0] = registry.new_empty(0) } }
+    old.ui.preset_index = 2
+    storage.controllers[1] = flat_presets(old)
+    storage.schema_version = 11
+    _G.helpers = { decode_string = function() end }
+    load_save()
+    check(outline(old) == "Default,wall,Built-in[wall 2,rail]" and old.ui.preset_index == 2 and #old.presets == 4, "built-in presets beside a player's own: " .. outline(old))
+    state.on_configuration_changed()
+    check(outline(old) == "Default,wall,Built-in[wall 2,rail]", "given once: " .. outline(old))
+    presets.delete(old, old.builtin_folder)
+    state.on_configuration_changed()
+    check(outline(old) == "Default,wall", "deleted, they stay deleted: " .. outline(old))
+
+    local new = state.new_controller()
+    check(outline(new) == "Built-in[wall,rail]" and new.draft.preset == new.presets[1] and new.presets[1].name == "wall", "a new player: just the folder: " .. outline(new))
+    presets.builtin = function() return {} end
+    new = state.new_controller()
+    check(#new.presets == 1 and new.draft.preset.name == "Default", "none could be read: a preset all the same")
+    presets.builtin, _G.helpers = builtin, nil
 end
 
 -- New game: on_init, then the game runs every migration file. Nothing may change.

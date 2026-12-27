@@ -46,7 +46,7 @@ local win = tree_window.of {
     },
     usable = function(controller, node)
         local id, movable = node.id --[[@as integer]], node.id ~= presets.ROOT
-        local count, left = presets.count(controller, id), presets.MAX_PRESETS - #controller.presets
+        local count, left = presets.count(controller, id), presets.room(controller)
         local kept = movable and drawings.keeps_preset(controller, id)
         return {
             preset_manager_new = left > 0,

@@ -58,7 +58,7 @@ Quality items can be selected, and are used in the build.
 
 ## How do I save and share layers?
 
-The preset bar above the layers saves and switches layer stacks. Drawings that use the same preset all change with it.
+The preset bar above the layers saves and switches layer stacks. The ready-made ones are in a folder named **Built-in**. Drawings that use the same preset all change with it.
 
 Its list button opens the **preset manager**, with folders like the drawing manager's, to rename and hide presets, and to share a whole collection as a string or a blueprint book. Single presets can be shared as strings or plain JSON.
 

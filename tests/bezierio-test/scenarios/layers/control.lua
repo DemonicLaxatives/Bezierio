@@ -238,9 +238,12 @@ step("no switching presets while a layer's settings are open", function(player)
   check(#controller().presets == 1, "the copy deleted again")
 end, "idle")
 
-step("built-in presets, as new players get them", function(player)
-  dev("add_builtin_presets", P)
+step("built-in presets, as players get them", function(player)
+  dev("add_builtin_presets", P, true)
   local list = controller().presets
+  local folder = controller().preset_nodes[controller().builtin_folder]
+  check(folder.name == "Built-in" and folder.parent == 1 and #folder.children == 3 and controller().ui.preset_index == 1,
+    "in a folder of their own, Default still selected")
   check(#list == 4 and list[2].name == "early-game wall" and list[3].name == "mid-game wall" and list[4].name == "railway",
     "after Default: " .. (list[2] and list[2].name or "?") .. ", " .. (list[3] and list[3].name or "?") .. ", " .. (list[4] and list[4].name or "?"))
   local mid = list[3].layers
@@ -253,6 +256,11 @@ step("built-in presets, as new players get them", function(player)
     dev("click", P, "preset_delete")
   end
   check(#controller().presets == 1, "deleted again")
+  dev("click", P, "preset_manager_button")
+  dev("click", P, "preset_manager_label_" .. folder.id)
+  dev("click", P, "preset_manager_delete")
+  check(#controller().preset_nodes[1].children == 1, "and their folder")
+  dev("click", P, "preset_manager_button")
 end)
 
 step("pin: other GUIs don't close the window", function(player)

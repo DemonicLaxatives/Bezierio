@@ -19,8 +19,9 @@ local rails = require("scripts.build.rails")
 local widgets = require("scripts.widgets")
 local undo = require("scripts.build.undo")
 
--- (the scenarios count presets: test players start with "Default" only)
-state.with_builtin_presets = false
+-- (the scenarios count presets: test players start with "Default" only; the
+-- migration fixture checks that an old save's players get the built-in ones)
+state.with_builtin_presets = script.active_mods["bezierio-migration-fixture"] ~= nil
 
 --- @param player_index integer
 --- @param path string[]|LuaGuiElement  # element names, starting from player.gui
@@ -130,9 +131,14 @@ remote.add_interface("bezierio-dev", {
     rail_cover = function(name, direction)
         return rails.cover_cells(name, direction)
     end,
-    --- Add the built-in presets to this player's, as a new player gets them.
-    add_builtin_presets = function(player_index)
-        for _, preset in ipairs(presets.builtin()) do presets.add(state.get(player_index), preset) end
+    --- Add the built-in presets to this player's: in their folder, as players get
+    --- them, or side by side in the marked one.
+    add_builtin_presets = function(player_index, in_folder)
+        if in_folder then
+            presets.add_builtin(state.get(player_index))
+        else
+            for _, preset in ipairs(presets.builtin()) do presets.add(state.get(player_index), preset) end
+        end
         local player = game.get_player(player_index)
         if player then interactions["preset"].refresh(player) end
     end,

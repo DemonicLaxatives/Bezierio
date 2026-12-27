@@ -1,4 +1,4 @@
---- The presets every new player starts with, after "Default": export strings
+--- The presets every player gets, in the folder "Built-in": export strings
 --- (as the preset bar's export button makes them), imported like the import
 --- button does, so items a game doesn't have leave their layers empty. Made in
 --- the game and pasted here; the source files are kept out of the repository.
