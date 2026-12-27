@@ -475,7 +475,7 @@ step("freehand: the pencil draws", function(player)
   dev("stroke", P, dense, false, true)
   pts = controller().curve.handles.freehand
   check(#pts == 3 and pts[2].x == 10 and pts[3].y == 10, "an alt-select stroke adds to the end")
-  local trail = controller().ui.trail
+  local trail = controller().nodes[controller().ui.drawing].trail
   check(trail and #trail.strokes == 2, "both strokes kept")
   local kept = trail.strokes[2]
   check(#kept == 21 and kept[#kept].y == 10, "kept thinned to half a tile, its end kept: " .. #kept)
@@ -515,7 +515,7 @@ step("freehand: strokes hidden by the setting", function(player)
 end, "idle")
 
 step("freehand: strokes dropped once the points change", function(player)
-  check(trail_lines() == 0 and not controller().ui.trail, "the points changed: the strokes no longer shown, nor kept")
+  check(trail_lines() == 0 and not controller().nodes[controller().ui.drawing].trail, "the points changed: the strokes no longer shown, nor kept")
   dev("select", P, "curve_kind", 1)
   check(player.cursor_stack.name == "bezierio-pencil", "back to the curve: still the pencil")
   check(el(player, "pointer_button").sprite == "item/bezierio-pencil", "and on the button")

@@ -34,6 +34,7 @@ for index, controller in pairs(storage.controllers or {}) do
   local drawing = {
     name = "", draw = ui.draw_curve == true, preview = ui.preview_build == true,
     curve = controller.curve, preset = controller.presets[ui.preset_index], revision = 1,
+    trail = ui.trail, -- (the Freehand strokes kept on show)
   }
   local root = { id = 1, name = "", draw = true, preview = true, children = {} }
   controller.nodes, controller.next_node, controller.queue = { [1] = root }, 2, {}
@@ -48,7 +49,7 @@ for index, controller in pairs(storage.controllers or {}) do
     controller.draft = drawing
   end
   controller.curve, controller.revision, controller.changed_tick, controller.redraw = nil, nil, nil, nil
-  ui.draw_curve, ui.preview_build = nil, nil
+  ui.draw_curve, ui.preview_build, ui.trail = nil, nil, nil
 end
 storage.schema_version = 11
 storage.rebuild_needed = true

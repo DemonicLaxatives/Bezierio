@@ -398,8 +398,8 @@ function lib.on_stroke_end(e)
     extend(e, stroke_of(e, ui))
     local points = end_stroke(ui) --[[@as Vector[] ]]
     if #points < 2 then return end
-    local curve, append = state.curve(player.index), e.selection_mode == defines.selection_mode.alt_select
-    local strokes = append and draw.live_trail(ui, curve) or {}
+    local d, append = state.drawing(player.index), e.selection_mode == defines.selection_mode.alt_select
+    local curve, strokes = d.curve, append and draw.live_trail(d) or {}
     -- (kept thinned to the curve's segment length: the trail is redrawn whole, in one tick)
     local thin = { points[1] }
     for i = 2, #points do
@@ -409,7 +409,7 @@ function lib.on_stroke_end(e)
     curve_lib.set_stroke(curve, points, append)
     local for_points = {}
     for i, p in ipairs(curve_lib.active(curve)) do for_points[i] = { x = p.x, y = p.y } end
-    ui.trail = { strokes = strokes, for_points = for_points }
+    d.trail = { strokes = strokes, for_points = for_points }
     ui.selected_point = nil
     state.request_point_redraw(player.index)
     curve_control.points_changed(player)

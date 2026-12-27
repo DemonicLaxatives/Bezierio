@@ -726,4 +726,143 @@ step("... no handle left", function()
   check(dev("storage").sprites[P].mover == nil and not dev("widget", P, "handle"), "nothing drawn")
 end)
 
+-- Moves cut short, and what several drawings share ------------------------------------
+
+step("the window closed while the handle is dragged", function(player)
+  dev("click", P, "drawing_new")
+  dev("select", P, "curve_kind", 1)
+  line(-20, 60, 20, 60)
+  storage.a = ui().drawing
+  storage.x = node(storage.a).curve.points[1].x
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_move")
+end, 2)
+
+step("... the rest of the drag does nothing", function(player)
+  for _, last in ipairs({ "change and Esc", "release" }) do
+    if not ui().mover then
+      flow.open_window(player)
+      dev("click", P, "layer_ok")
+      dev("click", P, "drawing_manager_button")
+      dev("click", P, "drawing_label_1")
+      dev("click", P, "drawing_move")
+    end
+    local at = dev("widget", P, "handle")
+    dev("pointer", P, at)
+    dev("stroke", P, { at, { x = at.x + 4, y = at.y }, { x = at.x + 6, y = at.y } }, nil, nil, "lost")
+    check(ui().mover.by.x == 4, "dragged")
+    dev("click", P, "main_close_button")
+    check(not ui().mover and not ui().grab, "closed: the handle let go of")
+    if last == "release" then
+      dev("stroke", P, { at, { x = at.x + 8, y = at.y } }, true)
+    else
+      dev("stroke", P, { at, { x = at.x + 7, y = at.y }, { x = at.x + 8, y = at.y } }, nil, nil, true)
+    end
+    check(node(storage.a).curve.points[1].x == storage.x and #node(storage.a).curve.points == 2, last .. ": nothing moved")
+  end
+  flow.open_window(player)
+  dev("click", P, "layer_ok")
+  dev("click", P, "drawing_manager_button")
+  dev("click", P, "drawing_label_" .. storage.a)
+  dev("click", P, "drawing_delete")
+end, "idle")
+
+-- (its sides are whole numbers of tiles: rounding decides whether each gets one sample more)
+step("a rectangle, only its curve shown", function(player)
+  dev("click", P, "drawing_new")
+  dev("select", P, "curve_kind", 5)
+  if el(player, "preview_build").toggled then dev("click", P, "preview_build") end
+  dev("pointer", P, { x = 0.02734375, y = 0 })
+  dev("pointer", P, { x = 10.02734375, y = 13 })
+  storage.a = ui().drawing
+end, "idle")
+
+step("... moved unselected", function(player)
+  storage.samples = #node(storage.a).work.plan.points
+  let_go()
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_move")
+end, "idle")
+
+step("... by the handle", function(player)
+  check(node(storage.a).work.plan == nil, "its plan dropped")
+  local at = dev("widget", P, "handle")
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x + 4, y = at.y } }, true)
+  dev("pointer_remove", P, { x = 90, y = 90 })
+end, "idle")
+
+step("... then selected", function() dev("click", P, "drawing_label_" .. storage.a) end, "idle")
+
+step("... and tilted", function()
+  local count = #node(storage.a).work.plan.points
+  check(count ~= storage.samples, "sampled differently there (or this tests nothing): " .. count)
+  dev("set_value", P, "param_tilt_slider", 10)
+end, "idle")
+
+step("... its lines are on its samples", function()
+  local work, last = node(storage.a).work, 0
+  for _, i in pairs(work.draw.curve_to) do last = math.max(last, i) end
+  check(last == #work.plan.points, "the last line ends at the last sample: " .. last .. " of " .. #work.plan.points)
+  dev("click", P, "drawing_delete")
+  -- each Freehand drawing keeps its stroke
+  dev("click", P, "drawing_new")
+  dev("select", P, "curve_kind", 9)
+  dev("pointer", P, { x = -40, y = 60 })
+  dev("stroke", P, { { x = -40, y = 60 }, { x = -20, y = 70 }, { x = 0, y = 60 } })
+  storage.a = ui().drawing
+  let_go()
+  dev("pointer", P, { x = 20, y = 60 })
+  dev("stroke", P, { { x = 20, y = 60 }, { x = 40, y = 70 }, { x = 60, y = 60 } })
+  storage.b = ui().drawing
+end, "idle")
+
+--- The selected drawing's kept strokes, drawn (orange: draw.TRAIL).
+local function strokes_drawn()
+  local n = 0
+  for _, o in pairs(dev("storage").sprites[P].control_points) do
+    local c = o.valid and o.type == "line" and o.color
+    if c and c.r == 1 and c.g == 0.5 and c.b == 0 then n = n + 1 end
+  end
+  return n
+end
+
+step("two Freehand drawings", function()
+  check(strokes_drawn() > 0, "the second's stroke shown")
+  dev("click", P, "drawing_label_" .. storage.a)
+end, "idle")
+
+step("... the first's stroke is still there", function()
+  check(strokes_drawn() > 0, "shown")
+  dev("click", P, "drawing_label_" .. storage.b)
+end, "idle")
+
+step("... and the second's", function()
+  check(strokes_drawn() > 0, "shown")
+  dev("click", P, "drawing_delete")
+  dev("click", P, "drawing_label_" .. storage.a)
+  dev("click", P, "drawing_delete")
+  -- a book of drawings with one preset
+  dev("click", P, "preset_new")
+  dev("click", P, "layer_select_0")
+  dev("set_elem", P, "layer_type", { name = "stone-wall", quality = "normal" })
+  dev("click", P, "layer_ok")
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_new")
+  dev("select", P, "curve_kind", 1)
+  for i = 1, 3 do
+    line(-20, 50 + 10 * i, 20, 50 + 10 * i)
+    let_go()
+  end
+  dev("click", P, "drawing_label_1")
+  dev("click", P, "drawing_book_export")
+end, "idle")
+
+step("a book of drawings, its preset imported once", function(player)
+  check(player.cursor_stack.is_blueprint_book and #node(1).children == 3, "three drawings in the book")
+  local count = #controller().presets
+  dev("click", P, "preset_import")
+  check(#controller().presets == count + 1, "one preset added: " .. #controller().presets - count)
+end, "idle")
+
 flow.run("drawings")

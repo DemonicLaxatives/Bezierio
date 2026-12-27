@@ -125,6 +125,7 @@ do
     local c = controller()
     local f = drawings.new_folder(c)
     local d = add(c, nil, c.presets[2])
+    d.trail = { strokes = {}, for_points = { { x = 0, y = 0 } } }
     drawings.new_folder(c)
     add(c)
     check(outline(c) == "F[D1,F[D2]]", "set up")
@@ -132,6 +133,7 @@ do
     check(outline(c) == "F[D1,F[D2]],F 2[D1,F[D2]]", "a folder copied with everything in it: " .. outline(c))
     local copied = c.nodes[c.nodes[copy].children[1]]
     check(copied.surface == THERE and copied.preset == c.presets[2] and copied.curve ~= d.curve and #copied.curve.points == 2, "on the surface given, the same preset")
+    check(copied.trail and copied.trail ~= d.trail and #copied.trail.for_points == 1, "its strokes kept with it")
     copied.curve.points[1].x = 99
     check(d.curve.points[1].x == 0, "the copy is independent")
     check(drawings.count(c) == 4 and drawings.count(c, f) == 2, "counted")

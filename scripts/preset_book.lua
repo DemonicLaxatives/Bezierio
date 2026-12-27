@@ -408,11 +408,17 @@ local function read(player, label, leaf)
     return top.children and (top.name or "") == label and top.children or { top }
 end
 
---- Add every preset the held book or blueprint carries, books in it as folders.
+--- Add every preset the held book or blueprint carries, books in it as folders; one
+--- that several blueprints carry (drawings using the same preset) only once.
 --- @param player LuaPlayer
 --- @return PresetImport  # (error preset-book-none, -no-data: nothing held, no presets in it)
 function lib.import(player)
-    local nodes, err = read(player, lib.BOOK_LABEL, function(tag) return (export_string.decode(tag.preset) or {}) --[[@as table]] end)
+    local seen = {}
+    local nodes, err = read(player, lib.BOOK_LABEL, function(tag)
+        if seen[tag.preset] then return nil end
+        seen[tag.preset] = true
+        return export_string.decode(tag.preset) or {} --[[@as table]]
+    end)
     if not nodes then return { imported = 0, missing = {}, error = "preset-book-" .. err } end
     return presets.import_data(state.get(player.index), { format = presets.TREE_FORMAT, version = presets.TREE_VERSION, nodes = nodes },
         presets.make_layer)

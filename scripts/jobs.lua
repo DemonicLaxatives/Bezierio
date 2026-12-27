@@ -95,6 +95,8 @@ local function start_move(controller, d)
         or not d.work.draw.curve_finished or not curve_lib.is_drawable(curve) then
         return false
     end
+    -- (moved without its plan, it may be sampled a little differently now: rounding. Its lines don't fit the samples then)
+    if d.work.draw.curve_samples ~= #job.points then return false end
     local to = curve_lib.similarity(job.source, curve)
     if not to then return false end
     -- (`to` is from the curve as sampled, each time, so the handles' rounding doesn't add up)

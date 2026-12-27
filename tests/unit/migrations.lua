@@ -137,6 +137,8 @@ do
     local c = storage.controllers
     c[1].curve.points = { { x = 1, y = 1 }, { x = 5, y = 1 } }
     c[1].ui.draw_curve, c[1].ui.preview_build, c[1].ui.selected_point = true, true, 2
+    local trail = { strokes = {}, for_points = {} }
+    c[1].ui.trail = trail
     -- (the spline has points, the type shown doesn't: still a drawing, or they'd be lost)
     c[2].curve.points, c[2].curve.kind = { { x = 1, y = 1 } }, "circle"
     -- (a shape just begun: only its tab has the point)
@@ -148,6 +150,7 @@ do
     check(storage.schema_version == state.SCHEMA_VERSION, "10 -> 11: at the current version")
     check(c[1].ui.drawing == 2 and c[1].nodes[1].children[1] == 2 and d.parent == 1 and c[1].next_node == 3, "10 -> 11: one drawing in the root, selected")
     check(#d.curve.points == 2 and d.draw and d.preview and d.surface == NAUVIS and c[1].ui.selected_point == 2, "10 -> 11: its curve, toggles, surface and picked point")
+    check(d.trail == trail and c[1].ui.trail == nil, "10 -> 11: the strokes drawn are the drawing's")
     check(d.preset == c[1].presets[2], "10 -> 11: it uses the preset that was selected")
     check(c[1].curve == nil and c[1].revision == nil and c[1].ui.draw_curve == nil and c[1].draft == nil, "10 -> 11: the old fields gone")
     check(d.work.plan == nil and d.queued and c[1].queue[1] == 2, "10 -> 11: planned and drawn again")

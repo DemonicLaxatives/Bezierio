@@ -87,7 +87,10 @@ end
 --- @param player LuaPlayer
 function lib.close_window(player)
     win.close_window(player)
-    state.ui(player.index).mover = nil
+    -- (as mover.stop, which can't be required here: a drag of the handle may be under way)
+    local ui = state.ui(player.index)
+    ui.mover = nil
+    if ui.grab and ui.grab.id then ui.grab = nil end
 end
 
 return lib

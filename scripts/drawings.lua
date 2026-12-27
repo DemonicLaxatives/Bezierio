@@ -60,6 +60,7 @@ lib.HIT_STEP = 2
 --- @field shift Vector|nil        # since the revision its plan belongs to it was only moved, this far (state.moved)
 --- @field queued true|nil         # in controller.queue
 --- @field box {x1: number, y1: number, x2: number, y2: number}|nil  # round its drawn curve (lib.hit; nil: not known)
+--- @field trail {strokes: Vector[][], for_points: Vector[]}|nil  # the pencil strokes drawn, kept on show while the freehand points are still for_points (draw.live_trail)
 --- @field work DrawingWork
 
 --- @class DrawProgress
@@ -68,6 +69,7 @@ lib.HIT_STEP = 2
 --- @field curve_from integer[]            # each drawn curve line (sprites.curve): the samples it joins
 --- @field curve_to integer[]
 --- @field curve_finished boolean
+--- @field curve_samples integer|nil      # ... from this many samples
 --- @field preview_tiles integer          # planned tiles drawn so far
 --- @field preview_entities integer
 --- @field preview_warnings integer
@@ -206,6 +208,7 @@ function lib.copy(controller, id, surface)
     return tree.copy(controller, id, function(from)
         local d = lib.new(from.preset)
         d.name, d.draw, d.preview, d.curve, d.surface = from.name, from.draw, from.preview, deep_copy(from.curve), surface
+        d.trail = deep_copy(from.trail)
         return d
     end)
 end

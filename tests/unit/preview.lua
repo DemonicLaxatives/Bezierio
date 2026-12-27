@@ -116,6 +116,21 @@ end
 
 c = preview(arc, { [0] = belt(0, 4) }, 100, 200)
 check(c.progress.preview_partial and c.game <= 100 and c.game + c.chart <= 200, "the limit counts the map's too: " .. c.game .. " + " .. c.chart)
+
+-- No room at all, then some: Preview off and on again draws it.
+c = preview(straight, { [0] = band(0, "wall", 1) }, 100, 0)
+check(c.progress.preview_partial and c.game == 0, "no room: nothing drawn")
+do
+    settings.global["bezierio-preview-limit"].value = 100000
+    local controller = state.get(1)
+    local d = controller.nodes[2]
+    for _, on in ipairs({ false, true }) do
+        d.preview = on
+        draw.sync_shown({ index = 1 }, controller, 2)
+    end
+    draw.step({ index = 1 }, controller, d, math.huge)
+    check(d.work.draw.preview_finished and not d.work.draw.preview_partial and d.work.draw.preview_count > 0, "Preview off and on: drawn in the room there is now")
+end
 storage = nil
 
 print(string.format("%d/%d preview checks passed", checks - failures, checks))

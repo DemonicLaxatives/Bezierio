@@ -136,7 +136,9 @@ rails, so nearly all of them take the short way.
    scales it (`curve.similarity` against the curve the samples came from: a
    slider, the move tool; a layer change is no move at all) doesn't wait: the
    job's samples are moved, and the drawn curve's lines set on them again
-   (`draw.step_move`, budgeted; each line knows the samples it joins). That's
+   (`draw.step_move`, budgeted; each line knows the samples it joins; not when
+   the curve was drawn from another number of samples, as rounding may have it
+   after a move without its plan). That's
    about 6× cheaper per line than drawing it, so the curve follows a dragged
    slider. Edits while a move runs wait for it, and then go as one. Moved
    samples are only for drawing (a scale spaces them out): once a plan is
@@ -226,7 +228,8 @@ storage.controllers[player_index]
               folder:  {id, name, parent, children = {ids}, draw, preview, collapsed}
               drawing: {id, name, parent, draw, preview, curve, preset, surface,
                         revision (bumped on curve / layer changes; changed_tick: when),
-                        redraw, queued, box, work = {revision, plan (PlannerJob), draw (progress)}}
+                        redraw, queued, box, trail (the Freehand strokes kept on show),
+                        work = {revision, plan (PlannerJob), draw (progress)}}
     draft     a drawing not in nodes yet: what the pointer starts while none is selected
     queue     ids of unselected drawings with something left to plan or draw
     presets   {{id, parent, name, layers = {[k] = Layer}, hidden}}     (layer k: … -1, 0, 1 …):
@@ -280,7 +283,7 @@ saves (an older schema) are reset by `on_configuration_changed`. `0.2.4.lua`
 white), and their rainbow into the cyclic colormap `rainbow` (`color = "cyclic"`,
 `cyclic_colormap`; `rainbow_length` becomes `cycle_length`). `0.4.0.lua` (schema
 10 -> 11) turns the one curve, its toggles, the selected preset and the player's
-surface into "Drawing 1", or into the draft when it has no points. `0.4.0b.lua`
+surface into "Drawing 1" (with its Freehand strokes), or into the draft when it has no points. `0.4.0b.lua`
 (schema 11 -> 12) puts the presets in a tree, side by side; a file of its own
 because play-test saves had run `0.4.0.lua` already. Name later ones
 after the mod version that introduces them. Names sort byte-wise, so `0.10.0.lua`
@@ -1114,6 +1117,7 @@ unique across all of them):
   something that carries a preset (such a blueprint, a book of them, a generated
   blueprint), as the manager's import button does: it runs `preset_book.import`,
   and when that finds nothing held or no preset in it, opens the import window.
+  A preset that several blueprints carry (a book of drawings) is added once.
   Export as blueprint while a book is still being made does nothing (they share
   `work.book`).
 - **Import / export** (`bezierio_string_window`): the export and import buttons of

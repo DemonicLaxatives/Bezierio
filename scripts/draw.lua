@@ -156,13 +156,12 @@ local function base_params(player, surface)
     return { surface = surface, players = { player.index }, visible = true }
 end
 
---- The strokes drawn with the pencil, while the freehand points are still the
+--- The strokes a drawing was drawn with, while its freehand points are still the
 --- ones they made (any other change to the points drops them from view).
---- @param ui InterfaceState
---- @param curve Curve
+--- @param d Drawing
 --- @return Vector[][]|nil strokes
-function lib.live_trail(ui, curve)
-    local trail = ui.trail
+function lib.live_trail(d)
+    local trail, curve = d.trail, d.curve
     if not trail or curve.kind ~= "freehand" then return nil end
     local points, kept = curve_lib.active(curve), trail.for_points
     local same = #points == #kept
@@ -170,7 +169,7 @@ function lib.live_trail(ui, curve)
         same = same and p.x == kept[i].x and p.y == kept[i].y
     end
     -- (the points changed: the strokes are done with)
-    if not same then ui.trail = nil end
+    if not same then d.trail = nil end
     return same and trail.strokes or nil
 end
 
@@ -222,7 +221,7 @@ local function draw_control_points(player, controller, d)
             add(rendering.draw_text, label)
         end
     else
-        local strokes = state.setting(player.index, "keep_stroke") and lib.live_trail(controller.ui, curve)
+        local strokes = state.setting(player.index, "keep_stroke") and lib.live_trail(d)
         if strokes then
             local trail = base_params(player, surface)
             trail.color, trail.width = lib.TRAIL.color, lib.TRAIL.width
@@ -295,9 +294,9 @@ end
 function lib.sync_shown(player, controller, id)
     if not id then return end
     drawings.each(controller, function(d)
-        local sprites = state.sprites(player.index).drawings[d.id]
-        for key, cache in pairs({ draw = "curve", preview = "preview" }) do
-            if not drawings.shown(controller, d, key) and sprites and #sprites[cache] > 0 then hide(player, d, key) end
+        -- (with nothing drawn too: a preview the limit left no room for starts over when it's shown again)
+        for _, key in ipairs({ "draw", "preview" }) do
+            if not drawings.shown(controller, d, key) then hide(player, d, key) end
         end
         state.enqueue(controller, d)
     end, id)
@@ -366,7 +365,7 @@ local function step_curve(player, view, d, points, sampling_done, budget)
     if sampling_done and progress.curve_cursor > #points and not progress.curve_finished then
         local last, p = progress.curve_last, points[#points]
         if last and p and (points[last].x ~= p.x or points[last].y ~= p.y) then draw_segment(last, #points) end
-        progress.curve_finished = true
+        progress.curve_finished, progress.curve_samples = true, #points
     end
     return used
 end
