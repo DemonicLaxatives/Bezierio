@@ -1,7 +1,6 @@
 --- Planner: the rails stage, rail track fitted along rail layers' bands
 --- (build/rails.lua), with signals, supports and gates.
 local vect = require("scripts.vector_math")
-local geometry = require("scripts.build.geometry")
 local registry = require("scripts.layers.registry")
 local rails = require("scripts.build.rails")
 local C = require("scripts.build.plan.common")
@@ -13,27 +12,6 @@ local lib = {}
 
 --- Wagon length (tiles) for signal spacing: 6 tiles and the 1 tile gap.
 lib.WAGON = 7
-
---- The rail band's centre line, a sample per tile, for fitting.
---- @param job PlannerJob
---- @param band LayerBand
---- @return RailLine
-local function rail_line(job, band)
-    local u_mid = (band.lo + band.hi) / 2
-    local line = { xs = {}, ys = {}, tx = {}, ty = {}, n = 0 }
-    local frames = job.frames
-    local step = math.max(1, math.floor(1 / C.SAMPLE_STEP))
-    local i = 1
-    while i <= #frames do
-        local f = frames[i]
-        local p = geometry.offset_point(f, u_mid)
-        line.n = line.n + 1
-        line.xs[line.n], line.ys[line.n] = p.x, p.y
-        line.tx[line.n], line.ty[line.n] = f.t.x, f.t.y
-        if i < #frames and i + step > #frames then i = #frames else i = i + step end
-    end
-    return line
-end
 
 --- Signals at a joint: on the side for the direction of travel (both ways for
 --- tracks used both ways), from the rail end's own signal locations.
@@ -132,12 +110,16 @@ local function lay_track(job, band, fit)
             end
         end
     end
-    for _, off in ipairs(fit.off) do table.insert(plan.warnings, { x = off.x, y = off.y }) end
+    for _, off in ipairs(fit.off) do
+        if job.follow then C.warn_bend(plan, off) else table.insert(plan.warnings, { x = off.x, y = off.y }) end
+    end
     if (fit.stalled or (job.closed and not fit.closed)) and fit.loc then table.insert(plan.warnings, { x = fit.loc.x, y = fit.loc.y }) end
     if fit.ramps and not fit.ramped_down and not job.closed and fit.loc then table.insert(plan.warnings, { x = fit.loc.x, y = fit.loc.y }) end
 end
 
---- Fit track to every rail layer, a piece per step.
+--- Fit track to every rail layer, a piece per step. Following the rails: the track
+--- beside the guide's (plan/guide.lua), or one fitted on its own along the band where a
+--- bend leaves no room for that, with warnings at those bends.
 --- @param job PlannerJob
 --- @param budget number
 local function stage_rails(job, budget)
@@ -153,15 +135,26 @@ local function stage_rails(job, budget)
         if not b then break end
         local band = job.bands[b]
         if not job.rail_fit then
-            job.rail_line = rail_line(job, band)
-            used = used + rails.round_line(job.rail_line)
-            job.rail_fit = rails.new_fit(job.rail_line, {
+            local middle = (band.lo + band.hi) / 2
+            local opts = {
                 elevated = band.layer.elevated == true and band.layer.can_elevate == true,
                 ramps = band.layer.ramps ~= false and not job.closed,
-                smoothing = band.layer.smoothing,
-            })
+                smoothing = job.smoothing or band.layer.smoothing,
+            }
+            local short
+            if job.follow then
+                job.rail_fit, short = rails.parallel(job.guide.fit, middle, opts)
+                used = used + #job.guide.fit.pieces
+                for _, at in ipairs(short or {}) do C.warn_bend(job.plan, at) end
+            end
+            if not job.rail_fit then
+                local took
+                job.rail_line, took = C.line_at(job, middle)
+                used = used + took + rails.round_line(job.rail_line)
+                job.rail_fit = rails.new_fit(job.rail_line, opts)
+            end
         end
-        used = used + rails.step(job.rail_fit, job.rail_line, job.closed)
+        if job.rail_line then used = used + rails.step(job.rail_fit, job.rail_line, job.closed) end
         if job.rail_fit.done then
             lay_track(job, band, job.rail_fit)
             job.rail_fit, job.rail_line = nil, nil

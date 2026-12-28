@@ -24,6 +24,9 @@ lib.STALL = 15
 --- Ends further than this (tiles) from the line are reported (the line bends more
 --- tightly than rails can).
 lib.TOLERANCE = 1.5
+--- How much further, per tile to the furthest track beside it, a track leaving room for
+--- those may stray where the line bends too tightly for them.
+lib.WIDEN = 0.5
 
 --- @class TrackEnd
 --- @field x number
@@ -88,6 +91,20 @@ end
 function lib.unit(direction)
     local a = direction / 16 * 2 * math.pi
     return math.sin(a), -math.cos(a)
+end
+
+--- The way track facing each direction really runs (map y down): the odd ones go 1 tile
+--- across for every 2 along, not quite the 22.5 degrees `unit` has.
+local RUN = { [0] = { 0, -1 }, { 1, -2 }, { 1, -1 }, { 2, -1 }, { 1, 0 }, { 2, 1 }, { 1, 1 }, { 1, 2 },
+    { 0, 1 }, { -1, 2 }, { -1, 1 }, { -2, 1 }, { -1, 0 }, { -2, -1 }, { -1, -1 }, { -1, -2 } }
+
+--- The way track facing `direction` runs.
+--- @param direction integer
+--- @return number, number  # unit vector (map y down)
+function lib.heading(direction)
+    local x, y = RUN[direction][1], RUN[direction][2]
+    local len = math.sqrt(x * x + y * y)
+    return x / len, y / len
 end
 
 --- The direction (0..15) nearest to a vector.
@@ -267,11 +284,27 @@ function lib.smoothing(level)
     return { slack = level * 0.5, switch = math.min(3, level * 0.75) }
 end
 
+--- The straight-run rule. Track beside a track, D tiles inside its bend, is that much
+--- shorter where the two run along x or y (rails.parallel): a stretch along x or y
+--- between two turns the same way needs D straight pieces, or the track inside has no
+--- room for its own two turns. `need` is the furthest track on each side (1 right,
+--- -1 left); `entered` the way the track last turned, `count` its pieces since.
+--- @param need table<integer, integer>|nil
+--- @param direction integer
+--- @param t integer  # the way the next piece turns
+--- @param entered integer|nil
+--- @param count integer
+--- @return boolean
+local function too_soon(need, direction, t, entered, count)
+    return need ~= nil and t ~= 0 and t == entered and direction % 4 == 0 and count < need[t]
+end
+
 --- Cost of following `depth` pieces from `loc` (best over all sequences), and the
---- first piece of the best sequence. `turn` is the way the piece before turned.
+--- first piece of the best sequence. `turn` is the way the piece before turned;
+--- `need`, `entered`, `count`: see too_soon.
 --- @param smooth RailSmoothing|nil
 --- @return number cost, table|nil first, integer hint
-local function search(line, loc, hint, depth, turn, smooth)
+local function search(line, loc, hint, depth, turn, smooth, need, entered, count)
     if depth == 0 then return 0, nil, hint end
     local best_cost, best_first, best_hint = math.huge, nil, hint
     for _, ext in ipairs(extensions(loc.direction)) do
@@ -287,8 +320,8 @@ local function search(line, loc, hint, depth, turn, smooth)
             cost = dist * dist + lib.ANGLE_WEIGHT * angle_error(line, i, goal.direction) ^ 2
         end
         if i < hint - 2 then cost = cost + 20 end -- going back along the line
-        if cost < best_cost then
-            local rest = search(line, goal, i, depth - 1, t, smooth)
+        if cost < best_cost and not too_soon(need, loc.direction, t, entered, count) then
+            local rest = search(line, goal, i, depth - 1, t, smooth, need, t ~= 0 and t or entered, t ~= 0 and 0 or count + 1)
             cost = cost + rest
             if cost < best_cost then best_cost, best_first, best_hint = cost, ext, i end
         end
@@ -312,12 +345,17 @@ end
 --- @field smooth RailSmoothing|nil  # nil: the tightest fit
 --- @field turn integer|nil       # the way the last piece turned (0 straight on, 1 right, -1 left)
 --- @field tolerance number       # ends further than this from the line are reported
+--- @field lost number            # further than this from the line, it looks further ahead for the way back
+--- @field need table<integer, integer>|nil  # the furthest track on each side (1 right, -1 left): see too_soon
+--- @field entered integer|nil    # the way the track last turned
+--- @field count integer          # pieces since then
 
 --- @param line RailLine
---- @param opts {elevated: boolean|nil, ramps: boolean|nil, smoothing: number|nil}|nil
+--- @param opts {elevated: boolean|nil, ramps: boolean|nil, smoothing: number|nil, need: table<integer, integer>|nil}|nil
 ---   elevated: elevated rails (needing supports); ramps: a ramp up at the start and
 ---   down at the end (they only go straight: the start is turned to the nearest
----   straight direction); smoothing: the layer's Smoothing (`lib.smoothing`)
+---   straight direction); smoothing: the layer's Smoothing (`lib.smoothing`); need:
+---   leave room for tracks this far to the right (1) and left (-1) (see too_soon)
 --- @return RailFit
 function lib.new_fit(line, opts)
     opts = opts or {}
@@ -330,9 +368,11 @@ function lib.new_fit(line, opts)
     end
     local start = lib.start({ x = line.xs[1], y = line.ys[1] }, tx, ty)
     local fit = { loc = start, start = start, hint = 1, pieces = {}, off = {}, done = line.n < 2,
-        elevated = opts.elevated == true, ramps = ramps, smooth = smooth,
+        elevated = opts.elevated == true, ramps = ramps, smooth = smooth, need = opts.need, count = 0,
         -- (smoother track strays further on purpose: warned only well beyond that)
-        tolerance = lib.TOLERANCE + 1.5 * (smooth and smooth.slack or 0) }
+        lost = lib.TOLERANCE + 1.5 * (smooth and smooth.slack or 0) }
+    -- (nor bends widened to leave room for the tracks beside it: more for wider stacks)
+    fit.tolerance = fit.lost + (opts.need and lib.WIDEN * math.max(opts.need[1], opts.need[-1]) or 0)
     if ramps and not fit.done then
         local up = data.ramps.up[start.direction]
         if up then lib.lay(fit, line, up) end
@@ -349,7 +389,7 @@ local function ramp_down(fit, line, depth, reach)
     local ex, ey = line.xs[line.n], line.ys[line.n]
     local best_path, best_cost, best_worst = nil, math.huge, math.huge
     local path = {}
-    local function walk(at, left, cost, worst, h)
+    local function walk(at, left, cost, worst, h, entered, count)
         local down = at.direction % 4 == 0 and data.ramps.down[at.direction]
         if down then
             local gx, gy = at.x + down.goal.x, at.y + down.goal.y
@@ -365,14 +405,17 @@ local function ramp_down(fit, line, depth, reach)
         end
         if left == 0 or cost >= best_cost then return end
         for _, ext in ipairs(extensions(at.direction)) do
-            local goal = { x = at.x + ext.goal.x, y = at.y + ext.goal.y, direction = ext.goal.direction }
-            local i, dist = nearest(line, goal.x, goal.y, h)
-            path[#path + 1] = ext
-            walk(goal, left - 1, cost + dist * dist, math.max(worst, dist), math.max(h, i))
-            path[#path] = nil
+            local t = turn_of(at.direction, ext)
+            if not too_soon(fit.need, at.direction, t, entered, count) then
+                local goal = { x = at.x + ext.goal.x, y = at.y + ext.goal.y, direction = ext.goal.direction }
+                local i, dist = nearest(line, goal.x, goal.y, h)
+                path[#path + 1] = ext
+                walk(goal, left - 1, cost + dist * dist, math.max(worst, dist), math.max(h, i), t ~= 0 and t or entered, t ~= 0 and 0 or count + 1)
+                path[#path] = nil
+            end
         end
     end
-    walk(fit.loc, depth, 0, 0, fit.hint)
+    walk(fit.loc, depth, 0, 0, fit.hint, fit.entered, fit.count)
     return best_path, best_worst
 end
 
@@ -422,7 +465,7 @@ function lib.step(fit, line, closed)
     if closed and fit.hint > line.n - 60 and #fit.pieces > 4 then
         -- Near the end of a loop: the best way to meet the start exactly, taken
         -- once it stays close to the line (or when the line runs out).
-        local path, worst = lib.close(loc, fit.start, lib.CLOSE_DEPTH, line, fit.hint)
+        local path, worst = lib.close(loc, fit.start, lib.CLOSE_DEPTH, line, fit.hint, fit)
         if path and (worst <= lib.TOLERANCE or fit.hint >= line.n - 4) then
             for _, ext in ipairs(path) do lib.lay(fit, line, ext) end
             fit.closed = true
@@ -442,8 +485,8 @@ function lib.step(fit, line, closed)
     -- would run on straight, far from the line.
     local depth = lib.DEPTH
     local _, away = nearest(line, loc.x, loc.y, fit.hint)
-    if away > (fit.tolerance or lib.TOLERANCE) then depth = lib.RECOVER_DEPTH end
-    local _, first = search(line, loc, fit.hint, depth, fit.turn or 0, fit.smooth)
+    if away > fit.lost then depth = lib.RECOVER_DEPTH end
+    local _, first = search(line, loc, fit.hint, depth, fit.turn or 0, fit.smooth, fit.need, fit.entered, fit.count)
     if not first then
         fit.done = true
         return 1
@@ -478,6 +521,7 @@ function lib.lay(fit, line, ext, tolerance)
     if dist > (tolerance or fit.tolerance or lib.TOLERANCE) then fit.off[#fit.off + 1] = goal end
     fit.hint = math.max(fit.hint, i)
     fit.turn = turn_of(loc.direction, ext)
+    if fit.turn ~= 0 then fit.entered, fit.count = fit.turn, 0 else fit.count = fit.count + 1 end
     fit.loc = goal
 end
 
@@ -621,13 +665,24 @@ lib.CLOSE_DEPTH = 8
 
 --- The pieces (at most `depth`) leading from `loc` exactly to `target` that stay
 --- closest to the line, and how far they stray at worst; nil if there are none.
+--- @param fit RailFit  # the track so far, for the straight-run rule (too_soon)
 --- @return table[]|nil path, number worst
-function lib.close(loc, target, depth, line, hint)
+function lib.close(loc, target, depth, line, hint, fit)
+    local need = fit.need
+    -- (the run the loop starts on goes on from the one it ends on)
+    local head, head_turn = 0, 0
+    if need and target.direction % 4 == 0 then
+        for _, piece in ipairs(fit.pieces) do
+            head_turn = turn_of(piece.from.direction, piece)
+            if head_turn ~= 0 then break end
+            head = head + 1
+        end
+    end
     local best_path, best_cost, best_worst = nil, math.huge, math.huge
     local path = {}
-    local function walk(at, left, cost, worst, h)
+    local function walk(at, left, cost, worst, h, entered, count)
         if at.x == target.x and at.y == target.y and at.direction == target.direction then
-            if cost < best_cost then
+            if cost < best_cost and not too_soon(need, at.direction, head_turn, entered, count + head) then
                 best_cost, best_worst = cost, worst
                 best_path = {}
                 for i, ext in ipairs(path) do best_path[i] = ext end
@@ -639,15 +694,123 @@ function lib.close(loc, target, depth, line, hint)
         local dx, dy = target.x - at.x, target.y - at.y
         if dx * dx + dy * dy > (left * 6) ^ 2 then return end
         for _, ext in ipairs(extensions(at.direction)) do
-            local goal = { x = at.x + ext.goal.x, y = at.y + ext.goal.y, direction = ext.goal.direction }
-            local i, dist = nearest(line, goal.x, goal.y, h)
-            path[#path + 1] = ext
-            walk(goal, left - 1, cost + dist * dist, math.max(worst, dist), math.max(h, i))
-            path[#path] = nil
+            local t = turn_of(at.direction, ext)
+            if not too_soon(need, at.direction, t, entered, count) then
+                local goal = { x = at.x + ext.goal.x, y = at.y + ext.goal.y, direction = ext.goal.direction }
+                local i, dist = nearest(line, goal.x, goal.y, h)
+                path[#path + 1] = ext
+                walk(goal, left - 1, cost + dist * dist, math.max(worst, dist), math.max(h, i), t ~= 0 and t or entered, t ~= 0 and 0 or count + 1)
+                path[#path] = nil
+            end
         end
     end
-    walk(loc, depth, 0, 0, hint)
+    walk(loc, depth, 0, 0, hint, fit.entered, fit.count)
     return best_path, best_worst
+end
+
+--- Straight pieces as long as a ramp (16 tiles).
+local RAMP_STRAIGHTS = 8
+
+--- The track `d` tiles (even) to the right (negative: left) of a fitted one, at that
+--- distance all along, measured like geometry.square_distance.
+---
+--- Rail ends sit on a grid of 2 tiles, so a piece shifted by d in both x and y is still
+--- on it. Shifted by d towards its side in x and in y, a stretch heading between two of
+--- the map's axes is at distance d from the one it was, whatever its heading. Where the
+--- track heads along an axis, the shifts before and after differ along it: that stretch
+--- gets d straight pieces more (on the outside of a bend) or fewer (inside), or none
+--- (it turns back the way it came).
+--- @param fit RailFit
+--- @param d integer
+--- @param opts {elevated: boolean|nil, ramps: boolean|nil}  # the new track's; ramps only where `fit` has them
+--- @return RailFit|nil fit, TrackEnd[]|nil short  # nil where a straight is too short for it: where those are
+function lib.parallel(fit, d, opts)
+    local function sign(v) return v > 0 and 1 or (v < 0 and -1 or 0) end
+    --- The shift of what heads in `direction`.
+    local function shift(direction) return -d * sign(RUN[direction][2]), d * sign(RUN[direction][1]) end
+    local elevated = opts.elevated == true
+    local ramps = elevated and opts.ramps == true and fit.ramps
+    local out, short = {}, {}
+    local function add(name, x, y, direction, from, goal)
+        out[#out + 1] = { name = elevated and name ~= "rail-ramp" and "elevated-" .. name or name, ground_name = name,
+            x = x, y = y, direction = direction, from = from, goal = goal }
+    end
+    local function moved(piece, x, y)
+        local from, goal = piece.from, piece.goal
+        add(piece.ground_name, piece.x + x, piece.y + y, piece.direction, { x = from.x + x, y = from.y + y, direction = from.direction },
+            { x = goal.x + x, y = goal.y + y, direction = goal.direction })
+    end
+    -- A loop from its first piece off the axes: then every stretch along one is whole.
+    local pieces, n = fit.pieces, #fit.pieces
+    if fit.closed then
+        local first = 1
+        while first < n and pieces[first].from.direction % 4 == 0 do first = first + 1 end
+        pieces = {}
+        for k = 1, n do pieces[k] = fit.pieces[(first + k - 2) % n + 1] end
+    end
+    local i = 1
+    while i <= n do
+        local from = pieces[i].from
+        local direction = from.direction
+        if direction % 4 ~= 0 then
+            moved(pieces[i], shift(direction))
+            i = i + 1
+        else
+            -- A stretch along an axis (of no pieces, where the track turns on at once).
+            local straights, up, down = 0, nil, nil
+            local before, after = pieces[i - 1], nil
+            while pieces[i] and pieces[i].goal.direction == direction do
+                if pieces[i].ground_name ~= "rail-ramp" then
+                    straights = straights + 1
+                elseif not ramps then
+                    straights = straights + RAMP_STRAIGHTS
+                elseif #out == 0 and not up then
+                    up = pieces[i]
+                else
+                    down = pieces[i]
+                end
+                i = i + 1
+            end
+            after = pieces[i]
+            local ux, uy = RUN[direction][1], RUN[direction][2]
+            --- How far along the stretch the shift of the track beyond it goes.
+            local function along(piece_direction)
+                local x, y = shift(piece_direction)
+                return x * ux + y * uy
+            end
+            -- At the track's ends, level with the one beside it as far as there's room.
+            local a = before and along(before.from.direction)
+            local b = after and along(after.goal.direction)
+            a = a or math.min(0, 2 * straights + (b or 0))
+            b = b or math.max(0, a - 2 * straights)
+            local count = straights + (b - a) / 2
+            if count < 0 then
+                short[#short + 1] = from
+            else
+                local x, y = from.x - d * uy + a * ux, from.y + d * ux + a * uy
+                local function lay(ext)
+                    local to = { x = x + ext.goal.x, y = y + ext.goal.y, direction = direction }
+                    add(ext.name, x + ext.x, y + ext.y, ext.direction, { x = x, y = y, direction = direction }, to)
+                    x, y = to.x, to.y
+                end
+                if up then lay(data.ramps.up[direction]) end
+                for _, ext in ipairs(extensions(direction)) do
+                    if ext.goal.direction == direction then
+                        for _ = 1, count do lay(ext) end
+                    end
+                end
+                if down then lay(data.ramps.down[direction]) end
+            end
+            if after then
+                moved(after, shift(after.goal.direction))
+                i = i + 1
+            end
+        end
+    end
+    if short[1] then return nil, short end
+    local last = out[#out]
+    return { pieces = out, off = {}, done = true, hint = fit.hint, count = 0, tolerance = fit.tolerance, lost = fit.lost, start = out[1] and out[1].from,
+        loc = last and last.goal, elevated = elevated, ramps = ramps, ramped_down = fit.ramped_down, closed = fit.closed }
 end
 
 return lib

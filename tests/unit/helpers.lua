@@ -104,14 +104,15 @@ end
 --- @param layers table<integer, table>
 --- @param budget integer|nil  # work units per step; nil = run in one go
 --- @param closed boolean|nil
+--- @param follow integer|nil  # follow the rails, with this Smoothing
 --- @return table plan, integer steps
-function helpers.plan(points, layers, budget, closed)
+function helpers.plan(points, layers, budget, closed, follow)
     local curve = require("scripts.curve.curve")
     local planner = require("scripts.build.planner")
     local c = curve.new()
     for _, p in ipairs(points) do curve.append(c, p) end
     c.closed = closed or false
-    local job = planner.new_job(c, deepcopy(layers))
+    local job = planner.new_job(c, deepcopy(layers), follow)
     local steps = 0
     while not planner.step(job, budget or math.huge) do
         steps = steps + 1
@@ -124,10 +125,11 @@ end
 --- @param curve table
 --- @param layers table<integer, table>
 --- @param budget integer|nil
+--- @param follow integer|nil
 --- @return table plan
-function helpers.plan_curve(curve, layers, budget)
+function helpers.plan_curve(curve, layers, budget, follow)
     local planner = require("scripts.build.planner")
-    local job = planner.new_job(curve, deepcopy(layers))
+    local job = planner.new_job(curve, deepcopy(layers), follow)
     local steps = 0
     while not planner.step(job, budget or math.huge) do
         steps = steps + 1

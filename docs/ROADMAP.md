@@ -69,7 +69,11 @@ player can reproduce it.
   curve, that layer splits; a near-cusp can leave stray pieces; where the curve
   folds back on itself, or a squeezed bend leaves no free corner, a belt or pipe
   line splits; rails cover more than one tile, so wall layers right beside them get
-  cut (use *Offset*).
+  cut (turn on *Follow the rails*, or use *Offset*).
+- Follow the rails: a bend too tight for an inner track has that whole track fitted
+  alone, not just the bend. At Smoothing 0, tracks far from the middle make the
+  guide stray up to about 8 tiles, even on gentle curves. Poles, roboports and other spaced
+  entities take the nearest free spot, so they can sit slightly off their line at bends.
 - The lint (`tests/lint/check.sh`) catches API misuse like unknown fields, but not
   every wrong argument type.
 - Scenarios name GUI elements as strings through the `bezierio-dev` remote

@@ -13,13 +13,18 @@
 --- until it returns true. Placements are appended to `job.plan` as they are found,
 --- so consumers (preview) can follow along.
 ---
---- The stages live in build/plan/ (curve, bands, track, raster, lines, joins,
+--- A preset can follow the rails (`follow`): one track is fitted along the curve, and
+--- all layers are laid out from that instead (plan/guide.lua).
+---
+--- The stages live in build/plan/ (curve, bands, guide, track, raster, lines, joins,
 --- spaced; shared pieces in plan/common.lua); this module makes the job and runs
 --- them in order.
 local curve_lib = require("scripts.curve.curve")
+local registry = require("scripts.layers.registry")
 local C = require("scripts.build.plan.common")
 local curve_stages = require("scripts.build.plan.curve")
 local bands = require("scripts.build.plan.bands")
+local guide = require("scripts.build.plan.guide")
 local track = require("scripts.build.plan.track")
 local raster = require("scripts.build.plan.raster")
 local lines = require("scripts.build.plan.lines")
@@ -108,7 +113,7 @@ lib.bands = bands.bands
 --- @field hi number
 --- @field under boolean   # underlay tile band: shares its cells with the other bands
 
---- @alias PlannerStage "sample"|"tangents"|"fill"|"normals"|"bands"|"bends"|"rails"|"rasterize"|"paths"|"joins"|"spaced"|"done"
+--- @alias PlannerStage "sample"|"tangents"|"fill"|"normals"|"bands"|"bends"|"guide"|"rails"|"rasterize"|"paths"|"joins"|"spaced"|"done"
 
 --- @class SpacedWalk
 --- @field i integer              # next frame
@@ -136,6 +141,9 @@ lib.bands = bands.bands
 --- @field move CurveMove|nil              # moving the samples and the drawn curve by `moved`'s latest step (draw.step_move)
 --- @field frames CurveFrame[]
 --- @field index FrameIndex
+--- @field follow integer|nil              # follow the rails, with this Smoothing (nil: laid out from the curve)
+--- @field smoothing integer|nil           # ... kept when the track gets lost and `follow` is dropped (plan/guide.lua)
+--- @field guide Guide|nil                 # ... the track everything is laid out from (plan/guide.lua)
 --- @field reach Reach                    # grid_distance_near's counts around buckets (rasterize)
 --- @field cursor integer                 # position within the current stage
 --- @field last_tangent Vector|nil
@@ -179,10 +187,12 @@ lib.bands = bands.bands
 
 --- @param curve Curve
 --- @param layers table<integer, Layer>
+--- @param follow integer|nil  # follow the rails, with this Smoothing (does nothing without a rail layer)
 --- @return PlannerJob
-function lib.new_job(curve, layers)
-    local copy = {}
+function lib.new_job(curve, layers, follow)
+    local copy, has_rails = {}, false
     for k, layer in pairs(layers) do
+        has_rails = has_rails or registry.type_of(layer).placement == "rail"
         local c = {}
         for field, value in pairs(layer) do c[field] = value end
         copy[k] = c
@@ -191,6 +201,8 @@ function lib.new_job(curve, layers)
     return {
         stage = sampler and "sample" or "done",
         layers = copy,
+        follow = has_rails and follow or nil,
+        smoothing = has_rails and follow or nil,
         closed = curve_lib.is_closed(curve),
         sampler = sampler,
         points = {},
@@ -228,6 +240,7 @@ local STAGES = {
     normals = curve_stages.stage_normals,
     bands = bands.stage_bands,
     bends = bands.stage_bends,
+    guide = guide.stage_guide,
     rails = track.stage_rails,
     rasterize = raster.stage_rasterize,
     paths = lines.stage_paths,
@@ -267,7 +280,7 @@ function lib.progress(job)
     if stage == "done" then return 1 end
     if stage == "sample" then return 0.02 end
     local n = math.max(1, #job.frames)
-    if stage == "tangents" or stage == "fill" or stage == "normals" or stage == "bands" then return 0.05 end
+    if stage == "tangents" or stage == "fill" or stage == "normals" or stage == "bands" or stage == "guide" then return 0.05 end
     if stage == "bends" then return 0.05 + 0.05 * job.cursor / n end
     if stage == "rails" then return 0.1 end
     if stage == "rasterize" then return 0.1 + 0.7 * job.cursor / n end
@@ -346,9 +359,10 @@ end
 --- Plan in one go (tests, debugging).
 --- @param curve Curve
 --- @param layers table<integer, Layer>
+--- @param follow integer|nil
 --- @return BuildPlan
-function lib.plan(curve, layers)
-    local job = lib.new_job(curve, layers)
+function lib.plan(curve, layers, follow)
+    local job = lib.new_job(curve, layers, follow)
     lib.step(job, math.huge)
     return job.plan
 end

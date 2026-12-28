@@ -8,24 +8,31 @@ local lib = {}
 
 --- Lay the layers out side by side, outward from layer 0.
 --- @param layers table<integer, Layer>
+--- @param follow any  # following the rails: tracks an even number of tiles from the middle (rails.parallel)
 --- @return LayerBand[]
-local function bands_of(layers)
+local function bands_of(layers, follow)
     local bands = {}
     local base = layers[0]
     if not base then return bands end
 
     local half = registry.thickness(base) / 2
     local base_under = registry.is_underlay(base)
-    table.insert(bands, { layer = base, lo = -half, hi = half, under = base_under })
+    -- (track runs along tile edges: following it, an odd width goes the half tile to
+    -- the left that it ends up at anyway, and every band starts and ends on an edge)
+    local left, right = half, half
+    if follow then left, right = math.ceil(half), math.floor(half) end
+    table.insert(bands, { layer = base, lo = -left, hi = right, under = base_under })
 
     for _, side in ipairs({ 1, -1 }) do
-        local outer = base_under and 0 or half -- distance from the curve on this side
+        local outer = base_under and 0 or (side == 1 and right or left) -- distance from the curve on this side
         local k = side
         while layers[k] do
             local layer = layers[k]
             local under = registry.is_underlay(layer)
             local near = outer + (layer.offset or 0)
-            local far = near + registry.thickness(layer)
+            local thickness = registry.thickness(layer)
+            if follow and registry.type_of(layer).placement == "rail" then near = near + -(near + thickness / 2) % 2 end
+            local far = near + thickness
             if side == 1 then
                 table.insert(bands, { layer = layer, lo = near, hi = far, under = under })
             else
@@ -41,7 +48,7 @@ end
 --- Band layout, unsupported layers, and the order spaced layers are placed in.
 --- @param job PlannerJob
 local function stage_bands(job)
-    local bands = bands_of(job.layers)
+    local bands = bands_of(job.layers, job.follow)
     -- Layers that aren't placed keep their room: an empty stand-in in their band.
     for _, band in ipairs(bands) do
         local layer = band.layer
@@ -75,7 +82,9 @@ local function stage_bands(job)
             if band.lo < 0 then job.outer_minus = math.max(job.outer_minus, -band.lo) end
         end
     end
-    job.stage = #bands > 0 and "bends" or "spaced"
+    -- (following the rails, bends are the track's: what's beside it never folds over, and
+    -- tracks a bend leaves no room for are warned about in plan/track.lua)
+    job.stage = #bands > 0 and (job.follow and "guide" or "bends") or "spaced"
     job.cursor = 1
     return 1
 end

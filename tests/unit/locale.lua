@@ -38,6 +38,7 @@ local function field_keys(field)
     local key = field.name:gsub("_", "-")
     described(field.widget == "checkbox" and "checkbox" or "slider-caption", "tooltip", key)
     if field.disabled_by then has("tooltip", "disabled-by-" .. field.disabled_by:gsub("_", "-")) end
+    if field.disabled_by_preset then has("tooltip", "disabled-by-" .. field.disabled_by_preset:gsub("_", "-")) end
     for _, option in ipairs(field.options or {}) do has(field.label_prefix, option) end
 end
 field_keys(registry.offset_field)

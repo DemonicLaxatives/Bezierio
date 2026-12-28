@@ -234,6 +234,74 @@ step("smoothing: built, one continuous track", function(player)
   clear_all(s)
 end)
 
+-- Following the rails: two tracks between walls, all laid out from one track.
+step("follow the rails: plan and build", function(player)
+  storage.follow_layers = {}
+  for k, layer in pairs(layers()) do storage.follow_layers[k] = layer.offset end
+  for _, side in ipairs({ "above", "below" }) do
+    local out = side == "above" and 1 or -1
+    dev("click", P, "layer_select_" .. out)
+    dev("set_value", P, "offset_slider", 0)
+    dev("click", P, "add_layer_" .. side)
+    dev("set_elem", P, "layer_type", { name = "rail", quality = "normal" })
+    dev("click", P, "add_layer_" .. side)
+    dev("set_elem", P, "layer_type", { name = "stone-wall", quality = "normal" })
+  end
+  dev("click", P, "layer_ok")
+  dev("set_checked", P, "follow_rails", true)
+  check(flow.controller().presets[flow.controller().ui.preset_index].follow_rails, "on")
+  local rails, walls = 0, 0
+  local plan = dev("plan", P)
+  for _, e in pairs(plan.entities) do
+    if e.track then rails = rails + 1 elseif e.name == "stone-wall" then walls = walls + 1 end
+  end
+  check(#plan.warnings == 0, "no warnings: " .. #plan.warnings)
+  storage.follow_rails, storage.follow_walls = rails, walls
+  storage.stood = player.position
+  player.teleport({ -60, -60 }) -- (out of the walls' way)
+  player.cheat_mode = true
+  dev("click", P, "build")
+end, "idle")
+
+step("follow the rails: every rail and wall built, three tracks, walls whole", function(player)
+  local s = player.surface
+  local rails, walls = s.count_entities_filtered { name = RAILS }, s.find_entities_filtered { name = "stone-wall" }
+  check(rails == storage.follow_rails, "all rails built: " .. rails .. "/" .. storage.follow_rails)
+  check(#walls == storage.follow_walls, "all walls built: " .. #walls .. "/" .. storage.follow_walls)
+  check(loose_ends(s) == 6, "three continuous tracks (six loose ends): " .. loose_ends(s))
+  -- the walls: four lines, none cut by a track (a signal beside one stands in it)
+  local at, lines, sizes = {}, 0, {}
+  for _, w in pairs(walls) do at[w.position.x .. "," .. w.position.y] = w.position end
+  for _, signal in pairs(s.find_entities_filtered { name = "rail-signal" }) do
+    at[signal.position.x .. "," .. signal.position.y] = signal.position
+  end
+  while next(at) do -- (not a for over pairs: the game's ends early when entries go)
+    local key, position = next(at)
+    lines = lines + 1
+    at[key] = nil
+    local todo, size = { position }, 1
+    while todo[1] do
+      local p = table.remove(todo)
+      for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+        local k = (p.x + d[1]) .. "," .. (p.y + d[2])
+        if at[k] then todo[#todo + 1], at[k], size = at[k], nil, size + 1 end
+      end
+    end
+    sizes[lines] = size .. " from " .. key
+  end
+  check(lines == 4, "four unbroken lines of walls: " .. lines .. " (" .. table.concat(sizes, "; ") .. ")")
+  player.cheat_mode = false
+  dev("set_checked", P, "follow_rails", false)
+  player.teleport(storage.stood)
+  for _, k in ipairs({ 3, 2, -3, -2 }) do dev("click", P, "layer_delete_" .. k) end
+  for _, k in ipairs({ 1, -1 }) do
+    dev("click", P, "layer_select_" .. k)
+    dev("set_value", P, "offset_slider", storage.follow_layers[k])
+  end
+  dev("click", P, "layer_select_0")
+  clear_all(s)
+end)
+
 step("elevated: plan", function(player)
   if not prototypes.entity["elevated-straight-rail"] then
     log("(no elevated-rails mod: skipped)")

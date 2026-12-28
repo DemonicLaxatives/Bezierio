@@ -305,7 +305,7 @@ local function stage_spaced(job, budget)
                 job.walk = walk
                 walk.aim = 0
                 walk.along = 0
-                walk.first = geometry.offset_point(frames[1], u_mid)
+                walk.first = C.offset_point(job, frames[1], u_mid)
                 used = used + place(job, layer, walk, walk.first, frames[1].t)
             end
         end
@@ -317,8 +317,10 @@ local function stage_spaced(job, budget)
         end
         local b -- (the previous frame's point, for the next)
         while not walk.smart and walk.i <= #frames and used < budget do
-            local a = b or geometry.offset_point(frames[walk.i - 1], u_mid)
-            b = geometry.offset_point(frames[walk.i], u_mid)
+            local a = b or C.offset_point(job, frames[walk.i - 1], u_mid)
+            local took
+            b, took = C.offset_point(job, frames[walk.i], u_mid)
+            used = used + took
             local seg = math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
             local p, q = frames[walk.i - 1].p, frames[walk.i].p
             local centre_seg = math.sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y))

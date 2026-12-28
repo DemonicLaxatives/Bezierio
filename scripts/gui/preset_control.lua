@@ -1,4 +1,5 @@
---- The preset bar above the layer list (group = "preset"): switch, rename, copy,
+--- The preset bar above the layer list (group = "preset"), and the preset's own
+--- settings below it (gui/layer_view.lua builds that row): switch, rename, copy,
 --- delete, export and import layer stacks, and the preset manager window's
 --- actions (gui/preset_manager.lua builds it), on its marked row: a preset, or a
 --- folder with everything in it. The drop-down lists the shown presets (and the selected one). A
@@ -146,6 +147,30 @@ lib["switch"] = function(e)
     if player and index and presets.select(controller, index) then
         preset_changed(player)
     end
+end
+
+--- Whether the preset's layers follow the rails (the row above the layer list).
+--- @param e EventData.on_gui_checked_state_changed
+lib["follow"] = function(e)
+    presets.selected(state.get(e.player_index)).follow_rails = e.element.state or nil
+    state.layers_changed(e.player_index)
+    local player = game.get_player(e.player_index)
+    if player then layer_view.refresh(player) end
+end
+
+--- ... and that track's Smoothing.
+--- @param e EventData.on_gui_value_changed|EventData.on_gui_confirmed
+lib["follow_smoothing"] = function(e)
+    local element, range = e.element, presets.SMOOTHING
+    local preset = presets.selected(state.get(e.player_index))
+    local value = element.type == "slider" and element.slider_value or tonumber(element.text) or preset.smoothing or range.default
+    value = math.max(range.min, math.min(range.max, math.floor(value + 0.5)))
+    preset.smoothing = value
+    local player = game.get_player(e.player_index)
+    local slider, box = player and window.find(player, "follow_smoothing_slider"), player and window.find(player, "follow_smoothing_value")
+    if slider then slider.slider_value = value end
+    if box then box.text = tostring(value) end
+    state.layers_changed(e.player_index)
 end
 
 --- @param player LuaPlayer

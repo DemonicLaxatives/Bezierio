@@ -32,7 +32,8 @@ local function stage_joins(job, budget)
                     local key = cell_key(corner[1], corner[2])
                     if not job.occupied[key] and not (job.tiled and job.tiled[key]) then
                         used = used + C.COST.cell
-                        local u = geometry.grid_distance(job.frames, job.index, { x = corner[1] + 0.5, y = corner[2] + 0.5 })
+                        local distance = job.follow and geometry.square_distance or geometry.grid_distance
+                        local u = distance(job.frames, job.index, { x = corner[1] + 0.5, y = corner[2] + 0.5 })
                         local off = u and math.max(c.band.lo - u, u - c.band.hi, 0) or math.huge
                         if not best_off or off < best_off then best, best_off = corner, off end
                     end

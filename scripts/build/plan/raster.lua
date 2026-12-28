@@ -8,6 +8,8 @@ local cell_key, checkerboard_keep = C.cell_key, C.checkerboard_keep
 
 local lib = {}
 
+local SQRT2 = math.sqrt(2)
+
 local link_to_nearby
 local collect_path_cell
 
@@ -162,7 +164,8 @@ local function rasterize_frame(job, f, shift)
     local seen = job.seen
     local px, py = f.p.x, f.p.y
     if shift then px, py = px + f.t.x * shift, py + f.t.y * shift end
-    local nx, ny, w, sweep, floor = f.n.x, f.n.y, f.w, C.COST.sweep, math.floor
+    -- (following the rails, a band reaches up to sqrt(2) times as far around bends)
+    local nx, ny, w, sweep, floor = f.n.x, f.n.y, job.follow and SQRT2 or f.w, C.COST.sweep, math.floor
     local v, last = job.umin - 1, job.umax + 1
     local lx, ly -- the previous probe's cell: seen by then, so skipped
     while v <= last do
@@ -175,12 +178,18 @@ local function rasterize_frame(job, f, shift)
         if key and not seen[key] then
             seen[key] = true
             local c = { x = x + 0.5, y = y + 0.5 }
-            local u, j = geometry.grid_distance_near(job.frames, job.index, c, job.cursor, job.reach)
-            if u == false then
-                used = used + C.COST.cell
-                u, j = geometry.grid_distance(job.frames, job.index, c)
+            local u, j
+            if job.follow then
+                used = used + C.COST.square
+                u, j = geometry.square_distance(job.frames, job.index, c, f.p)
             else
-                used = used + C.COST.near
+                u, j = geometry.grid_distance_near(job.frames, job.index, c, job.cursor, job.reach)
+                if u == false then
+                    used = used + C.COST.cell
+                    u, j = geometry.grid_distance(job.frames, job.index, c)
+                else
+                    used = used + C.COST.near
+                end
             end
             if u and j and j > job.cursor + lib.AHEAD then
                 job.waiting = job.waiting or {}

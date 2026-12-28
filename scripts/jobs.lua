@@ -474,7 +474,7 @@ local function step_drawing(player, controller, d, selected, budget)
     -- (an unselected one that's drawn already needs no plan)
     if up_to_date and needed and not work.plan and (selected or not settled(controller, d)) and curve_lib.is_drawable(d.curve) then
         state.refresh_layers(d.preset.layers)
-        work.plan = planner.new_job(d.curve, d.preset.layers)
+        work.plan = planner.new_job(d.curve, d.preset.layers, presets.follow(d.preset))
     end
 
     local plan_job = work.plan

@@ -188,7 +188,8 @@ do
     local presets = require("scripts.presets")
     local builtin = presets.builtin
     -- (reading the real ones needs the game: tests/run.sh layers, tests/migrate-save.sh)
-    presets.builtin = function()
+    presets.builtin = function(strings)
+        if strings then return { { name = "shown", layers = { [0] = registry.new_empty(0) } } } end
         return { { name = "wall", layers = { [0] = registry.new_empty(0) } }, { name = "rail", layers = { [0] = registry.new_empty(0) } } }
     end
     local function outline(c, id)
@@ -208,15 +209,26 @@ do
     storage.schema_version = 11
     _G.helpers = { decode_string = function() end }
     load_save()
-    check(outline(old) == "Default,wall,Built-in[wall 2,rail]" and old.ui.preset_index == 2 and #old.presets == 4, "built-in presets beside a player's own: " .. outline(old))
+    check(outline(old) == "Default,wall,Built-in[wall 2,rail,release showcase[v0.5.0[shown]]]" and old.ui.preset_index == 2 and #old.presets == 5, "built-in presets beside a player's own: " .. outline(old))
     state.on_configuration_changed()
-    check(outline(old) == "Default,wall,Built-in[wall 2,rail]", "given once: " .. outline(old))
+    check(outline(old) == "Default,wall,Built-in[wall 2,rail,release showcase[v0.5.0[shown]]]", "given once: " .. outline(old))
+    -- a player who has the folder from before there was a showcase, or from before a release
+    local builtin_folder = old.preset_nodes[old.builtin_folder]
+    presets.delete(old, builtin_folder.children[3])
+    state.on_configuration_changed()
+    check(outline(old) == "Default,wall,Built-in[wall 2,rail]", "the showcase deleted, it stays deleted: " .. outline(old))
+    old.showcase_given = nil
+    state.on_configuration_changed()
+    check(outline(old) == "Default,wall,Built-in[wall 2,rail,release showcase[v0.5.0[shown]]]" and old.ui.preset_index == 2, "a release not shown yet: added, the selection stays: " .. outline(old))
     presets.delete(old, old.builtin_folder)
     state.on_configuration_changed()
     check(outline(old) == "Default,wall", "deleted, they stay deleted: " .. outline(old))
+    old.showcase_given = nil
+    state.on_configuration_changed()
+    check(outline(old) == "Default,wall", "nor do later releases bring the folder back: " .. outline(old))
 
     local new = state.new_controller()
-    check(outline(new) == "Built-in[wall,rail]" and new.draft.preset == new.presets[1] and new.presets[1].name == "wall", "a new player: just the folder: " .. outline(new))
+    check(outline(new) == "Built-in[wall,rail,release showcase[v0.5.0[shown]]]" and new.draft.preset == new.presets[1] and new.presets[1].name == "wall", "a new player: just the folder: " .. outline(new))
     presets.builtin = function() return {} end
     new = state.new_controller()
     check(#new.presets == 1 and new.draft.preset.name == "Default", "none could be read: a preset all the same")

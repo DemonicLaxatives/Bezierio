@@ -54,6 +54,8 @@ What layers can hold:
 - belts and pipes as continuous lines, with undergrounds and pumps;
 - rails, following the curve as best they can, with signals; elevated rails too.
 
+Rails can't follow every curve exactly. With **Follow the rails**, above the layer list, all layers are laid out from the track instead of the curve: walls beside it stay clear of it, and parallel tracks stay evenly spaced.
+
 Quality items can be selected, and are used in the build.
 
 ## How do I save and share layers?

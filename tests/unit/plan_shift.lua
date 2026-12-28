@@ -45,8 +45,8 @@ local function text(plan)
     end
     return table.concat(out, "\n")
 end
-local function finished(curve, layers)
-    local job = planner.new_job(curve, helpers.deepcopy(layers))
+local function finished(curve, layers, follow)
+    local job = planner.new_job(curve, helpers.deepcopy(layers), follow)
     planner.step(job, math.huge)
     return job
 end
@@ -68,10 +68,15 @@ for i = 1, tonumber(arg[1]) or 60 do
     check(#job.points == #fresh.points and math.abs(a.x - b.x) + math.abs(a.y - b.y) < 1e-6, "case " .. i .. ": the samples too")
 end
 
--- Track, belts, pipes and smart poles, by the least each allows.
+-- Track, tracks following the rails between walls, belts, pipes and smart poles, by the least each allows.
+local function track(idx, offset)
+    return { idx = idx, type = "straight-rail", name = "straight-rail", quality = "normal", size = 2, offset = offset, direction_of_travel = 1, signal_spacing = 3,
+        signal_name = "rail-signal", signal_item = "rail-signal", support_name = "rail-support", support_item = "rail-support", ramp_item = "rail-ramp", rail_costs = {} }
+end
 local stacks = {
-    { x = 2, y = -6, { [0] = { idx = 0, type = "straight-rail", name = "straight-rail", quality = "normal", size = 2, offset = 0, direction_of_travel = 1, signal_spacing = 3,
-        signal_name = "rail-signal", signal_item = "rail-signal", support_name = "rail-support", support_item = "rail-support", ramp_item = "rail-ramp", rail_costs = {} } } },
+    { x = 2, y = -6, { [0] = track(0, 0) } },
+    { x = 2, y = -6, follow = 2, { -- (on gentle curves: on tight ones the track gets lost, and isn't followed)
+        [-2] = wall(-2), [-1] = track(-1, 1), [0] = track(0, 0), [1] = wall(1), [2] = track(2, 3) } },
     { x = 1, y = -3, {
         [0] = { idx = 0, type = "belt", name = "belt", quality = "normal", size = 1, offset = 0, lines = 4, line_gap = 0, flow = "forward", undergrounds = true, underground_name = "ug", underground_distance = 5 },
         [1] = { idx = 1, type = "electric-pole", name = "pole", quality = "normal", size = 1, offset = 0, spacing = 3, wire_distance = 9, reach = 2.5, smart = true },
@@ -82,12 +87,18 @@ local stacks = {
 for n, stack in ipairs(stacks) do
     for i = 1, 6 do
         local curve = curve_lib.new()
-        for _, p in ipairs(helpers.random_points(r)) do curve_lib.append(curve, p) end
-        local job = finished(curve, stack[1])
+        local points = helpers.random_points(r)
+        if stack.follow then
+            local at = r.range(-90, 90)
+            points = {}
+            for k = 1, 5 do points[k] = { x = at + 50 * k, y = r.range(-15, 15) } end
+        end
+        for _, p in ipairs(points) do curve_lib.append(curve, p) end
+        local job = finished(curve, stack[1], stack.follow)
         local move = { x = stack.x, y = stack.y }
         curve_lib.translate(curve, move.x, move.y)
         planner.shift(job, move, math.huge)
-        check(planner.can_shift(stack[1], move.x, move.y) and text(job.plan) == text(finished(curve, stack[1]).plan), "stack " .. n .. ", curve " .. i)
+        check(planner.can_shift(stack[1], move.x, move.y) and text(job.plan) == text(finished(curve, stack[1], stack.follow).plan), "stack " .. n .. ", curve " .. i)
     end
 end
 

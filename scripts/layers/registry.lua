@@ -20,6 +20,7 @@ local lib = {}
 ---@field default any|fun(layer: Layer): any
 ---@field labels? table<integer, LocalisedString>         # show words instead of numbers
 ---@field disabled_by? string                             # a checkbox field that makes this one irrelevant
+---@field disabled_by_preset? string                      # ... or a setting of the preset's (presets.lua)
 
 ---@class LayerType
 ---@field name string                       # stored as layer.type

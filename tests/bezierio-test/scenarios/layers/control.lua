@@ -238,20 +238,56 @@ step("no switching presets while a layer's settings are open", function(player)
   check(#controller().presets == 1, "the copy deleted again")
 end, "idle")
 
+step("follow the rails: the row above the layers", function(player)
+  dev("click", P, "preset_new")
+  local function preset() return controller().presets[controller().ui.preset_index] end
+  check(preset().follow_rails == true and not el(player, "follow_rails"), "a new preset follows the rails, nothing to show without any")
+  dev("click", P, "layer_select_0")
+  dev("set_elem", P, "layer_type", { name = "rail", quality = "normal" })
+  check(el(player, "follow_rails") and el(player, "follow_rails").state and el(player, "follow_smoothing_slider").slider_value == 2, "with a rail layer: the row, on, smoothing 2")
+  check(not el(player, "smoothing_slider").enabled and not el(player, "smoothing_value").enabled, "the layer's own Smoothing greyed out")
+  local revision = controller().revision
+  dev("set_value", P, "follow_smoothing_slider", 5)
+  check(preset().smoothing == 5 and el(player, "follow_smoothing_value").text == "5" and controller().revision > revision, "slider: planned again")
+  dev("set_text", P, "follow_smoothing_value", "99")
+  check(preset().smoothing == 6 and el(player, "follow_smoothing_slider").slider_value == 6, "number box, clamped")
+  dev("set_checked", P, "follow_rails", false)
+  check(preset().follow_rails == nil and not el(player, "follow_smoothing_slider").enabled, "off: its Smoothing greyed out")
+  dev("click", P, "layer_select_0")
+  check(el(player, "smoothing_slider").enabled, "... and the layer's own is back")
+  dev("click", P, "layer_ok")
+  dev("click", P, "main_narrow_button")
+  check(not el(player, "follow_rails"), "narrow window: without the row")
+  dev("click", P, "main_narrow_button")
+  dev("click", P, "layer_select_0")
+  dev("set_elem", P, "layer_type", { name = "stone-wall", quality = "normal" })
+  check(not el(player, "follow_rails"), "no rail layer any more: no row")
+  dev("click", P, "layer_ok")
+  dev("click", P, "preset_delete")
+end, "idle")
+
 step("built-in presets, as players get them", function(player)
   dev("add_builtin_presets", P, true)
   local list = controller().presets
   local folder = controller().preset_nodes[controller().builtin_folder]
-  check(folder.name == "Built-in" and folder.parent == 1 and #folder.children == 3 and controller().ui.preset_index == 1,
+  check(folder.name == "Built-in" and folder.parent == 1 and #folder.children == 4 and controller().ui.preset_index == 1,
     "in a folder of their own, Default still selected")
-  check(#list == 4 and list[2].name == "early-game wall" and list[3].name == "mid-game wall" and list[4].name == "railway",
+  check(#list == 6 and list[2].name == "early-game wall" and list[3].name == "mid-game wall" and list[4].name == "railway",
     "after Default: " .. (list[2] and list[2].name or "?") .. ", " .. (list[3] and list[3].name or "?") .. ", " .. (list[4] and list[4].name or "?"))
   local mid = list[3].layers
   check(mid[-1].type == "turret" and mid[-1].name == "flamethrower-turret" and mid[-2].type == "pipe" and mid[0].name == "stone-wall",
     "mid-game wall: flamethrowers, a pipe line, walls")
   check(list[4].layers[1].type == "straight-rail" and list[4].layers[0].type == "electric-pole", "railway: rails and big poles")
   check(list[4].layers[1].smoothing == 2 and list[4].layers[-2].smoothing == 2, "railway: both tracks smoothed (2)")
-  for _ = 1, 3 do
+  check(list[4].follow_rails and list[4].smoothing == 2 and not list[2].follow_rails, "railway: follows the rails")
+  local showcase = controller().preset_nodes[folder.children[4]]
+  local release = controller().preset_nodes[showcase.children[1]]
+  check(showcase.name == "release showcase" and release.name == "v0.5.0" and #release.children == 2, "the release showcase, a folder in it")
+  local four = list[6].layers
+  check(list[5].name == "walled double track" and list[6].name == "four tracks" and list[5].follow_rails and list[6].follow_rails, "following the rails: two presets")
+  check(list[5].layers[1].type == "straight-rail" and list[5].layers[2].name == "stone-wall" and list[5].layers[0].name == "big-electric-pole"
+    and four[-3].type == "straight-rail" and four[3].type == "straight-rail" and four[2].type == "belt" and four[2].lines == 2, "... with all their layers")
+  for _ = 1, 5 do
     dev("select", P, "preset_select", 2)
     dev("click", P, "preset_delete")
   end

@@ -47,12 +47,13 @@ scripts/
     belt.lua pipe.lua lamp.lua land_mine.lua radar.lua solar_panel.lua accumulator.lua
     lightning_attractor.lua
   build/
-    geometry.lua         frames, spatial index, grid distance from the curve
+    geometry.lua         frames, spatial index, grid distance from the curve, square distance from a track
     planner.lua          curve + layers -> BuildPlan, as a resumable job: makes the job, runs the stages
     plan/                the planner's stages:
       common.lua           costs, sample step, cell keys, grid helpers they share
       curve.lua            samples, tangents, normals and the spatial index
       bands.lua            the band layout, the bands stage, tight-bend warnings
+      guide.lua            the guide stage: the track that presets following the rails are laid out from
       track.lua            the rails stage (fitting in build/rails.lua)
       raster.lua           the rasterize stage: cells to bands (walls, tiles, mines, path cells)
       lines.lua            the paths stage: belt and pipe lines (build/paths.lua)
@@ -233,11 +234,13 @@ storage.controllers[player_index]
                         work = {revision, plan (PlannerJob), draw (progress)}}
     draft     a drawing not in nodes yet: what the pointer starts while none is selected
     queue     ids of unselected drawings with something left to plan or draw
-    presets   {{id, parent, name, layers = {[k] = Layer}, hidden}}     (layer k: … -1, 0, 1 …):
-              the presets of preset_nodes, in the tree's order (presets.lua: sync)
+    presets   {{id, parent, name, layers = {[k] = Layer}, hidden, follow_rails, smoothing}}     (layer k: … -1, 0, 1 …):
+              the presets of preset_nodes, in the tree's order (presets.lua: sync);
+              follow_rails and its smoothing: see Follow the rails (nil: off, as in every preset from before it)
     preset_nodes  {[id] = Folder | Preset} (1: the root folder), next_preset_node
               folder:  {id, name, parent, children = {ids}, hidden, collapsed}
     builtin_folder  the id of the folder of built-in presets this player was given (nil: not yet)
+    showcase_given  {[version] = true}: the releases whose showcase presets they were given
     view      colours (names from palette.NAMED), curve_width, preview_opacity
     settings  the player's other settings, only where changed (state.SETTING_DEFAULTS)
     redraw_points   the point markers need redrawing
@@ -838,6 +841,42 @@ elevated-rails quality` if the game's rails change.
   only follows the track's.
 Rail items per piece come from `items_to_place_this` (curved pieces cost more).
 
+**Follow the rails** (`preset.follow_rails`; the planner's `follow`: its Smoothing, or
+nil). Track can't follow the curve exactly, so layers laid out from the curve run into
+it, and tracks fitted one by one aren't evenly spaced. With it on, a `guide` stage
+(`plan/guide.lua`, in place of `bends`) fits one track along the curve's middle and
+makes `job.frames` and `job.index` anew along that, so every later stage lays its layers
+out from the track. It does nothing without a rail layer. Off, plans are what they were
+(`plan_snapshot.lua`).
+- **Square distance:** `u` is then the larger of dx and dy to the track
+  (`geometry.square_distance`), not the distance along the normal. The two agree on
+  straights. Around bends only the square one is what tracks beside each other keep:
+  with the normal's, up to 15% of the tiles of a track 12 tiles out fell outside its
+  band. It's a true distance, so layers on the inside of a bend never fold over or
+  split. `C.offset_point` is its inverse.
+- **Tracks beside the guide** (`rails.parallel`) aren't fitted: they're its pieces shifted
+  by the distance D in both x and y, which stay on the rail grid for an even D.
+  Stretches facing north, east, south or west get D straight pieces more on the
+  outside of a bend, D fewer on the inside. So `bands_of` moves rail layers outward to an
+  even distance, and an odd-width layer 0 takes its half tile on the left.
+- **Room for the inner tracks:** the guide's fit gets `need`, the furthest track's
+  distance on each side. A stretch facing north, east, south or west between two turns
+  the same way must have that many straights (`too_soon`), which widens tight bends. When
+  that strays too far or doesn't get to the end, the curve is fitted again without
+  it, and the better one is used. A track that then has no room is fitted alone
+  along its own line, all of it, with a warning at each bend that's too tight.
+- **Lost track:** a fit that stalls, or doesn't close a loop, can run off for a hundred
+  tiles. Then everything is laid out from the curve after all (`job.follow` is dropped;
+  `job.smoothing` keeps the preset's Smoothing for the tracks), so only the track goes astray.
+- **Warnings:** the guide's track is compared with the curve as drawn, not as rounded by
+  `round_line` for the fit: one warning per stretch further away than the fit's tolerance. With
+  those for tracks without room, one per bend (`C.warn_bend`).
+- Rail layers with *Place* off count too, so switching one off moves nothing else.
+- Signals still take a tile beside the track, in a wall right beside it too.
+
+It plans slower, at the same work per tick: a 1,250-tile curve with four layers, one of
+them a rail, took about 520 ticks with it and 230 without (the `bench` stack plus a rail layer).
+
 A finished job keeps only what's read afterwards (`planner.KEEP_WHEN_DONE`:
 stage, layers, closed, points for drawing the curve, the plan); the per-cell
 working tables would otherwise stay in the save.
@@ -1158,9 +1197,10 @@ unique across all of them):
   puts something in there.
 
   Presets showing what a release brings go in it too, in
-  `release showcase/vX.Y.Z` (CLAUDE.md). There are none yet. The first ones need
-  code: `builtin_presets.lua` is a flat list, and players who have the folder aren't
-  given what's added to it later.
+  `release showcase/vX.Y.Z` (CLAUDE.md): `showcase` in `builtin_presets.lua`, a
+  list of `{version, presets}`. `presets.give_showcase` adds the releases a player
+  wasn't given before (`controller.showcase_given`), also on the update that brings them.
+  A deleted one doesn't come back, and who deleted `Built-in` gets none.
 
   Its blueprint book buttons (`preset_book.lua`) put the shown presets in the marked
   row in a blueprint book in the cursor, folders as books in it, and add the presets
@@ -1290,12 +1330,12 @@ tests/unit/run_all.sh                                  # all unit tests, no game
 tests/run.sh smoke                                     # loads, runs 120 ticks with a player
 tests/run.sh points                                    # the pointer, point list, closed loops
 tests/run.sh drawings                                  # many drawings: selecting by click, a preset edit reaching all, builds in line, surfaces, the manager, widgets, strings and nested books
-tests/run.sh layers                                    # layer list and detail pane, presets, view settings, the preset manager, presets to a blueprint book and back
+tests/run.sh layers                                    # layer list and detail pane, the Follow the rails row, presets, view settings, the preset manager, presets to a blueprint book and back
 tests/run.sh build                                     # preview, totals, builds in all modes, blueprints
 tests/run.sh types                                     # turrets, lamps, mines, radars, solar panels, accumulators, built over with new settings (lamp colours, flamethrowers turned, priorities, ammo requested or loaded, artillery auto targeting; lamp ghosts replaced), the ammo picker and count (with space-age: railguns fed, lightning rods on Fulgora)
 tests/run.sh paths                                     # belts and pipes: real entities flow, undergrounds pair, turned ones turned back in place (instant and ghost builds), Ghosts only (debug mode), pumps split segments, the pump picker
 tests/run.sh feeds                                     # inserters feed turrets, flamethrowers piped (straight, diagonal), gates over rails
-tests/run.sh rails                                     # continuous track, signal sides, ghosts, blueprints, gates across walls (blueprints of track on the rail grid and stamping onto the plan wherever the build lies; smoothing: fewer turns, one continuous track; elevated with the DLC: every piece carried by the supports, every signal one a player could place there, none of the supports needless, 20 apart on a straight; walls right beside them all built)
+tests/run.sh rails                                     # continuous track, signal sides, ghosts, blueprints, gates across walls (blueprints of track on the rail grid and stamping onto the plan wherever the build lies; smoothing: fewer turns, one continuous track; following the rails: three tracks and the walls beside them all built, the walls unbroken; elevated with the DLC: every piece carried by the supports, every signal one a player could place there, none of the supports needless, 20 apart on a straight; walls right beside them all built)
 tests/run.sh undo                                      # large builds undone and redone over ticks: undo spam, turned round, the player acting meanwhile, both settings, a full stack
 tests/run.sh build space-age quality elevated-rails    # same, with DLC mods enabled
 tests/gen-rail-data.sh space-age elevated-rails quality # regenerate scripts/build/rail_data.lua
@@ -1336,6 +1376,7 @@ parallel on 24 threads):
 | `paths.lua` | Belts fed only from behind and lines continuous, undergrounds paired within reach, pipe lines connected and apart, pumps (1x3 ones too); on a gentle curve, a loop and random curves. |
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
 | `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
+| `follow_rails.lua` | Presets that follow the rails: `square_distance` against brute force; parallel tracks joined, on the grid and exactly their distance apart, also round loops and with ramps; no rail tile outside its band; walls between tracks and inside a tight corner unbroken; a bend too tight for the inner track fits that one alone, with one warning however many tracks; track that gets lost takes no walls with it; track far from the drawn curve always warns, calm curves never; random stacks never overlap and plan the same in slices. |
 | `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses, arcs, rectangles and polygons (corners hit, rounded corners turning smoothly), spirals and waves; snapping of partly used handles; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam; the new shapes plan. |
 | `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, the presets of schema 11 in a tree, the built-in presets given once, current data untouched, newer data reset. |
 

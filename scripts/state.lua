@@ -50,6 +50,8 @@ local lib = {}
 
 --- @class Preset: PresetNode
 --- @field layers table<integer, Layer>   # layer index (… -1, 0, 1 …) -> layer
+--- @field follow_rails true|nil           # all layers are laid out from one track (does nothing without a rail layer)
+--- @field smoothing integer|nil           # ... with this Smoothing (nil: presets.SMOOTHING.default), instead of the rail layers' own
 
 --- @class Work  # a player's jobs (a drawing's own plan and progress: drawings.lua, DrawingWork)
 --- @field builds {id: integer, mode: BezierioBuildMode|"blueprint"}[]  # builds requested, waiting for their drawing's plan and the builds before them
@@ -74,6 +76,7 @@ local lib = {}
 --- @field preset_nodes table<integer, PresetNode>  # ... and with their folders, by id
 --- @field next_preset_node integer
 --- @field builtin_folder integer|nil    # the folder of built-in presets they were given (nil: not yet; its node is gone once deleted)
+--- @field showcase_given table<string, true>|nil  # the releases whose showcase presets they were given (presets.give_showcase)
 --- @field view ViewSettings             # how this player's drawings look
 --- @field redraw_points boolean|nil       # the point markers changed
 --- @field work Work
@@ -103,12 +106,13 @@ end
 lib.with_builtin_presets = true
 
 --- Give a player the folder of built-in presets, unless they had it before (they may
---- have deleted it).
+--- have deleted it), and in it what shows the releases since.
 --- @param controller Controller
 local function give_builtin_presets(controller)
     -- (in the game only: reading them needs the game's helpers and prototypes)
-    if not lib.with_builtin_presets or controller.builtin_folder or not (helpers and helpers.decode_string and prototypes) then return end
-    presets_lib.add_builtin(controller)
+    if not lib.with_builtin_presets or not (helpers and helpers.decode_string and prototypes) then return end
+    if not controller.builtin_folder then presets_lib.add_builtin(controller) end
+    presets_lib.give_showcase(controller)
 end
 
 --- @return Controller

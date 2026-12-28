@@ -13,6 +13,10 @@
 --- What a player adds (new, copied, imported) doesn't go in the folder of built-in
 --- presets, but in the root (tree.lua, closed): only dragging puts it in there.
 ---
+--- A preset can follow the rails (`follow_rails`, with its own `smoothing`): all its
+--- layers are laid out from one track (build/plan/guide.lua). Presets from before
+--- that, and their export strings, have neither field: they don't.
+---
 --- Export strings hold the layers as plain data: per layer the item, quality,
 --- offset and the type's own settings (not derived values like size or wire reach,
 --- which come from the prototypes when importing). Import rebuilds every layer the
@@ -36,6 +40,9 @@ lib.MAX_DEPTH = 100
 lib.MAX_PRESETS = 200
 --- Layers further out than this are dropped on import.
 lib.MAX_LAYER = 50
+
+--- The Smoothing of presets that follow the rails: the rail layer's own setting's range.
+lib.SMOOTHING = { min = 0, max = 6, default = 2 }
 
 --- An integer, or nil (JSON numbers arrive as floats; Factorio's Lua has no
 --- math.tointeger).
@@ -114,6 +121,23 @@ function lib.listed(controller)
     return out
 end
 
+--- What the planner needs to know besides the layers (planner.new_job's `follow`).
+--- @param preset Preset
+--- @return integer|nil
+function lib.follow(preset)
+    return preset.follow_rails and (preset.smoothing or lib.SMOOTHING.default) or nil
+end
+
+--- Whether a preset has a rail layer, for others to follow.
+--- @param preset Preset
+--- @return boolean
+function lib.has_rails(preset)
+    for _, layer in pairs(preset.layers) do
+        if registry.type_of(layer).placement == "rail" then return true end
+    end
+    return false
+end
+
 --- @param controller Controller
 --- @return Preset
 function lib.selected(controller)
@@ -157,12 +181,13 @@ function lib.add(controller, preset)
     sync(controller)
 end
 
---- Add a new preset with an empty layer 0, in the marked folder, and select it.
+--- Add a new preset with an empty layer 0, in the marked folder, and select it. It
+--- follows the rails, once it has any.
 --- @param controller Controller
 --- @return boolean added  # false when the list is full
 function lib.new(controller)
     if lib.room(controller) <= 0 then return false end
-    local preset = { name = "Preset", layers = { [0] = registry.new_empty(0) } }
+    local preset = { name = "Preset", layers = { [0] = registry.new_empty(0) }, follow_rails = true }
     lib.add(controller, preset)
     sync(controller, preset)
     lib.mark(controller, preset.id)
@@ -222,7 +247,8 @@ end
 function lib.copy(controller, id)
     if tree.count(controller, id) > lib.room(controller) then return nil end
     local copy = tree.copy(controller, id, function(preset)
-        return { name = lib.unique_name(controller.presets, preset.name), layers = copy_layers(preset.layers) }
+        return { name = lib.unique_name(controller.presets, preset.name), layers = copy_layers(preset.layers),
+            follow_rails = preset.follow_rails, smoothing = preset.smoothing }
     end)
     if not copy then return nil end
     controller.preset_nodes[copy].hidden = nil
@@ -303,7 +329,8 @@ function lib.to_data(preset)
         table.insert(layers, entry)
     end
     table.sort(layers, function(a, b) return a.idx < b.idx end)
-    return { format = lib.FORMAT, version = lib.VERSION, name = preset.name, layers = layers }
+    return { format = lib.FORMAT, version = lib.VERSION, name = preset.name, layers = layers,
+        follow_rails = preset.follow_rails, smoothing = preset.smoothing }
 end
 
 --- @alias LayerMaker fun(idx: integer, item: string, quality: string): Layer|nil  # nil if the item can't be used
@@ -351,7 +378,9 @@ function lib.from_data(data, make_layer)
         if not layers[idx] then layers[idx] = registry.new_empty(idx) end
     end
     local name = tree_lib.clean_name(type(data.name) == "string" and data.name or "")
-    return { name = name ~= "" and name or "Imported", layers = layers }, missing
+    local smoothing = int(data.smoothing)
+    return { name = name ~= "" and name or "Imported", layers = layers, follow_rails = data.follow_rails == true or nil,
+        smoothing = smoothing and math.max(lib.SMOOTHING.min, math.min(lib.SMOOTHING.max, smoothing)) }, missing
 end
 
 --- Export data of a node: a preset's own, or a folder's with everything in it (the
@@ -464,10 +493,11 @@ end
 
 --- The built-in presets (scripts/builtin_presets.lua), as presets; ones that
 --- can't be read are left out.
+--- @param strings string[]|nil  # default: those outside the release showcase
 --- @return Preset[]
-function lib.builtin()
+function lib.builtin(strings)
     local out = {}
-    for _, text in ipairs(builtin_strings) do
+    for _, text in ipairs(strings or builtin_strings) do
         local json = helpers.decode_string(text)
         local preset = json and lib.from_data(helpers.json_to_table(json), lib.make_layer)
         if preset then out[#out + 1] = preset end
@@ -485,6 +515,39 @@ function lib.add_builtin(controller)
         preset.name = lib.unique_name(controller.presets, preset.name)
         tree.insert(controller, preset, folder)
         sync(controller)
+    end
+end
+
+--- A folder in another one by its name, made if there's none.
+--- @param controller Controller
+--- @param parent PresetNode
+--- @param name string
+--- @return PresetNode
+local function folder_in(controller, parent, name)
+    for _, id in ipairs(parent.children) do
+        local node = controller.preset_nodes[id]
+        if node.children and node.name == name then return node end
+    end
+    return controller.preset_nodes[tree.insert(controller, { name = name, children = {} }, parent)]
+end
+
+--- Add the presets showing what each release brought, those not given before, in the
+--- folder of built-in presets (not once that's deleted); the selection stays.
+--- @param controller Controller
+function lib.give_showcase(controller)
+    local builtin = controller.preset_nodes[controller.builtin_folder]
+    if not builtin then return end
+    controller.showcase_given = controller.showcase_given or {}
+    for _, release in ipairs(builtin_strings.showcase) do
+        if not controller.showcase_given[release.version] then
+            controller.showcase_given[release.version] = true
+            local folder = folder_in(controller, folder_in(controller, builtin, "release showcase"), release.version)
+            for _, preset in ipairs(lib.builtin(release.presets)) do
+                preset.name = lib.unique_name(controller.presets, preset.name)
+                tree.insert(controller, preset, folder)
+                sync(controller)
+            end
+        end
     end
 end
 

@@ -343,6 +343,10 @@ function lib.from_data(controller, data, surface, make_layer)
 
     local known = {}
     for i, preset in ipairs(controller.presets) do known[i] = { preset = preset, layers = presets_lib.to_data(preset).layers } end
+    -- (the same preset: the same layers, laid out the same way)
+    local function same(preset, layers, other)
+        return presets_lib.follow(preset) == presets_lib.follow(other.preset) and equal(layers, other.layers)
+    end
     local found, added, missing, seen = {}, {}, {}, {}
     for i, entry in ipairs(type(data.presets) == "table" and data.presets or {}) do
         local preset, absent = presets_lib.from_data(entry, make_layer)
@@ -352,7 +356,7 @@ function lib.from_data(controller, data, surface, make_layer)
         end
         local layers = presets_lib.to_data(preset).layers
         for _, other in ipairs(known) do
-            if not found[i] and equal(layers, other.layers) then found[i] = other.preset end
+            if not found[i] and same(preset, layers, other) then found[i] = other.preset end
         end
         if not found[i] then
             found[i], added[#added + 1], known[#known + 1] = preset, preset, { preset = preset, layers = layers }

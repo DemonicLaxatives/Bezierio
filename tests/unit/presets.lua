@@ -225,6 +225,26 @@ check(back and #missing == 0, "imported")
 check(helpers.canonical_table(back.layers) == helpers.canonical_table(preset.layers), "round trip keeps every layer")
 check(back.name == "Defence", "name kept")
 
+-- Following the rails: new presets do; copied, exported and imported along
+do
+    local controller = list("Old")
+    check(presets.follow(controller.presets[1]) == nil, "a preset from before the setting doesn't follow the rails")
+    presets.new(controller)
+    local new = presets.selected(controller)
+    check(new.follow_rails == true and presets.follow(new) == presets.SMOOTHING.default and not presets.has_rails(new), "a new one does, smoothing by default")
+    new.smoothing = 5
+    presets.duplicate(controller)
+    check(presets.selected(controller) ~= new and presets.follow(presets.selected(controller)) == 5, "copied")
+    local got = presets.from_data(presets.to_data(new), make_layer)
+    check(got and presets.follow(got) == 5, "exported and imported")
+    check(back.follow_rails == nil and data.follow_rails == nil and data.smoothing == nil, "a string without it: doesn't")
+    for given, want in pairs({ [99] = 6, [-3] = 0, [4.0] = 4, [2.5] = false, x = false }) do
+        got = presets.from_data({ format = "bezierio-preset", version = 1, layers = {}, follow_rails = true, smoothing = given }, make_layer)
+        check(presets.follow(got) == (want or presets.SMOOTHING.default), "smoothing " .. tostring(given) .. " imported as " .. tostring(presets.follow(got)))
+    end
+    check(presets.from_data({ format = "bezierio-preset", version = 1, layers = {}, follow_rails = "yes" }, make_layer).follow_rails == nil, "anything but true: doesn't")
+end
+
 -- JSON gives floats and may drop or garble things
 local float = helpers.deepcopy(data)
 for _, entry in ipairs(float.layers) do entry.idx = entry.idx + 0.0; entry.offset = (entry.offset or 0) + 0.0 end

@@ -38,7 +38,7 @@ DLC = `space-age quality elevated-rails`.
 | `layers/` (turrets, lamps, mines, radars, ...), `build/plan/spaced.lua` | `types`, and `types` with DLC |
 | `build/paths.lua`, `build/plan/lines.lua`, `layers/belt.lua`, `layers/pipe.lua` | `paths` |
 | `build/feeds.lua`, `build/insert_plan.lua` | `feeds` |
-| `build/rails.lua`, `build/plan/track.lua`, `layers/rail.lua` | `rails`, and `rails` with DLC |
+| `build/rails.lua`, `build/plan/track.lua`, `build/plan/guide.lua`, `layers/rail.lua` | `rails`, and `rails` with DLC |
 | `migrations/`, `state.lua` | `tests/migrate-save.sh` |
 | `data*.lua`, `settings.lua`, `prototypes/`, `init.lua` | `smoke` |
 | several of these, `build/planner.lua`, anything not listed, or before a release | `tests/run_all.sh` (unit tests and every scenario, no lint) |

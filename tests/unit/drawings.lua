@@ -256,6 +256,16 @@ do
     ids = drawings.from_data(to, helpers.deepcopy(data), HERE, make_layer)
     check(ids and #to.presets == 3 and to.presets[2].name == "B 2" and to.presets[3].name == "A", "others are added, named apart")
 
+    -- the same layers, but following the rails: another preset
+    to = controller()
+    to.presets[2].follow_rails = true
+    ids = drawings.from_data(to, helpers.deepcopy(data), HERE, make_layer)
+    check(ids and #to.presets == 3 and presets.follow(to.presets[3]) == nil, "one following the rails isn't taken for one that doesn't")
+    local followed = helpers.deepcopy(data)
+    followed.presets[1].follow_rails, followed.presets[2].follow_rails = true, true
+    ids = drawings.from_data(to, followed, HERE, make_layer)
+    check(ids and #to.presets == 4 and presets.follow(to.presets[4]), "nor the other way round; one that does is reused")
+
     -- too many presets: refused whole
     to = controller()
     to.presets = {}

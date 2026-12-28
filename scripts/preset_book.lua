@@ -93,6 +93,7 @@ end
 --- @field source BlueprintSource          # export strings, for its tag
 --- @field layers table<integer, Layer>    # slice_layers, or a copy of the drawing's
 --- @field curve Curve|nil                 # a drawing's (nil: a preset's slice)
+--- @field follow integer|nil              # a drawing's preset's (presets.follow; a slice is too short for it)
 
 --- A book's contents: books in it (folders), and blueprints (entries).
 --- @class PresetBookNode
@@ -193,7 +194,7 @@ function lib.new_drawings_job(controller, id)
             state.refresh_layers(copy.layers)
             copies[d.preset] = copy
         end
-        entries[#entries + 1] = { name = d.name, layers = copy.layers, curve = util.table.deepcopy(d.curve),
+        entries[#entries + 1] = { name = d.name, layers = copy.layers, follow = presets.follow(d.preset), curve = util.table.deepcopy(d.curve),
             source = { curve = export_string.encode(curve_lib.to_data(d.curve)), preset = copy.text } }
         return { entry = #entries }
     end
@@ -229,7 +230,7 @@ function lib.step(job, budget)
     local used = 0
     while used < budget and job.cursor <= #job.entries do
         local entry = job.entries[job.cursor]
-        if not (job.plan or job.collect) then job.plan = planner.new_job(entry.curve or slice_curve(), entry.layers) end
+        if not (job.plan or job.collect) then job.plan = planner.new_job(entry.curve or slice_curve(), entry.layers, entry.follow) end
         if job.plan then
             local done, plan_used = planner.step(job.plan, budget - used)
             used = used + plan_used

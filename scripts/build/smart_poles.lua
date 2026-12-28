@@ -16,6 +16,7 @@
 ---              budgeted number of consumers per call)
 local vect = require("scripts.vector_math")
 local geometry = require("scripts.build.geometry")
+local C = require("scripts.build.plan.common")
 
 local lib = {}
 
@@ -417,12 +418,12 @@ function lib.step(job, walk, band, budget, h)
 
     if walk.phase == "line" then
         while walk.i <= #frames and used < budget do
-            local p = geometry.offset_point(frames[walk.i], u_mid)
+            local p, took = C.offset_point(job, frames[walk.i], u_mid)
             local n = #walk.xs
             walk.xs[n + 1], walk.ys[n + 1] = p.x, p.y
             walk.arc[n + 1] = n == 0 and 0 or walk.arc[n] + math.sqrt((p.x - walk.xs[n]) ^ 2 + (p.y - walk.ys[n]) ^ 2)
             walk.i = walk.i + 1
-            used = used + h.COST.frame
+            used = used + h.COST.frame + took
         end
         if walk.i > #frames then walk.phase, walk.i = "consumers", 1 end
     end

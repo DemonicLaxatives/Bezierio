@@ -8,6 +8,7 @@
 local registry = require("scripts.layers.registry")
 local state = require("scripts.state")
 local palette = require("scripts.palette")
+local presets = require("scripts.presets")
 local window = require("scripts.gui.window")
 local row_grip = require("scripts.gui.row_grip")
 local unlocks = require("scripts.unlocks")
@@ -64,10 +65,13 @@ function lib.add_slider_field(flow, layer, field)
         discrete_values = true,
     }
     slider.style.width = 120
-    local disabled = field.disabled_by ~= nil and layer[field.disabled_by] == true
-    if disabled then
+    local by = field.disabled_by and layer[field.disabled_by] == true and field.disabled_by
+    if not by and field.disabled_by_preset and presets.selected(state.get(flow.gui.player.index))[field.disabled_by_preset] == true then
+        by = field.disabled_by_preset
+    end
+    if by then
         slider.enabled = false
-        label.tooltip = { "tooltip.disabled-by-" .. locale_key(field.disabled_by) }
+        label.tooltip = { "tooltip.disabled-by-" .. locale_key(by) }
     end
 
     if field.labels then
@@ -82,7 +86,7 @@ function lib.add_slider_field(flow, layer, field)
             numeric = true,
             allow_decimal = false,
             allow_negative = min < 0,
-            enabled = not disabled,
+            enabled = not by,
         }
         indicator.style.width = 40
     end
@@ -458,8 +462,54 @@ local function add_bar(parent, direction)
     if direction == 1 then bar.style.top_margin = 8 end
 end
 
+--- The settings of the whole preset, above its layers: whether they follow the rails,
+--- and that track's Smoothing.
+--- @param column LuaGuiElement
+--- @param preset Preset
+local function add_follow_row(column, preset)
+    local row = column.add { type = "flow", name = "follow_frame", direction = "horizontal" }
+    row.style.vertical_align = "center"
+    row.style.horizontal_spacing = 8
+    row.style.top_margin = 4
+    row.add {
+        type = "checkbox",
+        name = "follow_rails",
+        caption = { "checkbox.follow-rails" },
+        tooltip = { "tooltip.follow-rails" },
+        state = preset.follow_rails == true,
+        tags = { group = "preset", action = "follow" },
+    }
+    local filler = row.add { type = "empty-widget" }
+    filler.style.horizontally_stretchable = true
+    row.add { type = "label", caption = { "slider-caption.smoothing" }, tooltip = { "tooltip.smoothing" } }
+    local range, value = presets.SMOOTHING, preset.smoothing or presets.SMOOTHING.default
+    local slider = row.add {
+        type = "slider",
+        name = "follow_smoothing_slider",
+        tags = { group = "preset", action = "follow_smoothing" },
+        minimum_value = range.min,
+        maximum_value = range.max,
+        value = value,
+        value_step = 1,
+        discrete_values = true,
+        enabled = preset.follow_rails == true,
+    }
+    slider.style.width = 90
+    local box = row.add {
+        type = "textfield",
+        name = "follow_smoothing_value",
+        tags = { group = "preset", action = "follow_smoothing" },
+        text = tostring(value),
+        numeric = true,
+        allow_decimal = false,
+        allow_negative = false,
+        enabled = preset.follow_rails == true,
+    }
+    box.style.width = 40
+end
+
 --- (Re)build the layer list, highest layer on top, then the detail pane (wide
---- window only).
+--- window only). A preset with rails has its own settings above it (wide window only).
 --- @param column LuaGuiElement
 --- @param player_index integer
 function lib.fill(column, player_index)
@@ -469,6 +519,8 @@ function lib.fill(column, player_index)
     local narrow = ui.narrow == true
     if not layers[ui.selected_layer] then ui.selected_layer = 0 end
 
+    local preset = presets.selected(state.get(player_index))
+    if not narrow and presets.has_rails(preset) then add_follow_row(column, preset) end
     add_bar(column, 1)
     -- The list in its own sunken pane.
     local sunken = column.add { type = "frame", name = "layer_list_frame", direction = "vertical", style = "inside_deep_frame" }

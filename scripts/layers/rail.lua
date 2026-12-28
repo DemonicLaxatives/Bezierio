@@ -23,8 +23,9 @@ return {
         { name = "signal_spacing", widget = "slider", min = 0, max = 20, default = 0 },
         -- 0: as close to the curve as rails go; higher: longer straights and
         -- steadier bends, straying further (build/rails.lua, `smoothing`); 2
-        -- calms the back and forth of the tightest fit, staying close
-        { name = "smoothing", widget = "slider", min = 0, max = 6, default = 2 },
+        -- calms the back and forth of the tightest fit, staying close. A preset that
+        -- follows the rails has one for all its layers instead (presets.SMOOTHING)
+        { name = "smoothing", widget = "slider", min = 0, max = 6, default = 2, disabled_by_preset = "follow_rails" },
         {
             name = "wall_gates", widget = "checkbox", default = true,
             visible_if = function(layer) return layer.gate_name ~= nil end,

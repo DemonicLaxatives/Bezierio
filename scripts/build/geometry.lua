@@ -8,7 +8,7 @@
 --- cell projected onto the normal. A band one unit wide is then a 4-connected
 --- staircase on diagonals (no corner-only joins between walls).
 local vect = require("scripts.vector_math")
-local abs, sqrt = math.abs, math.sqrt
+local abs, sqrt, floor = math.abs, math.sqrt, math.floor
 
 local lib = {}
 
@@ -32,6 +32,9 @@ local BUCKET = 4
 --- Max |along-tangent offset| for a frame to count as a foot point of a position
 --- (samples are at most 0.25 apart).
 local FOOT_TOLERANCE = 0.3
+
+--- More than samples are apart (0.25 at most), for square_distance's search.
+local STEP = 0.26
 
 --- grid_distance looks at foot points up to SCAN_RADIUS * nearest distance + SCAN_SLACK away.
 local SCAN_RADIUS, SCAN_SLACK = 1.415, 0.05
@@ -206,6 +209,88 @@ function lib.grid_distance(frames, index, c)
     end
     if not best_u then return nil end
     return math.floor(best_u * U_QUANTUM + 0.5) / U_QUANTUM, best_j
+end
+
+--- Signed distance of a position from a line of frames, as the larger of its offsets in
+--- x and y to the nearest point (as the crow flies on a square: Chebyshev). Nil beyond
+--- the ends of an open one.
+---
+--- On a straight it's grid_distance: the distance across, in grid cells. Around a bend
+--- they differ, and this is the one tracks laid beside each other keep: a track shifted
+--- by D in both x and y (rails.parallel) is exactly D away all along, so bands measured
+--- like this never run into it.
+---
+--- The nearest point is searched on the straight lines between samples; where a whole
+--- stretch is as near (it runs along x or y), the point nearest as usual counts. Any
+--- sample bounds how far to look: the closer `h` is, the less there is to search.
+--- @param frames CurveFrame[]
+--- @param index FrameIndex
+--- @param c Vector
+--- @param h Vector|nil  # the position of a sample near c (default: the nearest one's)
+--- @return number|nil u, integer|nil j  # j: the sample it belongs to
+function lib.square_distance(frames, index, c, h)
+    local x, y, n = c.x, c.y, #frames
+    h = h or frames[lib.nearest_frame(frames, index, c)].p
+    local first, last = frames[1].p, frames[n].p
+    local open = lib.dist2(first, last) > 1e-6
+    if open then
+        -- Past an end: the end is the nearest sample, and c isn't beside it.
+        local dh = lib.dist2(c, h)
+        for _, j in ipairs({ 1, n }) do
+            if lib.dist2(c, frames[j].p) <= dh and not frame_u(frames[j], x, y) and lib.nearest_frame(frames, index, c) == j then return nil end
+        end
+    end
+    local best, best_e, best_j, best_t, best_side = math.max(abs(x - h.x), abs(y - h.y)) + 1e-3, math.huge, nil, 0, 0
+    -- (lines are found by their first sample: up to a sample step further away)
+    local reach = best + STEP
+    for bx = floor((x - reach) / BUCKET), floor((x + reach) / BUCKET) do
+        local column = index[bx]
+        for by = floor((y - reach) / BUCKET), column and floor((y + reach) / BUCKET) or -math.huge do
+            local list = column[by]
+            local k, count = 1, list and #list or 0
+            while k <= count do
+                local j = list[k]
+                local a = frames[j].p
+                local rx, ry = x - a.x, y - a.y
+                local ax, ay = abs(rx), abs(ry)
+                local over = (ax > ay and ax or ay) - best - STEP
+                k = k + 1
+                if over > 0 then
+                    -- (the next samples can't be nearer than this either: a step each)
+                    local skip = floor(over / STEP)
+                    if skip > 0 and list[k + skip - 1] == j + skip then k = k + skip end
+                elseif j < n then
+                    local b = frames[j + 1].p
+                    local dx, dy = b.x - a.x, b.y - a.y
+                    local len2 = dx * dx + dy * dy
+                    -- The offsets fall and rise along the line: the least is where they
+                    -- are equal, or at an end, or anywhere in between (the foot point).
+                    for way = 1, len2 > 0 and 3 or 0 do
+                        local t
+                        if way == 1 then t = (rx * dx + ry * dy) / len2
+                        elseif way == 2 then t = dx ~= dy and (rx - ry) / (dx - dy) or 0
+                        else t = dx ~= -dy and (rx + ry) / (dx + dy) or 1 end
+                        t = t < 0 and 0 or (t > 1 and 1 or t)
+                        local ex, ey = rx - t * dx, ry - t * dy
+                        local d, e = abs(ex), ex * ex + ey * ey
+                        if abs(ey) > d then d = abs(ey) end
+                        if d < best - 1e-6 or (d < best + 1e-6 and (e < best_e - 1e-9 or (e < best_e + 1e-9 and j < best_j))) then
+                            best, best_e, best_j, best_t, best_side = d, e, j, t, dx * ey - dy * ex
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not best_j then return nil end
+    if open and ((best_j == 1 and best_t == 0) or (best_j == n - 1 and best_t == 1)) then
+        -- (beside the end, the nearest point past it: as if the line ran on straight)
+        best_j, best_t = best_j == 1 and best_t == 0 and 1 or n, 0
+        local f = frames[best_j]
+        best_side = ((x - f.p.x) * f.n.x + (y - f.p.y) * f.n.y) / f.w
+        best = abs(best_side)
+    end
+    return math.floor((best_side < 0 and -best or best) * U_QUANTUM + 0.5) / U_QUANTUM, best_t < 0.5 and best_j or best_j + 1
 end
 
 -- The shortcut ---------------------------------------------------------------------
@@ -410,6 +495,20 @@ end
 function lib.offset_point(f, u)
     local k = u * f.w
     return { x = f.p.x + k * f.n.x, y = f.p.y + k * f.n.y }
+end
+
+--- The point at square distance u from the line, near the normal through frame f:
+--- offset_point's, put right around bends (one correction is close enough).
+--- @param frames CurveFrame[]
+--- @param index FrameIndex
+--- @param f CurveFrame
+--- @param u number
+--- @return Vector
+function lib.square_offset_point(frames, index, f, u)
+    local p = lib.offset_point(f, u)
+    local there = u ~= 0 and lib.square_distance(frames, index, p, f.p)
+    if not there then return p end
+    return lib.offset_point(f, u + math.max(-abs(u) / 2, math.min(abs(u) / 2, u - there)))
 end
 
 return lib

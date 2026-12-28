@@ -136,6 +136,7 @@ remote.add_interface("bezierio-dev", {
     add_builtin_presets = function(player_index, in_folder)
         if in_folder then
             presets.add_builtin(state.get(player_index))
+            presets.give_showcase(state.get(player_index))
         else
             for _, preset in ipairs(presets.builtin()) do presets.add(state.get(player_index), preset) end
         end
@@ -229,7 +230,7 @@ remote.add_interface("bezierio-dev", {
     end,
     --- The plan for the current curve and layers, computed in one go.
     plan = function(player_index)
-        return planner.plan(state.curve(player_index), state.layers(player_index))
+        return planner.plan(state.curve(player_index), state.layers(player_index), presets.follow(presets.selected(state.get(player_index))))
     end,
     --- True when this player's planning, drawing and building have caught up.
     idle = function(player_index)
