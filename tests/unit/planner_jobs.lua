@@ -52,12 +52,16 @@ cases = cases + extra / #budgets
 
 -- A rail layer that connects to track on the map.
 local track_helpers = dofile(helpers.repo .. "/tests/unit/track_helpers.lua")
-for i, smoothing in ipairs({ 0, 2 }) do
+for i, smoothing in ipairs({ 0, 2, 2, 2 }) do
     local points, things = helpers.random_points(r), track_helpers.line(1, i == 1)
     for _, rail in ipairs(track_helpers.line(31)) do things[#things + 1] = rail end
     cases = cases + 1
     if helpers.take() then
         local layers, surface = { [0] = track_helpers.layer({ smoothing = smoothing }) }, track_helpers.surface(things)
+        -- (over ramps, from elevated track)
+        if i > 2 then
+            for field, value in pairs({ connect_levels = i == 3 and "each" or "shared", elevated = true, can_elevate = true, support_name = "rail-support", support_item = "rail-support", ramp_item = "rail-ramp" }) do layers[0][field] = value end
+        end
         local expected = helpers.canonical(helpers.plan(points, layers, nil, nil, nil, surface))
         for _, budget in ipairs(budgets) do
             if helpers.canonical(helpers.plan(points, layers, budget, nil, nil, surface)) ~= expected then

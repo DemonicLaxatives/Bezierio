@@ -283,32 +283,61 @@ end
 --- @param signal GraphSignal
 function lib.free_tile(g, signal) g.signal_tiles[tile_key(signal.x, signal.y, signal.up)] = nil end
 
---- Whether a tile is under track that's there, or a signal of it. (On the ground.)
+--- A tile's number, whatever the level.
+--- @param x number
+--- @param y number
+--- @return integer
+function lib.tile(x, y) return tile_key(x, y) end
+
+--- What's under a tile, worked out a bucket at a time.
 --- @param g RailGraph
+--- @param known table<integer, table<integer, any>>  # bucket -> tile -> that
 --- @param x integer
 --- @param y integer
---- @return boolean
-function lib.on_track(g, x, y)
+--- @param what fun(piece: GraphPiece): any  # what a piece counts as (nil: nothing)
+--- @return any
+local function tile_of(g, known, x, y, what)
     lib.load(g, x, y)
     local at = bucket(x, y)
-    if not g.tiles[at] then
+    if not known[at] then
         local tiles = {}
         for bx = -1, 1 do
             for by = -1, 1 do
                 for _, id in ipairs(g.near[bucket(x + bx * BUCKET, y + by * BUCKET)] or {}) do
                     local piece = g.pieces[id]
-                    if piece.there and not piece.up then
+                    local kind = what(piece)
+                    if kind then
                         g.work = g.work + 1
-                        for _, c in ipairs(data.cells[piece.shape]) do tiles[tile_key(piece.x + c[1], piece.y + c[2])] = true end
+                        for _, c in ipairs(data.cells[piece.shape]) do
+                            local key = tile_key(piece.x + c[1], piece.y + c[2])
+                            tiles[key] = tiles[key] == "ramp" and "ramp" or kind
+                        end
                     end
                 end
             end
         end
-        g.tiles[at] = tiles
+        known[at] = tiles
     end
-    local key = tile_key(x, y)
-    return g.tiles[at][key] or g.signal_tiles[key] ~= nil
+    return known[at][tile_key(x, y)]
 end
+
+local function there_on_ground(piece) return piece.there and not piece.up or nil end
+local function rail_or_ramp(piece) return piece.name == "rail-ramp" and "ramp" or "rail" end
+
+--- Whether a tile is under track that's there, or a signal of it. (On the ground.)
+--- @param g RailGraph
+--- @param x integer
+--- @param y integer
+--- @return boolean
+function lib.on_track(g, x, y) return tile_of(g, g.tiles, x, y, there_on_ground) or g.signal_tiles[tile_key(x, y)] ~= nil end
+
+--- What a tile is under, on either level, planned or there.
+--- @param g RailGraph
+--- @param known table<integer, table<integer, string>>  # what was worked out before (as long as no planned track changes)
+--- @param x integer
+--- @param y integer
+--- @return "rail"|"ramp"|nil
+function lib.under_track(g, known, x, y) return tile_of(g, known, x, y, rail_or_ramp) end
 
 --- The joint a state leads to.
 --- @param g RailGraph

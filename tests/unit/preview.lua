@@ -6,7 +6,7 @@ local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/uni
 
 -- As much of the game as drawing needs.
 defines = setmetatable({}, { __index = function(_, _) return setmetatable({}, { __index = function() return 0 end }) end })
-script = { on_event = function() end, mod_name = "Bezierio" }
+script = { on_event = function() end, mod_name = "Bezierio", active_mods = {} }
 settings = { global = {} }
 local objects, order = {}, 0
 local function drawer(kind)

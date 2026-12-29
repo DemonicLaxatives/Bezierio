@@ -43,10 +43,9 @@ local RAMP = 16
 --- @class RampGroup  # tracks to join with one ramp
 --- @field down boolean      # trains go down it
 --- @field long number       # the longest curve
---- @field want integer|nil  # steps to turn in all (nil: any)
+--- @field want integer|nil  # steps to turn from the first rail end of the source to the first of the sink (nil: any)
 --- @field sources LegEnd[][]
 --- @field sinks LegEnd[][]
---- @field at Vector
 
 --- @class RampCurve
 --- @field source integer|nil  # which source it comes from
@@ -81,6 +80,8 @@ local RAMP = 16
 
 --- (more than there are shapes from a rail end)
 local PICK = 65536
+--- (more than twice the steps there can be to turn, on a track that bends too)
+local NETS = 64
 
 local function steps(from, to) return (to - from + 8) % 16 - 8 end
 
@@ -146,16 +147,19 @@ end
 --- Where the shapes from one rail end lead.
 --- @param s RampSearch
 --- @param e LegEnd
+--- @param first_end LegEnd  # the leg's
 --- @param source boolean
 --- @return number used
-local function match(s, e, source)
+local function match(s, e, first_end, source)
     local costs, picks, total, want = s.costs[s.lane], s.picks[s.lane], s.total, s.group.want
     local at, first = source and s.from or s.to, s.cursor * PICK
     local list = lib.shapes(source and e.direction or (e.direction + 8) % 16)
+    -- (what the track itself turns up to there doesn't count)
+    local bend = steps(first_end.direction, e.direction)
     for i, shape in ipairs(list) do
         if shape.cost > s.group.long then return i * lib.MATCH_COST end
         -- (where the ramp starts, and the way trains go on it)
-        local x, y, d, net = e.x + shape.x, e.y + shape.y, shape.d, shape.net
+        local x, y, d, net = e.x + shape.x, e.y + shape.y, shape.d, shape.net + bend
         if not source then
             d = (d + 8) % 16
             x = x + (d == 12 and RAMP or d == 4 and -RAMP or 0)
@@ -163,7 +167,7 @@ local function match(s, e, source)
             if want then net = want + net end
         end
         local key = ((x + 1048576) * 2097152 + y + 1048576) * 4 + d / 4
-        if want then key = key * 32 + net + 16 end
+        if want then key = key * NETS + net + NETS / 2 end
         if source or s.from[key] then
             local cost, known = e.far + shape.cost, costs[key]
             if not known or cost < known then
@@ -215,7 +219,7 @@ end
 --- @param key integer
 --- @return RailPiece ramp, RampCurve[] curves
 local function lay(s, key)
-    local group, place = s.group, s.group.want and math.floor(key / 32) or key
+    local group, place = s.group, s.group.want and math.floor(key / NETS) or key
     local d = place % 4 * 4
     place = math.floor(place / 4)
     local x, y = math.floor(place / 2097152) - 1048576, place % 2097152 - 1048576
@@ -280,7 +284,7 @@ function lib.step(s, budget, ask)
         if leg then
             s.costs[s.lane], s.picks[s.lane] = s.costs[s.lane] or {}, s.picks[s.lane] or {}
             if leg[s.cursor] then
-                used = used + match(s, leg[s.cursor], s.lane <= n)
+                used = used + match(s, leg[s.cursor], leg[1], s.lane <= n)
                 s.cursor = s.cursor + 1
             else
                 s.lane, s.cursor = s.lane + 1, 1

@@ -61,17 +61,31 @@ function lib.signals_crossings(layer)
         and registry.type_of(layer).placement == "rail"
 end
 
---- Whether a layer's track gets turns to and from the track that's there.
+--- Whether a layer's track gets turns to and from the track that's there on its own level.
 --- @param layer Layer
 --- @return boolean
 function lib.connects(layer)
     return layer.connect_track == true and registry.type_of(layer).placement == "rail"
 end
 
+--- Which ramps lead to and from the track on the other level.
+--- @param layer Layer
+--- @return "each"|"shared"|nil  # one for each turn, or shared ones; nil: not connected to that
+function lib.ramps_to(layer)
+    local levels = layer.connect_levels
+    if levels ~= "each" and levels ~= "shared" or registry.type_of(layer).placement ~= "rail" then return nil end
+    return layer.can_elevate and layer.support_name and layer.ramp_item and levels or nil
+end
+
+--- Whether a layer's track is joined to the track that's there, on either level.
+--- @param layer Layer
+--- @return boolean
+function lib.joins(layer) return lib.connects(layer) or lib.ramps_to(layer) ~= nil end
+
 --- Whether a layer's plan depends on the track that's there.
 --- @param layer Layer
 --- @return boolean
-function lib.reads_track(layer) return lib.signals_crossings(layer) or lib.connects(layer) end
+function lib.reads_track(layer) return lib.signals_crossings(layer) or lib.joins(layer) end
 
 --- Whether other entities leave room for a signal. (Signals stand beside rails, on
 --- tiles a rail piece clips. Ones on elevated track are up there too: nothing on the
@@ -229,7 +243,7 @@ local function lay_track(job, track, fit)
                 if job.occupied[cell_key(at.x + c[1], at.y + c[2])] then return false end
             end
             -- (by track that's there: its supports and the ground track below are in the way)
-            if lib.connects(layer) and not existing_track.fits_support(job.world, layer.support_name, at) then return false end
+            if lib.joins(layer) and not existing_track.fits_support(job.world, layer.support_name, at) then return false end
             for _, c in ipairs(cells) do job.occupied[cell_key(at.x + c[1], at.y + c[2])] = true end
             return true
         end
@@ -281,7 +295,7 @@ local function stage_rails(job, budget)
         for b, band in ipairs(job.bands) do
             if registry.type_of(band.layer).placement == "rail" then table.insert(job.rail_queue, b) end
             if lib.signals_crossings(band.layer) then job.tracks = job.tracks or {} end
-            if lib.connects(band.layer) and job.world then job.tracks, job.fits = job.tracks or {}, {} end
+            if lib.joins(band.layer) and job.world then job.tracks, job.fits = job.tracks or {}, {} end
         end
     end
     while used < budget do
@@ -421,7 +435,7 @@ local function stage_connect(job, budget)
         if not work.connections then
             local ways = {}
             for t, track in ipairs(tracks) do
-                ways[t] = { on = lib.connects(track.layer), travel = track.layer.direction_of_travel or 1, ids = track.ids, pieces = track.pieces, closed = track.closed }
+                ways[t] = { on = lib.connects(track.layer), levels = lib.ramps_to(track.layer), travel = track.layer.direction_of_travel or 1, ids = track.ids, pieces = track.pieces, closed = track.closed }
             end
             work.connections = connections.new(work.graph, ways)
         end

@@ -16,7 +16,7 @@ end
 
 -- The parts of the game API that migrations and state.lua use.
 local cleared, destroyed = 0, 0
-script = { mod_name = "Bezierio" }
+script = { mod_name = "Bezierio", active_mods = {} }
 rendering = { clear = function() cleared = cleared + 1 end }
 local screen = {}
 local NAUVIS = { valid = true, name = "nauvis" }

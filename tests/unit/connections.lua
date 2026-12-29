@@ -506,6 +506,200 @@ do
     check("... short ones: " .. longest, longest <= 1000, true)
 end
 
+-- Between levels, over ramps -----------------------------------------------------------
+
+--- What's wrong with the turns between levels: each changes level once, over a ramp, and
+--- the ramps keep off all other track.
+local function ramp_faults(g, job)
+    local under, out = {}, {}
+    local function put(name, piece, what)
+        for _, c in ipairs(data.cells[name .. "/" .. piece.direction]) do
+            local key = math.floor(piece.x + c[1]) .. "," .. math.floor(piece.y + c[2])
+            under[key] = under[key] or {}
+            table.insert(under[key], what)
+        end
+    end
+    for _, p in ipairs(g.pieces) do if not p.gone then put(p.name, p, { id = p }) end end
+    for i, turn in ipairs(job.turns) do
+        local ramp
+        for k, p in ipairs(turn.pieces) do
+            put(p.ground_name, p, { turn = i, k = k })
+            if p.ground_name == "rail-ramp" then
+                if ramp then out[#out + 1] = "two ramps" end
+                ramp = k
+            end
+        end
+        if ramp then
+            for k, p in ipairs(turn.pieces) do
+                if k ~= ramp and p.up == nil then out[#out + 1] = "no level" end
+                if k ~= ramp and p.up ~= turn.pieces[k < ramp and 1 or #turn.pieces].up then out[#out + 1] = "level" end
+            end
+            if turn.pieces[1].up == turn.pieces[#turn.pieces].up or ramp == 1 or ramp == #turn.pieces then out[#out + 1] = "no change of level" end
+        end
+    end
+    for i, turn in ipairs(job.turns) do
+        for k, p in ipairs(turn.pieces) do
+            for _, c in ipairs(p.ground_name == "rail-ramp" and data.cells["rail-ramp/" .. p.direction] or {}) do
+                for _, what in ipairs(under[math.floor(p.x + c[1]) .. "," .. math.floor(p.y + c[2])]) do
+                    if what.id and not (what.id.name == "rail-ramp" and what.id.x == p.x and what.id.y == p.y) or what.turn and what.turn ~= i or what.k and math.abs(what.k - k) > 1 then
+                        out[#out + 1] = string.format("turn %d's ramp by %s", i, what.id and "a track" or "turn " .. what.turn)
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return table.concat(out, ", ")
+end
+local function ramp_count(job)
+    local n, seen = 0, {}
+    for _, turn in ipairs(job.turns) do
+        for _, p in ipairs(turn.pieces) do
+            local key = p.x .. "," .. p.y
+            if p.ground_name == "rail-ramp" and not seen[key] then n, seen[key] = n + 1, true end
+        end
+    end
+    return n
+end
+--- A new elevated track facing `d` (`up` false: on the ground), over an old one facing
+--- `old_d` on the other level.
+local function over(d, old_d, old_one_way, up)
+    local g = graph.new()
+    local new = through(g, 1, 1, d, 60, 1, up ~= false)
+    local old = through(g, 1, 1, old_d, 60, nil, up == false)
+    if old_one_way then
+        signal(g, old[3])
+        signal(g, old[#old - 3])
+    end
+    return g, new, old
+end
+local EACH = { on = false, levels = "each" }
+local function each(opts)
+    local out = { on = false, levels = "each" }
+    for k, v in pairs(opts or {}) do out[k] = v end
+    return out
+end
+
+for _, up in ipairs({ true, false }) do
+    local what = up and "elevated over ground: " or "ground under elevated: "
+    local g, new, old = over(4, 8, true, up)
+    local job = solve(g, { connecting(g, new, EACH) })
+    check(what .. "one-way, one-way", joins(g, job, { new = new, old = old }) .. " " .. #job.unconnected, "new>old old>new 0")
+    check("... a ramp each", ramp_count(job), 2)
+    check("... that fit", ramp_faults(g, job), "")
+    local whole = text(job)
+    g, new, old = over(4, 8, true, up)
+    local sliced, longest = solve(g, { connecting(g, new, EACH) }, nil, 1)
+    check("... in small steps", text(sliced), whole)
+    check("... short ones: " .. longest, longest <= 1000, true)
+
+    g, new, old = over(4, 8, false, up)
+    job = solve(g, { connecting(g, new, EACH) })
+    check(what .. "one-way, two-way", joins(g, job, { new = new, old = old }) .. " " .. travels(job), "new>old new>old old>new old>new 1111")
+    check("... ramps that fit", ramp_faults(g, job), "")
+    g, new, old = over(4, 8, false, up)
+    job = solve(g, { connecting(g, new, each({ travel = 0 })) })
+    check(what .. "two-way, two-way", joins(g, job, { new = new, old = old }) .. " " .. travels(job), "new>old new>old new>old new>old 0000")
+
+    g, new, old = over(4, 8, true, up)
+    job = solve(g, { connecting(g, new, EACH) }, function() return false end)
+    check(what .. "nothing fits", #job.turns .. " " .. #job.unconnected, "0 1")
+    g, new, old = over(4, 8, true, up)
+    job = solve(g, { connecting(g, new) })
+    check(what .. "turned off", #job.turns + #job.unconnected, 0)
+end
+do
+    local g, new = cross(8, true)
+    local job = solve(g, { connecting(g, new, EACH) })
+    check("only between levels, on the same one", #job.turns + #job.unconnected, 0)
+end
+
+for d = 5, 11 do
+    local g, new, old = over(4, d, true)
+    local job = solve(g, { connecting(g, new, EACH) })
+    check("over track facing " .. d, joins(g, job, { new = new, old = old }), d < 11 and "new>old old>new" or "")
+    check("... marked", #job.unconnected, d < 11 and 0 or 1)
+    check("... ramps", ramp_faults(g, job), "")
+end
+do
+    local g, new = over(6, 5, true)
+    local job = solve(g, { connecting(g, new, EACH) })
+    check("two slanted tracks", #job.turns .. " " .. #job.unconnected, "0 1")
+end
+
+--- A double line facing `d` and back, over one southwards and northwards, `gap` apart, on
+--- the other level; their middle at (1, 1).
+local function double_over(d, gap)
+    local g = graph.new()
+    local x, y = rails.unit(d)
+    -- (as far apart across it as `gap`, at least)
+    local tracks = {
+        on = through(g, 1 - y * gap / 2, 1 + x * gap / 2, d, 60, 1, true), back = through(g, 1 + y * gap / 2, 1 - x * gap / 2, (d + 8) % 16, 60, 2, true),
+        south = through(g, 1 - gap / 2, 1, 8, 60), north = through(g, 1 + gap / 2, 1, 0, 60),
+    }
+    for _, states in ipairs({ tracks.south, tracks.north }) do
+        signal(g, states[3])
+        signal(g, states[#states - 3])
+    end
+    return g, tracks, function(levels) return { connecting(g, tracks.on, { on = false, levels = levels }), connecting(g, tracks.back, { on = false, levels = levels }) } end
+end
+local ALL = "back>north back>south north>back north>on on>north on>south south>back south>on"
+for _, d in ipairs({ 4, 6 }) do
+    for _, gap in ipairs({ 4, 6, 8 }) do
+        local label = string.format("double over double facing %d, %d apart", d, gap)
+        local g, tracks, new = double_over(d, gap)
+        new = new("each")
+        local job = solve(g, new)
+        check(label, joins(g, job, tracks) .. " " .. #job.unconnected, ALL .. " 0")
+        check("... ramps", ramp_count(job) .. ramp_faults(g, job), "8")
+        local after = built(g, job, new)
+        for _, track in ipairs(new) do
+            for k, p in ipairs(track.pieces) do
+                local id = graph.add(after, p.ground_name, p.direction, p.x, p.y, p.up) --[[@as integer]]
+                local piece = after.pieces[id]
+                track.ids[k], piece.track = id, track == new[1] and 1 or 2
+                piece.forward = piece.ends[1].x == p.goal.x and piece.ends[1].y == p.goal.y and piece.ends[1].direction == p.goal.direction and 1 or 2
+            end
+        end
+        local count = #after.pieces
+        local again = solve(after, new)
+        check("... built twice", text(again), text(job))
+        check("... each piece's level known", ramp_faults(graph.new(), again), "")
+        check("... with nothing new", #after.pieces, count)
+    end
+end
+
+-- On both levels at once: a new elevated track over one on the ground and one up there
+do
+    local g = graph.new()
+    local tracks = { new = through(g, 1, 1, 4, 90, 1, true), low = through(g, -39, 1, 8, 60), high = through(g, 41, 1, 8, 60, nil, true) }
+    signal(g, tracks.low[3])
+    signal(g, tracks.high[3])
+    local job = solve(g, { connecting(g, tracks.new, { levels = "each" }) })
+    check("over track of both levels", joins(g, job, tracks) .. " " .. #job.unconnected, "high>new low>new new>high new>low 0")
+    check("... ramps", ramp_count(job) .. ramp_faults(g, job), "2")
+end
+
+-- A track that ends 30 tiles after the crossing
+do
+    local g = graph.new()
+    local new, old = lay(g, -120, 1, 4, "s75", 1, true), through(g, 1, 1, 8, 60)
+    signal(g, old[3])
+    local job = solve(g, { connecting(g, new, EACH) })
+    check("near its end", joins(g, job, { new = new, old = old }) .. " " .. #job.unconnected, "new>old old>new 0")
+    check("... ramps", ramp_faults(g, job), "")
+end
+
+-- A new elevated line past a junction between levels, over some of its turns: to its tracks only
+do
+    local g, _, new = double_over(4, 4)
+    new = new("each")
+    local after = built(g, solve(g, new), new)
+    local tracks = { line = through(after, 1, 31, 4, 60, 1, true), south = through(after, -1, 1, 8, 60), north = through(after, 3, 1, 0, 60) }
+    local job = solve(after, { connecting(after, tracks.line, EACH) })
+    check("past a junction between levels: only with its tracks", joins(after, job, tracks) .. " " .. #job.unconnected, "line>north line>south north>line south>line 0")
+end
+
 -- Where a track ends ------------------------------------------------------------------
 
 --- A new track eastwards along y = 1 from x1 to x2 (even), and one southwards at x = 1.
@@ -1129,6 +1323,39 @@ do
     local at, n = graph.onward(g, { x = -24, y = 41, direction = 4, up = true })[1], 0
     while at do at, n = graph.after(g, at)[1], n + 1 end
     check("... one track in the graph", n, 17)
+end
+
+-- Over track on the ground, up on elevated track: a ramp for each turn
+do
+    local points = { { x = -120, y = 1 }, { x = 120, y = 1 } }
+    local FIELDS = { connect_track = false, elevated = true, ramps = false, can_elevate = true, support_name = "rail-support", support_item = "rail-support",
+        ramp_item = "rail-ramp", connect_levels = "each" }
+    local old = track_helpers.line(1)
+    local function plan_with(fields, budget)
+        local layer = track_helpers.layer(FIELDS)
+        for k, v in pairs(fields) do layer[k] = v end
+        return helpers.plan(points, { [0] = layer }, budget, nil, nil, track_helpers.surface(old))
+    end
+    local function count(plan, name)
+        local n = 0
+        for _, e in ipairs(plan.entities) do if e.name == name then n = n + 1 end end
+        return n
+    end
+    local function same(a, b) return helpers.canonical(a) == helpers.canonical(b) end
+    local off, on = plan_with({ connect_levels = "off" }), plan_with({})
+    check("between levels: two ramps", count(off, "rail-ramp") .. " " .. count(on, "rail-ramp"), "0 2")
+    check("... to pay for", on.extra_counts[0]["rail-ramp"], 2)
+    check("... curves of both levels", count(on, "elevated-curved-rail-a") > 0 and count(on, "curved-rail-a") > 0, true)
+    check("... carried", count(on, "rail-support") > count(off, "rail-support") and #on.warnings, 0)
+    check("... signalled, and all there", on.unsignalled .. " " .. on.unconnected, "0 0")
+    check("... in slices", same(plan_with({}, 1), on) and same(plan_with({}, 50), on), true)
+    check("... nil is off", same(plan_with({ connect_levels = false }), off), true)
+    -- (a preset from a game with the mod)
+    check("... off without Elevated Rails", same(plan_with({ can_elevate = false }), plan_with({ can_elevate = false, connect_levels = "off" })), true)
+    -- (new ground track doesn't see to it that there's anything on the other level)
+    check("... ground track over ground track", same(plan_with({ elevated = false }), plan_with({ elevated = false, connect_levels = "off" })), true)
+    -- (what the plan depends on)
+    check("... without Signal crossings", plan_with({ signal_crossings = false }).unconnected, 0)
 end
 
 -- Poles along the track keep off what's there ------------------------------------------

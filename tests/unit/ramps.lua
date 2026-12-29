@@ -73,7 +73,7 @@ end
 
 --- Tracks {x, y, direction} that trains come from and go to, as a group.
 local function group(sources, sinks, down, long, want)
-    local g = { down = down, long = long, want = want, sources = {}, sinks = {}, at = { x = 0, y = 0 } }
+    local g = { down = down, long = long, want = want, sources = {}, sinks = {} }
     for i, t in ipairs(sources) do g.sources[i] = leg(t[1], t[2], t[3], true, down) end
     for i, t in ipairs(sinks) do g.sinks[i] = leg(t[1], t[2], t[3], false, not down) end
     return g
@@ -148,6 +148,39 @@ for _, t in ipairs(ONE) do
             end
         end
     end
+end
+
+-- A track that bends: how much there is to turn depends on where it's left
+do
+    local g = group({ { 0, 0, 4 } }, { { 0, 0, 8 } }, true, ramps.EACH, 4)
+    local first = g.sources[1][1]
+    local at, bent, far = { x = first.x, y = first.y, direction = 12 }, {}, 0
+    for _, move in ipairs({ 1, 1, 0, 0, 0, 0, 0, 0 }) do
+        for _, ext in ipairs(rails.extensions(at.direction)) do
+            if ext.goal.direction == (at.direction + move) % 16 then
+                far = far + math.sqrt(ext.goal.x ^ 2 + ext.goal.y ^ 2)
+                at = { x = at.x + ext.goal.x, y = at.y + ext.goal.y, direction = ext.goal.direction }
+                bent[#bent + 1] = { x = at.x, y = at.y, direction = (at.direction + 8) % 16, far = far, up = true }
+                break
+            end
+        end
+    end
+    table.insert(bent, 1, first)
+    g.sources[1] = bent
+    -- (only from past the bend)
+    local function past(...)
+        local fit, used = off({ { 0, 0, 8 } })(...)
+        local curves = select(2, ...)
+        if curves[1].leg.direction ~= 6 then return nil, used end
+        return fit, used
+    end
+    local found = run(g, past)
+    check("from past a bend", found and faults(g, found), "")
+    -- (4 steps less the 2 of the bend)
+    g.sources[1] = { table.unpack(bent, 3) }
+    g.want = 2
+    local alone = run(g, past)
+    check("... as without it", found and alone and found.cost, alone and alone.cost)
 end
 
 -- A double line over a double line, sharing it ------------------------------------------

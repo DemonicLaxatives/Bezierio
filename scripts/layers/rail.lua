@@ -27,6 +27,10 @@ return {
             visible_if = function(layer) return layer.chain_signal_name ~= nil end,
         },
         { name = "connect_track", widget = "checkbox", default = false },
+        {
+            name = "connect_levels", widget = "choice", options = { "off", "each", "shared" }, label_prefix = "bezierio-connect-levels", default = "off",
+            visible_if = function(layer) return layer.can_elevate == true end,
+        },
         -- 0: as close to the curve as rails go; higher: longer straights and
         -- steadier bends, straying further (build/rails.lua, `smoothing`); 2
         -- calms the back and forth of the tightest fit, staying close. A preset that
