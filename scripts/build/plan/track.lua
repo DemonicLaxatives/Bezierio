@@ -305,7 +305,9 @@ local function stage_signals(job, budget)
         track.ids = track.ids or {}
         if piece then
             local name, up = piece.ground_name or piece.name, track.elevated and piece.ground_name ~= "rail-ramp"
-            used = used + 2 + rail_graph.load(g, piece.x, piece.y)
+            local before = g.work
+            rail_graph.load(g, piece.x, piece.y)
+            used = used + 2 + g.work - before
             local id = rail_graph.add(g, name, piece.direction, piece.x, piece.y, up) --[[@as integer]]
             local known = g.pieces[id]
             track.ids[work.piece] = id

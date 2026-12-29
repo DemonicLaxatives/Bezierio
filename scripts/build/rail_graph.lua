@@ -42,6 +42,7 @@ local lib = {}
 --- @field near table<integer, integer[]>    # bucket -> pieces
 --- @field signals table<integer, GraphSignal>  # spot key -> the signal there
 --- @field signal_tiles table<integer, integer>  # tile -> the spot key of the signal on it
+--- @field work number  # work units used so far (reading the map, following track)
 --- @field legacy {x: number, y: number}[]  # rails from before 2.0: nothing is known about them
 
 --- Bucket size (tiles) for finding pieces near each other.
@@ -92,7 +93,7 @@ end
 --- @param world TrackWorld|nil
 --- @return RailGraph
 function lib.new(world)
-    return { world = world, pieces = {}, by_key = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, legacy = {} }
+    return { world = world, pieces = {}, by_key = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, work = 0, legacy = {} }
 end
 
 --- A state as a number: piece `id`, left by side 1 or 2.
@@ -161,14 +162,13 @@ end
 --- @param g RailGraph
 --- @param x number
 --- @param y number
---- @return number used  # work units
 function lib.load(g, x, y)
     local read = existing_track.read(g.world, x, y)
-    if not read then return 0 end
+    if not read then return end
     for _, rail in ipairs(read.rails) do lib.add(g, rail.name, rail.direction, rail.x, rail.y, rail.up) end
     for _, signal in ipairs(read.signals) do lib.add_signal(g, signal) end
     for _, at in ipairs(read.legacy) do g.legacy[#g.legacy + 1] = at end
-    return existing_track.COST + #read.rails
+    g.work = g.work + existing_track.COST + 4 * #read.rails
 end
 
 --- The joint a state leads to.
@@ -191,6 +191,7 @@ function lib.turned(e) return { x = e.x, y = e.y, direction = (e.direction + 8) 
 --- @return integer[]
 function lib.after(g, state)
     local e = lib.joint(g, state)
+    g.work = g.work + 2
     lib.load(g, e.x, e.y)
     local out = {}
     for _, other in ipairs(g.by_end[lib.key(lib.turned(e))] or {}) do out[#out + 1] = lib.back(other) end
@@ -214,6 +215,7 @@ end
 function lib.crossings(g, id)
     local piece = g.pieces[id]
     if piece.crosses then return piece.crosses end
+    g.work = g.work + 10
     lib.load(g, piece.x, piece.y)
     local out, key = {}, piece.name .. "/" .. piece.direction
     for bx = -1, 1 do
@@ -356,6 +358,7 @@ end
 --- @return boolean
 function lib.room(g, e, spot)
     spot = spot or lib.spot(e)
+    g.work = g.work + 10
     lib.load(g, spot.x, spot.y)
     local there = g.signal_tiles[tile_key(spot.x, spot.y, spot.up)]
     if there and not g.signals[there].in_way then return false end

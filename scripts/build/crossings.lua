@@ -213,13 +213,11 @@ end
 --- @param kind "entry"|"exit"
 --- @param track integer
 --- @param free fun(spot: GraphSignal, foreign: boolean): boolean
---- @return integer used
 local function look(job, from, kind, track, free)
-    local g, seen, stack, looked = job.graph, { [from] = true }, { { from, 0 } }, 0
+    local g, seen, stack = job.graph, { [from] = true }, { { from, 0 } }
     local step = kind == "entry" and graph.before or graph.after
     while stack[1] do
         local state, depth = table.unpack(table.remove(stack))
-        looked = looked + 1
         for _, other in ipairs(used(job, step(g, state))) do
             if not seen[other] then
                 seen[other] = true
@@ -264,7 +262,6 @@ local function look(job, from, kind, track, free)
             end
         end
     end
-    return looked
 end
 
 --- Whether a stretch goes on without a crossing, switch or end up to its next signal
@@ -398,7 +395,7 @@ function STAGES.find(job, i)
     local g = job.graph
     local piece = g.pieces[i]
     if not piece then return "choose" end
-    if not piece.track then return nil, 1 end
+    if not piece.track then return end
     for _, other in ipairs(graph.crossings(g, i)) do
         local track = job.tracks[piece.track].on and piece.track or g.pieces[other].track
         if track and job.tracks[track].on then
@@ -428,27 +425,24 @@ function STAGES.find(job, i)
             if (at.x - piece.x) ^ 2 + (at.y - piece.y) ^ 2 < LEGACY_NEAR ^ 2 then mark(job, piece.x, piece.y) end
         end
     end
-    return nil, 4
 end
 
 function STAGES.choose(job, i, free)
     local id = job.list[i]
     if not id then return "drop" end
-    local done = 0
     for side = 1, 2 do
         local state = graph.state(id, side)
         if runs(job, state) then
-            done = done + look(job, state, "entry", job.at[id], free) + look(job, state, "exit", job.at[id], free)
+            look(job, state, "entry", job.at[id], free)
+            look(job, state, "exit", job.at[id], free)
         end
     end
-    return nil, 10 + 5 * done
 end
 
 function STAGES.drop(job, i)
     local chosen = job.chosen[i]
     if not chosen then return "clear" end
     if chosen.exit and not chosen.paired then drop_next(job, chosen) end
-    return nil, 5
 end
 
 function STAGES.clear(job, i)
@@ -458,7 +452,6 @@ function STAGES.clear(job, i)
         if chosen.entry then clear(job, chosen, graph.before, lib.NEAR) end
         if chosen.exit then clear(job, chosen, graph.after, job.tracks[chosen.track].train) end
     end
-    return nil, 10
 end
 
 --- A signal inside a crossing goes when the ones before that crossing stand.
@@ -479,7 +472,6 @@ function STAGES.inside(job, i)
         end
     end
     table.insert(job.removals, { spot = found.spot, layer = job.tracks[found.track].layer, instead = instead })
-    return nil, 10
 end
 
 function STAGES.finish(job, i)
@@ -493,7 +485,6 @@ function STAGES.finish(job, i)
             chain = chosen.chain or (there ~= nil and there.chain) or short_exit(job, chosen),
         })
     end
-    return nil, 10
 end
 
 --- Whether a joint of a planned track got a signal, for either way.
@@ -517,13 +508,10 @@ end
 function lib.step(job, budget, free)
     local spent = 0
     while job.stage ~= "done" and spent < budget do
-        local next_stage, cost = STAGES[job.stage](job, job.cursor, free)
-        if next_stage then
-            job.stage, job.cursor = next_stage, 1
-        else
-            job.cursor = job.cursor + 1
-            spent = spent + cost
-        end
+        local before = job.graph.work
+        local next_stage = STAGES[job.stage](job, job.cursor, free)
+        spent = spent + 1 + job.graph.work - before
+        if next_stage then job.stage, job.cursor = next_stage, 1 else job.cursor = job.cursor + 1 end
     end
     return job.stage == "done", spent
 end

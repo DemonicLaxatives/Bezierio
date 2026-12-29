@@ -291,6 +291,55 @@ step("turned off: none", function(player)
   dev("set_checked", P, "signal_crossings", true)
 end, "idle")
 
+-- Moving and selecting ----------------------------------------------------------------
+
+--- The selected drawing's plan is what planning it now gives, and all of it is drawn.
+local function check_fits(what)
+  local plan, fresh = flow.controller().work.plan.plan, dev("plan", P)
+  local function text(p)
+    local out = {}
+    for i, e in pairs(p.entities) do out[i] = e.name .. e.position.x .. "," .. e.position.y .. "/" .. (e.direction or 0) end
+    for _, r in pairs(p.removed_at) do out[#out + 1] = "removed " .. r.x .. "," .. r.y end
+    table.sort(out)
+    return table.concat(out, "\n")
+  end
+  check(plan.done and text(plan) == text(fresh), what .. ": as planned afresh: " .. difference(text(fresh), text(plan)))
+  check(flow.controller().work.draw.preview_entities == #plan.entities, what .. ": all drawn")
+end
+local function render_objects() return #dev("storage").sprites[P].drawings[storage.drawing].preview end
+
+step("moved by whole tiles", function(player)
+  check_fits("before")
+  dev("click", P, "pointer_button")
+end)
+step("... with the move icon", function(player)
+  storage.first = flow.controller().curve.points[1].y
+  local at = dev("widget", P, "move")
+  dev("pointer", P, at)
+  dev("stroke", P, { at, { x = at.x, y = at.y + 3 }, { x = at.x, y = at.y + 10 } })
+  check(flow.controller().curve.points[1].y == storage.first + 10, "moved: " .. flow.controller().curve.points[1].y)
+end, "idle")
+step("... planned again for the track there", function(player)
+  check_fits("moved")
+  dev("click", P, "pointer_button")
+  storage.drawing = flow.controller().ui.drawing
+  if not player.gui.screen.bezierio_drawing_window then dev("click", P, "drawing_manager_button") end
+  dev("click", P, "drawing_new")
+end, "idle")
+step("another drawing selected; the track changed", function(player)
+  check(flow.controller().ui.drawing ~= storage.drawing, "another one")
+  storage.objects = render_objects()
+  for _, e in pairs(player.surface.find_entities_filtered { area = { { 38, -100 }, { 44, 100 } }, force = "player" }) do e.destroy() end
+  dev("click", P, "drawing_label_" .. storage.drawing)
+end, "idle")
+step("... selected again: planned and drawn for it", function(player)
+  check(flow.controller().ui.drawing == storage.drawing, "selected")
+  check_fits("selected again")
+  check(render_objects() < storage.objects, "fewer signals drawn: " .. render_objects() .. " of " .. storage.objects)
+  lay_existing(player.surface)
+  dev("click", P, "layer_settings_0")
+end, "idle")
+
 step("elevated: only where it's on the ground", function(player)
   if not prototypes.entity["elevated-straight-rail"] then
     log("(no elevated-rails mod: skipped)")

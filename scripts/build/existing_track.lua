@@ -3,8 +3,8 @@
 --- part of that which touches the game.
 local lib = {}
 
---- Work units for reading a chunk (and one per rail in it).
-lib.COST = 20
+--- Work units for reading a chunk, besides the rails in it.
+lib.COST = 100
 --- How far past a chunk's edges it's read (tiles): all that touches or crosses track in it.
 local MARGIN = 10
 
