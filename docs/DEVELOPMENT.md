@@ -1204,7 +1204,8 @@ unique across all of them):
   one, `""` that the player cleared it: `presets.describe_builtin` fills in only the
   first, for built-in presets given before there were descriptions.
 
-  **Built-in presets** (`scripts/builtin_presets.lua`, export strings) are in a
+  **Built-in presets** (`scripts/builtin_presets.lua`, tables like what an export
+  string holds, which Plain JSON in the export window shows) are in a
   folder, `Built-in` (`presets.add_builtin`). It's all a new player has: there's a
   `Default` only if none can be read. Players from before it get it beside their own
   presets, on the next configuration change (`state.on_configuration_changed`), names

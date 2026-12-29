@@ -110,8 +110,8 @@ lib.with_builtin_presets = true
 --- have deleted it), and in it what shows the releases since.
 --- @param controller Controller
 local function give_builtin_presets(controller)
-    -- (in the game only: reading them needs the game's helpers and prototypes)
-    if not lib.with_builtin_presets or not (helpers and helpers.decode_string and prototypes) then return end
+    -- (in the game only: reading them needs the prototypes)
+    if not lib.with_builtin_presets or not prototypes then return end
     if not controller.builtin_folder then presets_lib.add_builtin(controller) end
     presets_lib.give_showcase(controller)
     presets_lib.describe_builtin(controller)

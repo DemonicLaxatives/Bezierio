@@ -26,7 +26,7 @@
 --- way picking the item in the GUI does, so missing items, unknown qualities and
 --- out-of-range values are handled the same way.
 local registry = require("scripts.layers.registry")
-local builtin_strings = require("scripts.builtin_presets")
+local builtin_presets = require("scripts.builtin_presets")
 local export_string = require("scripts.export_string")
 local tree_lib = require("scripts.tree")
 
@@ -511,13 +511,14 @@ end
 
 --- The built-in presets (scripts/builtin_presets.lua), as presets; ones that
 --- can't be read are left out.
---- @param strings string[]|nil  # default: those outside the release showcase
+--- @param list table[]|nil  # default: those outside the release showcase
 --- @return Preset[]
-function lib.builtin(strings)
+function lib.builtin(list)
     local out = {}
-    for _, text in ipairs(strings or builtin_strings) do
-        local json = helpers.decode_string(text)
-        local preset = json and lib.from_data(helpers.json_to_table(json), lib.make_layer)
+    for _, entry in ipairs(list or builtin_presets) do
+        local data = deep_copy(entry) -- (from_data writes to it)
+        data.format, data.version = lib.FORMAT, lib.VERSION
+        local preset = lib.from_data(data, lib.make_layer)
         if preset then out[#out + 1] = preset end
     end
     return out
@@ -556,7 +557,7 @@ function lib.give_showcase(controller)
     local builtin = controller.preset_nodes[controller.builtin_folder]
     if not builtin then return end
     controller.showcase_given = controller.showcase_given or {}
-    for _, release in ipairs(builtin_strings.showcase) do
+    for _, release in ipairs(builtin_presets.showcase) do
         if not controller.showcase_given[release.version] then
             controller.showcase_given[release.version] = true
             local folder = folder_in(controller, folder_in(controller, builtin, "release showcase"), release.version)
@@ -576,11 +577,11 @@ function lib.describe_builtin(controller)
     local folder = controller.builtin_folder
     if not controller.preset_nodes[folder] then return end
     local descriptions = {}
-    local function read(strings)
-        for _, preset in ipairs(lib.builtin(strings)) do descriptions[preset.name] = preset.description end
+    local function read(list)
+        for _, preset in ipairs(lib.builtin(list)) do descriptions[preset.name] = preset.description end
     end
     read()
-    for _, release in ipairs(builtin_strings.showcase) do read(release.presets) end
+    for _, release in ipairs(builtin_presets.showcase) do read(release.presets) end
     tree.each(controller, function(preset)
         if preset.description == nil then
             preset.description = descriptions[preset.name] or descriptions[preset.name:gsub(" %d+$", "")]

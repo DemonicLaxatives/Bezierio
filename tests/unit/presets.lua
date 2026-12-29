@@ -268,8 +268,8 @@ do
     end
     c.preset_nodes[id(c, "wall")].description, c.preset_nodes[id(c, "changed")].description = "", "Changed"
     local builtin = presets.builtin
-    presets.builtin = function(strings)
-        return strings and {} or { { name = "railway", description = "R" }, { name = "wall", description = "W" }, { name = "changed", description = "C" } }
+    presets.builtin = function(list)
+        return list and {} or { { name = "railway", description = "R" }, { name = "wall", description = "W" }, { name = "changed", description = "C" } }
     end
     presets.describe_builtin(c)
     local function of(name) return c.preset_nodes[id(c, name)].description end

@@ -1,6 +1,7 @@
 -- The layer list and detail pane, the view settings, and window state.
 -- tests/run.sh layers
 local flow = require("__bezierio-test__/lib/flow")
+local builtin_presets = require("__Bezierio__/scripts/builtin_presets")
 local P, dev, check, el, step = flow.P, flow.dev, flow.check, flow.el, flow.step
 local controller, layers = flow.controller, flow.layers
 
@@ -287,6 +288,20 @@ step("built-in presets, as players get them", function(player)
   check(list[5].name == "walled double track" and list[6].name == "four tracks" and list[5].follow_rails and list[6].follow_rails, "following the rails: two presets")
   check(list[5].layers[1].type == "straight-rail" and list[5].layers[2].name == "stone-wall" and list[5].layers[0].name == "big-electric-pole"
     and four[-3].type == "straight-rail" and four[3].type == "straight-rail" and four[2].type == "belt" and four[2].lines == 2, "... with all their layers")
+  -- (a setting misspelt in the file would be left out without a word)
+  local written = {}
+  for _, preset in ipairs(builtin_presets) do written[#written + 1] = preset end
+  for _, release in ipairs(builtin_presets.showcase) do
+    for _, preset in ipairs(release.presets) do written[#written + 1] = preset end
+  end
+  for i, preset in ipairs(written) do
+    for _, entry in ipairs(preset.layers) do
+      local layer = list[i + 1].layers[entry.idx]
+      for key, value in pairs(entry) do
+        check(layer[key == "item" and "placed_by" or key] == value, preset.name .. ", layer " .. entry.idx .. ": " .. key .. " as written")
+      end
+    end
+  end
   for i = 2, 6 do check(list[i].description and #list[i].description > 20, "described: " .. list[i].name) end
   dev("select", P, "preset_select", 3)
   check(el(player, "preset_select").tooltip[2] == list[3].description, "in the drop-down's tooltip")

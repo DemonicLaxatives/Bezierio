@@ -6,6 +6,7 @@
 local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/unit/helpers.lua")
 local state = require("scripts.state")
 local registry = require("scripts.layers.registry")
+state.with_builtin_presets = false -- (on in their own part)
 
 local failures, checks = 0, 0
 local function check(cond, msg)
@@ -188,8 +189,8 @@ do
     local presets = require("scripts.presets")
     local builtin = presets.builtin
     -- (reading the real ones needs the game: tests/run.sh layers, tests/migrate-save.sh)
-    presets.builtin = function(strings)
-        if strings then return { { name = "shown", layers = { [0] = registry.new_empty(0) } } } end
+    presets.builtin = function(list)
+        if list then return { { name = "shown", layers = { [0] = registry.new_empty(0) } } } end
         return { { name = "wall", layers = { [0] = registry.new_empty(0) } }, { name = "rail", layers = { [0] = registry.new_empty(0) } } }
     end
     local function outline(c, id)
@@ -207,7 +208,7 @@ do
     old.ui.preset_index = 2
     storage.controllers[1] = flat_presets(old)
     storage.schema_version = 11
-    _G.helpers = { decode_string = function() end }
+    state.with_builtin_presets = true
     load_save()
     check(outline(old) == "Default,wall,Built-in[wall 2,rail,release showcase[v0.5.0[shown]]]" and old.ui.preset_index == 2 and #old.presets == 5, "built-in presets beside a player's own: " .. outline(old))
     state.on_configuration_changed()
@@ -232,7 +233,7 @@ do
     presets.builtin = function() return {} end
     new = state.new_controller()
     check(#new.presets == 1 and new.draft.preset.name == "Default", "none could be read: a preset all the same")
-    presets.builtin, _G.helpers = builtin, nil
+    presets.builtin, state.with_builtin_presets = builtin, false
 end
 
 -- New game: on_init, then the game runs every migration file. Nothing may change.
