@@ -7,7 +7,7 @@
 set -uo pipefail
 LUA="${1:-lua5.4}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
-TESTS=(plan_snapshot planner_jobs plan_shift preview geometry migrations curve_edit layers layer_types paths feeds rails crossings connections follow_rails presets drawings export_string shapes tabs locale plan_properties)
+TESTS=(plan_snapshot planner_jobs plan_shift preview geometry migrations curve_edit layers layer_types paths feeds rails crossings ramps connections follow_rails presets drawings export_string shapes tabs locale plan_properties)
 SPLIT=" planner_jobs plan_properties follow_rails crossings connections "
 cpus="$(nproc 2>/dev/null || echo 4)"
 JOBS="${JOBS:-$(( cpus < 12 ? cpus : 12 ))}"
