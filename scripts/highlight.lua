@@ -1,5 +1,5 @@
---- Marks on the map for the entities a build leaves unpowered or unfed, and the
---- loose ends of broken belt lines: a coloured
+--- Marks on the map for the entities a build leaves unpowered or unfed, the loose ends of
+--- broken belt lines, crossings left without signals and signals it removes: a coloured
 --- frame and an icon on each, for this player only, in the world and on the map
 --- (unless the player turned that off: draw.render_modes). They are drawn a budgeted
 --- number per tick (jobs.lua), and fade by themselves after the player's
@@ -16,9 +16,9 @@ local draw = require("scripts.draw")
 
 local lib = {}
 
---- @alias HighlightKind "unpowered"|"unfed"|"broken"
+--- @alias HighlightKind "unpowered"|"unfed"|"broken"|"unsignalled"|"removed"
 
-local KINDS = { "unpowered", "unfed", "broken" }
+local KINDS = { "unpowered", "unfed", "broken", "unsignalled", "removed" }
 
 --- Work units per mark and render mode (two render objects: a frame and an icon).
 lib.COST = 4
@@ -27,12 +27,16 @@ local COLORS = {
     unpowered = { r = 1, g = 0.85, b = 0, a = 1 },
     unfed = { r = 1, g = 0.35, b = 0.1, a = 1 },
     broken = { r = 1, g = 0.2, b = 0.7, a = 1 },
+    unsignalled = { r = 1, g = 0.6, b = 0, a = 1 },
+    removed = { r = 1, g = 0.1, b = 0.1, a = 1 },
 }
 local ICONS = {
     unpowered = "utility/electricity_icon_unplugged",
     ammo = "utility/ammo_icon",
     fluid = "utility/fluid_icon",
     broken = "utility/warning_icon",
+    unsignalled = "utility/warning_icon",
+    removed = "utility/deconstruction_mark",
 }
 
 --- @class HighlightQueue

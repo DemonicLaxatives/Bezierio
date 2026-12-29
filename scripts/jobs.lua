@@ -27,6 +27,11 @@
 --- a drawing is planned again but not redrawn: the plan comes out the same, so its
 --- drawing progress still fits.
 ---
+--- Rail layers with signalled crossings make a plan depend on the track on the map
+--- (build/existing_track.lua). Such a plan isn't moved along near other track, and is
+--- made again, once, when that track changed before a build; a drawing selected
+--- again is redrawn if it changed.
+---
 --- All job state lives in storage.controllers[i] as plain data, so it survives
 --- save/load and runs identically on every multiplayer peer. The map editor starts
 --- with ticks paused; nothing here runs until it is unpaused.
@@ -35,6 +40,7 @@ local drawings = require("scripts.drawings")
 local draw = require("scripts.draw")
 local planner = require("scripts.build.planner")
 local executor = require("scripts.build.executor")
+local existing_track = require("scripts.build.existing_track")
 local undo = require("scripts.build.undo")
 local blueprint = require("scripts.build.blueprint")
 local curve_lib = require("scripts.curve.curve")
@@ -151,6 +157,12 @@ local function report_build(player, controller, job)
     end
     if (plan.broken or 0) > 0 then
         player.print({ "bezierio-message.broken", tostring(plan.broken) })
+    end
+    if (result.removed or 0) > 0 then
+        player.print({ "bezierio-message.signals-removed", tostring(result.removed) })
+    end
+    if (plan.unsignalled or 0) > 0 then
+        player.print({ "bezierio-message.unsignalled", tostring(plan.unsignalled) })
     end
     -- Mark them on the map (fading after the player's highlight setting), unless
     -- the player turned them off.
@@ -293,7 +305,9 @@ local function show_totals(player, controller, plan)
     local unpowered = window.find(player, "totals_unpowered")
     local unfed = window.find(player, "totals_unfed")
     local broken = window.find(player, "totals_broken")
-    if not (length and items and bends and gaps and unpowered and unfed and broken) then return end
+    local unsignalled = window.find(player, "totals_unsignalled")
+    local removed = window.find(player, "totals_removed")
+    if not (length and items and bends and gaps and unpowered and unfed and broken and unsignalled and removed) then return end
     local pane = window.find(player, "totals")
     if pane then pane.visible = plan ~= nil end
     -- (back from showing progress: the summary's rows, the item list only wide)
@@ -309,7 +323,7 @@ local function show_totals(player, controller, plan)
     if warning_row then warning_row.visible = true end
     if not plan then
         length.caption, items.caption, items.tooltip, length.tooltip = "", "", "", ""
-        bends.visible, gaps.visible, unpowered.visible, unfed.visible, broken.visible = false, false, false, false, false
+        for _, label in ipairs({ bends, gaps, unpowered, unfed, broken, unsignalled, removed }) do label.visible = false end
         return
     end
     length.caption = { "label.totals", string.format("%.0f", plan.length) }
@@ -326,9 +340,18 @@ local function show_totals(player, controller, plan)
     unfed.visible = (plan.unfed or 0) > 0
     broken.caption = { "label.totals-broken", tostring(plan.broken or 0) }
     broken.visible = (plan.broken or 0) > 0
+    unsignalled.caption = { "label.totals-unsignalled", tostring(plan.unsignalled or 0) }
+    unsignalled.visible = (plan.unsignalled or 0) > 0
+    removed.caption = { "label.totals-removed", tostring(plan.removed or 0) }
+    removed.visible = (plan.removed or 0) > 0
     -- (a line above the warnings, when there are any)
     local line = window.find(player, "totals_line_warnings")
-    if line then line.visible = bends.visible or gaps.visible or unpowered.visible or unfed.visible or broken.visible end
+    if line then
+        line.visible = false
+        for _, label in ipairs({ bends, gaps, unpowered, unfed, broken, unsignalled, removed }) do
+            if label.visible then line.visible = true end
+        end
+    end
 end
 
 --- Whether a drawing was changed a moment ago.
@@ -402,14 +425,43 @@ local function settled(controller, d)
     return not curve_lib.is_drawable(d.curve) or draw.finished(controller, d)
 end
 
+--- How far (tiles) around a curve other track may matter to its plan.
+local TRACK_NEAR = 48
+
+--- Whether track on the map may matter to a drawing's plan, where it is or `by` further.
+--- @param player LuaPlayer
+--- @param d Drawing
+--- @param by Vector
+--- @return boolean
+local function near_track(player, d, by)
+    local signalled = false
+    for _, layer in pairs(d.preset.layers) do signalled = signalled or planner.signals_crossings(layer) end
+    if not signalled then return false end
+    local job = d.work.plan
+    local read = job and job.plan.track_read
+    if read and read.found then return true end
+    local box = job and drawings.box_of(job.points) or d.box
+    if not box then return true end
+    for _, to in ipairs({ { x = 0, y = 0 }, by }) do
+        local area = {
+            left_top = { x = box.x1 + to.x - TRACK_NEAR, y = box.y1 + to.y - TRACK_NEAR },
+            right_bottom = { x = box.x2 + to.x + TRACK_NEAR, y = box.y2 + to.y + TRACK_NEAR },
+        }
+        if existing_track.any(d.surface --[[@as LuaSurface]], player.force --[[@as LuaForce]], area) then return true end
+    end
+    return false
+end
+
 --- Whether a drawing that was only moved has its plan and picture moved along
 --- ("now"), or once its plan is finished ("later"). No: it's planned again.
+--- @param player LuaPlayer
 --- @param controller Controller
 --- @param d Drawing
 --- @return "now"|"later"|nil
-local function can_shift(controller, d)
+local function can_shift(player, controller, d)
     local job, by, build = d.work.plan, d.shift, controller.work.build
     if not by or d.redraw or not planner.can_shift(job and job.layers or d.preset.layers, by.x, by.y) then return nil end
+    if near_track(player, d, by) then return nil end
     if not job then return "now" end
     if not job.plan.done then return plan_needed(controller, d) == "plan" and not job.moved and "later" or nil end
     -- (not under a build that's placing it)
@@ -430,7 +482,7 @@ local function step_drawing(player, controller, d, selected, budget)
     local needed = plan_needed(controller, d)
 
     -- Moved by whole tiles: the plan and the picture move along, nothing is planned.
-    local shift = not work.shift and can_shift(controller, d)
+    local shift = not work.shift and can_shift(player, controller, d)
     if shift == "now" then
         draw.start_shift(player, d)
         if selected then
@@ -467,6 +519,7 @@ local function step_drawing(player, controller, d, selected, budget)
     if d.redraw then
         d.redraw = nil
         draw.reset(player, d)
+        if not work.plan then work.track_hash = nil end
         if selected then controller.redraw_points = true end
     end
 
@@ -474,7 +527,7 @@ local function step_drawing(player, controller, d, selected, budget)
     -- (an unselected one that's drawn already needs no plan)
     if up_to_date and needed and not work.plan and (selected or not settled(controller, d)) and curve_lib.is_drawable(d.curve) then
         state.refresh_layers(d.preset.layers)
-        work.plan = planner.new_job(d.curve, d.preset.layers, presets.follow(d.preset))
+        work.plan = planner.new_job(d.curve, d.preset.layers, presets.follow(d.preset), d.surface, player.force --[[@as LuaForce]])
     end
 
     local plan_job = work.plan
@@ -486,6 +539,12 @@ local function step_drawing(player, controller, d, selected, budget)
         if needed and left > 0 then
             local _, plan_used = planner.step(plan_job, left, needed == "samples" and "tangents" or nil)
             left = left - plan_used
+            -- (planned again for a drawing drawn before, with other track there now: the picture doesn't fit)
+            local read = plan_job.plan.done and plan_job.plan.track_read
+            if read and read.hash ~= work.track_hash then
+                if work.track_hash then d.redraw = true end
+                work.track_hash = read.hash
+            end
         end
     end
     return budget - left
@@ -531,6 +590,17 @@ local function step_queue(player, controller, selected, budget)
     return budget - left
 end
 
+--- Whether the track a plan looked at has changed since.
+--- shortcut: reads all of it at once (about 0.1 ms a map chunk), spread it over ticks if builds along curves thousands of tiles long stutter
+--- @param player LuaPlayer
+--- @param d Drawing
+--- @param plan BuildPlan
+--- @return boolean
+local function track_changed(player, d, plan)
+    local read = plan.track_read
+    return read ~= nil and existing_track.hash(d.surface --[[@as LuaSurface]], player.force --[[@as LuaForce]], read.chunks) ~= read.hash
+end
+
 --- Start the next waiting build once its plan is done (the others wait for it, and
 --- it for a build already running).
 --- @param player LuaPlayer
@@ -548,6 +618,11 @@ local function start_build(player, controller)
     if not curve_lib.is_drawable(d.curve) then
         player.print({ "bezierio-message.need-two-points" })
         table.remove(work.builds, 1)
+    elseif plan_job and plan_job.plan.done and not waiting.replanned and track_changed(player, d, plan_job.plan) then
+        waiting.replanned = true
+        d.work.plan, d.redraw = nil, true
+        work.marks_revision = nil
+        if d == state.drawing(player.index) then highlight.hide_all(player, controller) end
     elseif plan_job and plan_job.plan.done then
         for _, idx in ipairs(plan_job.plan.unsupported) do
             player.print({ "bezierio-message.unsupported-layer", tostring(idx) })

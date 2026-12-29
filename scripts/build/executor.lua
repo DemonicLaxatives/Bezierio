@@ -8,6 +8,7 @@ local undo = require("scripts.build.undo")
 local wires = require("scripts.build.wires")
 local cover = require("scripts.build.cover")
 local rails = require("scripts.build.rails")
+local existing_track = require("scripts.build.existing_track")
 local debug = require("scripts.debug")
 local state = require("scripts.state")
 local insert_plan = require("scripts.build.insert_plan")
@@ -31,6 +32,7 @@ local lib = {}
 --- @field matching_entity_ghost fun(job: BuildJob, player: LuaPlayer, ghost: LuaEntity, entity: PlannedEntity): "placed"|"existing", LuaEntity|nil  # the entity revived from it (already turned and set up as planned)
 --- @field clear fun(job: BuildJob, player: LuaPlayer, obstacle: LuaEntity, undo_index: integer)
 --- @field create_entity fun(job: BuildJob, player: LuaPlayer, entity: PlannedEntity, undo_index: integer): LuaEntity|nil
+--- @field upgrade fun(job: BuildJob, player: LuaPlayer, target: LuaEntity, undo_index: integer, name: string): boolean  # a signal into another kind, in place
 --- @field place_cover fun(job: BuildJob, player: LuaPlayer, cell: {x: integer, y: integer, tile: string}, undo_index: integer)  # at once, before what goes on it
 
 --- @type table<string, BuildOutput>
@@ -48,6 +50,7 @@ lib.COST = { tile = 3, entity = 6, wire = 4 }
 --- @field updated integer  # already there, turned or given the planned settings
 --- @field blocked integer
 --- @field covered integer|nil  # cover tiles laid
+--- @field removed integer|nil  # needless signals beside track that was there
 
 --- @class BuildJob: WireWalk
 --- @field player_index integer
@@ -56,7 +59,7 @@ lib.COST = { tile = 3, entity = 6, wire = 4 }
 --- @field mode BezierioBuildMode
 --- @field output string          # key in lib.outputs
 --- @field plan BuildPlan         # finished plan (read only)
---- @field stage "tiles"|"entities"|"wires"|"done"
+--- @field stage "tiles"|"clearing"|"entities"|"removals"|"wires"|"done"
 --- @field cursor integer
 --- @field tile_batch Tile[]      # used by the instant output
 --- @field undo UndoTracking
@@ -109,7 +112,7 @@ function lib.new_job(player, plan, mode, cover_tiles, surface)
         chain_keys = chain_keys,
         chain_cursor = 1,
         tile_batch = {},
-        undo = undo.new(player, #plan.tiles + #plan.entities),
+        undo = undo.new(player, #plan.tiles + #plan.entities + #(plan.removed_at or {})),
         result = { placed = 0, existing = 0, updated = 0, blocked = 0, covered = 0 },
         cover_tiles = cover_tiles,
     }
@@ -120,8 +123,8 @@ end
 --- @return number
 function lib.progress(job)
     local total = #job.plan.tiles + #job.plan.entities
-    if total == 0 or job.stage == "done" or job.stage == "wires" then return 1 end
-    local done = job.stage == "tiles" and job.cursor - 1 or #job.plan.tiles + job.cursor - 1
+    if total == 0 or job.stage == "done" or job.stage == "wires" or job.stage == "removals" then return 1 end
+    local done = job.stage == "tiles" and job.cursor - 1 or #job.plan.tiles + (job.stage == "entities" and job.cursor - 1 or 0)
     return done / total
 end
 
@@ -295,6 +298,30 @@ end
 -- An entity or ghost of the planned name where one is planned is built over: turned
 -- the planned way and given the planned settings, free and at once in every mode
 -- (as a player rotating it or pasting settings onto it).
+
+--- Rails that are the same piece turned half round.
+local SAME_TURNED = { ["straight-rail"] = true, ["half-diagonal-rail"] = true, ["elevated-straight-rail"] = true, ["elevated-half-diagonal-rail"] = true }
+
+--- The entity of the planned name where it's planned, or with field "ghost_name" the
+--- ghost. Rails: only the same piece (one crossing it can have the same position).
+--- @param surface LuaSurface
+--- @param field "name"|"ghost_name"
+--- @param entity PlannedEntity
+--- @param kind string  # its type
+--- @return LuaEntity|nil
+local function planned_there(surface, field, entity, kind)
+    local p = entity.position
+    if not (IS_RAIL[kind] or IS_ELEVATED[kind]) then
+        if field == "name" then return surface.find_entity(entity.name, p) end
+        return surface.find_entities_filtered { ghost_name = entity.name, position = p, limit = 1 }[1]
+    end
+    local turn = SAME_TURNED[kind] and 8 or 16
+    for _, found in pairs(surface.find_entities_filtered { [field] = entity.name, position = p, radius = 0.5 }) do
+        local at = found.position
+        if at.x == p.x and at.y == p.y and (found.direction - (entity.direction or 0)) % turn == 0 then return found end
+    end
+    return nil
+end
 
 --- Does what's there (an entity or ghost of the planned name) face the planned way?
 --- Not compared: track (the game folds opposite directions together, and a signal's
@@ -683,6 +710,97 @@ local function hard_obstacle(job, area)
     return false
 end
 
+-- Signals ----------------------------------------------------------------------
+
+local SIGNALS = { "rail-signal", "rail-chain-signal" }
+
+--- The signal (or ghost of one) of our force at a place, for trains the same way.
+--- @param job BuildJob
+--- @param at {x: number, y: number, direction: integer, up: boolean|nil}
+--- @return LuaEntity|nil
+local function signal_at(job, at)
+    for _, field in ipairs({ "type", "ghost_type" }) do
+        local filter = { position = { at.x, at.y }, radius = 0.4, force = job.force, [field] = SIGNALS }
+        for _, found in pairs(job.surface.find_entities_filtered(filter)) do
+            if found.direction == at.direction and not found.to_be_deconstructed() and existing_track.is_up(found) == (at.up or false) then return found end
+        end
+    end
+    return nil
+end
+
+--- A planned signal where there's one of the other kind: a chain signal takes the place
+--- of a normal one, in every mode (half a signalled crossing isn't safe). The other way
+--- round it stays: a chain signal does there too.
+--- @param job BuildJob
+--- @param player LuaPlayer
+--- @param output BuildOutput
+--- @param entity PlannedEntity
+--- @param kind string  # the planned type
+--- @return boolean handled
+local function over_signal(job, player, output, entity, kind)
+    local p, result = entity.position, job.result
+    local found = signal_at(job, { x = p.x, y = p.y, direction = entity.direction or 0, up = entity.rail_layer == "elevated" })
+    if not found then return false end
+    if found.type == "entity-ghost" then
+        if found.ghost_type == kind then return false end
+        if kind == "rail-chain-signal" then
+            with_undo(job, player, remove_ghost, found)
+            return false
+        end
+        local outcome, revived = output.matching_entity_ghost(job, player, found, entity)
+        own(job, revived)
+        result[outcome] = result[outcome] + 1
+        return true
+    end
+    local target = found.to_be_upgraded() and found.get_upgrade_target()
+    if found.type == kind or kind == "rail-signal" or target and target.type == kind then
+        result.existing = result.existing + 1
+    elseif with_undo(job, player, function(_, _, signal, undo_index) return output.upgrade(job, player, signal, undo_index, entity.name) end, found) then
+        result.updated = result.updated + 1
+    else
+        result.blocked = result.blocked + 1
+    end
+    return true
+end
+
+--- Remove a signal the new ones make needless, if it's still as the plan found it and
+--- they're all there.
+--- @param job BuildJob
+--- @param player LuaPlayer
+--- @param output BuildOutput
+--- @param signal RemovedSignal
+local function remove_signal(job, player, output, signal)
+    local found = signal_at(job, signal)
+    if not found then return end
+    for _, connector in pairs(found.get_wire_connectors(false)) do
+        if connector.connection_count > 0 then return end
+    end
+    for _, at in ipairs(signal.instead) do
+        if not signal_at(job, at) then return end
+    end
+    with_undo(job, player, found.type == "entity-ghost" and remove_ghost or output.clear, found)
+    job.result.removed = (job.result.removed or 0) + 1
+end
+
+--- Remove the plan's needless signals: those standing where track goes before the
+--- entities, the others after them.
+--- @param job BuildJob
+--- @param player LuaPlayer
+--- @param output BuildOutput
+--- @param first boolean
+--- @param budget number
+--- @return boolean done, number used
+local function step_removals(job, player, output, first, budget)
+    local list, used = job.plan.removed_at or {}, 0
+    while list[job.cursor] and used < budget do
+        local signal = list[job.cursor]
+        if (signal.first or false) == first then remove_signal(job, player, output, signal) end
+        job.cursor = job.cursor + 1
+        used = used + lib.COST.entity
+    end
+    return list[job.cursor] == nil, used
+end
+
 local function build_entity(job, player, output, entity)
     local surface, force, result = job.surface, job.force, job.result
     if entity.gate and entity.track then
@@ -716,13 +834,17 @@ local function build_entity(job, player, output, entity)
         return
     end
     local position = entity.position
+    if (prototype.type == "rail-signal" or prototype.type == "rail-chain-signal")
+        and over_signal(job, player, output, entity, prototype.type) then
+        return
+    end
 
     -- Already there: our force's is turned the planned way and given the planned
     -- settings, free and at once in any mode. One that can't be turned so (or
     -- another force's, facing another way) is in the way (the placement check may
     -- not say so: belts can be placed over belts), replaced by super force.
     local planned_type = prototype.type
-    local found = surface.find_entity(entity.name, position)
+    local found = planned_there(surface, "name", entity, planned_type)
     if found then
         local ours = found.force == force and not is_own(job, found)
         local turned
@@ -739,7 +861,7 @@ local function build_entity(job, player, output, entity)
         end
         with_undo(job, player, output.clear, found)
     end
-    local ghost = surface.find_entities_filtered { ghost_name = entity.name, position = position, limit = 1 }[1]
+    local ghost = planned_there(surface, "ghost_name", entity, planned_type)
     if ghost then
         local ours = ghost.force == force
         local turned
@@ -907,7 +1029,8 @@ local function step_wires(job, budget)
     return used
 end
 
---- Do up to about `budget` units of work: tiles, then entities, then wires.
+--- Do up to about `budget` units of work: tiles, then entities (needless signals before
+--- and after them), then wires.
 --- @param job BuildJob
 --- @param budget number
 --- @return boolean done, number used
@@ -929,8 +1052,13 @@ function lib.step(job, budget)
         end
         with_undo(job, player, output.flush, nil, #job.tile_batch)
         if job.cursor > #plan.tiles then
-            job.stage, job.cursor = "entities", 1
+            job.stage, job.cursor = "clearing", 1
         end
+    end
+    if job.stage == "clearing" then
+        local done, more = step_removals(job, player, output, true, budget - used)
+        used = used + more
+        if done then job.stage, job.cursor = "entities", 1 end
     end
     if job.stage == "entities" then
         while job.cursor <= #plan.entities and used < budget do
@@ -939,8 +1067,13 @@ function lib.step(job, budget)
             used = used + lib.COST.entity
         end
         if job.cursor > #plan.entities then
-            job.stage, job.cursor = "wires", 1
+            job.stage, job.cursor = "removals", 1
         end
+    end
+    if job.stage == "removals" then
+        local done, more = step_removals(job, player, output, false, budget - used)
+        used = used + more
+        if done then job.stage, job.cursor = "wires", 1 end
     end
     if job.stage == "wires" and used < budget then
         used = used + step_wires(job, budget - used)

@@ -234,6 +234,23 @@ step("smoothing: built, one continuous track", function(player)
   clear_all(s)
 end)
 
+step("both ways, built for real: the game takes every pair of signals", function(player)
+  dev("set_value", P, "direction_of_travel_slider", 0)
+  dev("set_value", P, "signal_spacing_slider", 1)
+  player.cheat_mode = true
+  dev("click", P, "build")
+end, "idle")
+step("... all there, also in bends", function(player)
+  local s, planned = player.surface, 0
+  for _, e in pairs(dev("plan", P).entities) do if e.name == "rail-signal" then planned = planned + 1 end end
+  local built = s.count_entities_filtered { name = "rail-signal" }
+  check(planned > 10 and built == planned, "signals built: " .. built .. "/" .. planned)
+  player.cheat_mode = false
+  dev("set_value", P, "direction_of_travel_slider", 1)
+  dev("set_value", P, "signal_spacing_slider", 3)
+  clear_all(s)
+end)
+
 -- Following the rails: two tracks between walls, all laid out from one track.
 step("follow the rails: plan and build", function(player)
   storage.follow_layers = {}

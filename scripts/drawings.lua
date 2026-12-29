@@ -42,6 +42,7 @@ lib.HIT_STEP = 2
 --- @field plan PlannerJob|nil     # (dropped once an unselected drawing is drawn: jobs.lua)
 --- @field shift DrawingShift|nil  # its plan and picture are being moved along with the curve (draw.step_shift)
 --- @field draw DrawProgress
+--- @field track_hash number|nil   # of the existing track its picture was drawn for (TrackRead.hash)
 
 --- @class DrawingNode: TreeNode  # a folder (with children) or a drawing (with a curve; no id: the draft)
 --- @field draw boolean            # show the curve (a folder: those in it)

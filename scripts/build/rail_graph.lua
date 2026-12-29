@@ -238,26 +238,77 @@ function lib.crossings(g, id)
     return out
 end
 
---- Where the signal for a train at a joint goes.
---- @param e GraphEnd
---- @return GraphSignal
-function lib.spot(e)
-    local _, entry = next(data.ends[e.direction])
-    local loc = entry.signals.out_signal_location
+--- The places for a signal at a joint, for a train going each way: at the end of the rail
+--- before the joint (`out`) or at the start of the next (`into`), some with a second one.
+--- Relative to the joint; `across` is the one opposite, for trains the other way.
+--- @type table<integer, {x: number, y: number, direction: integer, across: {x: number, y: number, direction: integer}}[]>
+local spots = {}
+for d = 0, 15 do
+    local _, before = next(data.ends[d])
+    local _, after = next(data.ends[(d + 8) % 16])
+    local out, into = before.signals, after.signals
+    spots[d] = {}
+    for _, at in ipairs({
+        { out.out_signal_location, out.in_signal_location }, { into.in_signal_location, into.out_signal_location },
+        { out.alternative_out_signal_location, out.in_signal_location }, { into.alternative_in_signal_location, into.out_signal_location },
+    }) do
+        if at[1] then spots[d][#spots[d] + 1] = { x = at[1].x, y = at[1].y, direction = at[1].direction, across = at[2] } end
+    end
+end
+
+local function spot_at(e, loc)
     return { x = e.x + loc.x, y = e.y + loc.y, direction = loc.direction, up = e.up, chain = false, wired = false }
 end
+
+--- Where a new signal for a train at a joint goes, on track used one way.
+--- @param e GraphEnd
+--- @return GraphSignal
+function lib.spot(e) return spot_at(e, spots[e.direction][1]) end
 
 --- The signal for a train at a joint, if there is one already.
 --- @param g RailGraph
 --- @param e GraphEnd
 --- @param any boolean|nil  # also one that won't stay (in_way)
---- @return GraphSignal|nil
+--- @return GraphSignal|nil signal, table|nil place  # and which of `spots` it's at
 function lib.signal(g, e, any)
-    local _, entry = next(data.ends[e.direction])
-    -- (some joints have two places for it: signals are put in the first, a player's may be in the other)
-    for _, loc in ipairs({ entry.signals.out_signal_location, entry.signals.alternative_out_signal_location }) do
+    for _, loc in ipairs(spots[e.direction]) do
         local found = g.signals[pack(e.x + loc.x, e.y + loc.y, loc.direction, e.up)]
-        if found and (any or not found.in_way) then return found end
+        if found and (any or not found.in_way) then return found, loc end
+    end
+    return nil
+end
+
+--- Places for the signals at a joint, the ones there or free ones. A pair stands
+--- opposite each other (the game takes no other place for the second one).
+--- @param g RailGraph
+--- @param e GraphEnd
+--- @param paired boolean  # one for each way
+--- @param free fun(spot: GraphSignal): boolean  # besides track, is there room
+--- @return GraphSignal|nil spot, GraphSignal|nil other  # nil: no room. The other way's (nil: not paired, or no room beside the one there)
+function lib.place(g, e, paired, free)
+    local there, place = lib.signal(g, e)
+    local function fits(spot) return lib.room(g, e, spot) and free(spot) end
+    if not paired then
+        local spot = there or lib.spot(e)
+        return (there or fits(spot)) and spot or nil
+    end
+    local back = lib.turned(e)
+    local other, other_place = lib.signal(g, back)
+    if there and other then return there, other end
+    if there then
+        local across = spot_at(e, place.across)
+        return there, fits(across) and across or nil
+    elseif other then
+        local across = spot_at(e, other_place.across)
+        if fits(across) then return across, other end
+        return nil
+    end
+    -- (the same two whichever way it's asked for)
+    local one = e.direction < 8
+    for _, i in ipairs({ one and 1 or 2, one and 2 or 1 }) do
+        local loc = spots[e.direction][i]
+        local spot, across = spot_at(e, loc), spot_at(e, loc.across)
+        if fits(spot) and fits(across) then return spot, across end
     end
     return nil
 end
@@ -290,21 +341,21 @@ end
 function lib.twin(g, signal)
     -- (the joint is where the signal's own place is relative to it)
     local direction = (signal.direction + 8) % 16
-    local _, entry = next(data.ends[direction])
-    for _, loc in ipairs({ entry.signals.out_signal_location, entry.signals.alternative_out_signal_location }) do
+    for _, loc in ipairs(spots[direction]) do
         local e = { x = signal.x - loc.x, y = signal.y - loc.y, direction = direction, up = signal.up }
-        if loc.direction == signal.direction and g.by_end[lib.key(e)] then return lib.signal(g, lib.turned(e), true) end
+        if g.by_end[lib.key(e)] or g.by_end[lib.key(lib.turned(e))] then return (lib.signal(g, lib.turned(e), true)) end
     end
     return nil
 end
 
---- Whether track leaves room for a signal at a joint. Its own pieces always do, but the
+--- Whether track leaves room for a signal of a joint. Its own pieces always do, but the
 --- game takes no signal at either end of a ramp.
 --- @param g RailGraph
 --- @param e GraphEnd
+--- @param spot GraphSignal|nil  # its place (nil: lib.spot's)
 --- @return boolean
-function lib.room(g, e)
-    local spot = lib.spot(e)
+function lib.room(g, e, spot)
+    spot = spot or lib.spot(e)
     lib.load(g, spot.x, spot.y)
     local there = g.signal_tiles[tile_key(spot.x, spot.y, spot.up)]
     if there and not g.signals[there].in_way then return false end

@@ -3,7 +3,7 @@ local rails = require("scripts.build.rails")
 
 --- Rails: track fitted to the middle of the band from the game's rail pieces
 --- (build/rails.lua), with signals every so many wagons on the side trains travel
---- (both sides for track used both ways).
+--- (both sides for track used both ways), and signals where it crosses other track.
 --- @type LayerType
 return {
     name = "straight-rail",
@@ -21,6 +21,10 @@ return {
             },
         },
         { name = "signal_spacing", widget = "slider", min = 0, max = 20, default = 0 },
+        {
+            name = "signal_crossings", widget = "checkbox", default = true,
+            visible_if = function(layer) return layer.chain_signal_name ~= nil end,
+        },
         -- 0: as close to the curve as rails go; higher: longer straights and
         -- steadier bends, straying further (build/rails.lua, `smoothing`); 2
         -- calms the back and forth of the tightest fit, staying close. A preset that
@@ -61,6 +65,9 @@ return {
         local signal = prototypes.entity["rail-signal"]
         layer.signal_name = signal and signal.name or nil
         layer.signal_item = signal and common.item_for(signal) or nil
+        local chain = prototypes.entity["rail-chain-signal"]
+        layer.chain_signal_name = chain and chain.name or nil
+        layer.chain_signal_item = chain and common.item_for(chain) or nil
         -- Elevated rails (elevated-rails mod): supports and ramps.
         local support, ramp = prototypes.entity["rail-support"], prototypes.entity["rail-ramp"]
         layer.can_elevate = (prototypes.entity["elevated-straight-rail"] ~= nil and support ~= nil) or nil

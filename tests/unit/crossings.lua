@@ -95,7 +95,7 @@ do
     local g = cross()
     local job = solve(g, { {} })
     -- (the planned: chain before, normal after; the one there: a pair of chains each side)
-    check("one-way over two-way", list(job.signals), "C-0.5,-2.5/0 C-0.5,2.5/12 C-0.5,3.5/0 C2.5,-1.5/8 C2.5,4.5/8 N3.5,2.5/12")
+    check("one-way over two-way", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,4.5/0 C2.5,-0.5/8 C2.5,4.5/8 N3.5,2.5/12")
     check("no removals", places(job.removals), "")
     check("nothing unsignalled", #job.unsignalled, 0)
 end
@@ -160,7 +160,7 @@ do
     local job = solve(g, { {} })
     check("in the way: both of the pair", #job.removals, 2)
     check("... before the track", job.removals[1].first and job.removals[2].first, true)
-    check("... and the track stays two-way", list(job.signals), "C-0.5,-2.5/0 C-0.5,2.5/12 C-0.5,3.5/0 C2.5,-1.5/8 C2.5,4.5/8 N3.5,2.5/12")
+    check("... and the track stays two-way", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,4.5/0 C2.5,-0.5/8 C2.5,4.5/8 N3.5,2.5/12")
 end
 
 -- One guarding another crossing stays
@@ -232,6 +232,51 @@ do
     check("old rails: a mark", #solve(g, { {} }).unsignalled, 1)
 end
 
+-- Through the planner: signals every so many wagons keep out of the way of a crossing's
+do
+    local function layer(fields)
+        local l = {
+            idx = 0, type = "straight-rail", name = "rail", quality = "normal", size = 2, offset = 0, priority = 1, direction_of_travel = 1,
+            signal_spacing = 1, signal_name = "rail-signal", signal_item = "rail-signal", chain_signal_name = "rail-chain-signal", chain_signal_item = "rail-chain-signal",
+        }
+        for k, v in pairs(fields or {}) do l[k] = v end
+        return { [0] = l }
+    end
+    -- (a loop that crosses its own start, with room for a train on it)
+    local loop = { { x = -80, y = 1 }, { x = 60, y = 1 }, { x = 120, y = -50 }, { x = 60, y = -110 }, { x = 1, y = -50 }, { x = 1, y = 80 } }
+    local function signals(plan)
+        local c, n = {}, {}
+        for _, e in ipairs(plan.entities) do
+            if e.name == "rail-chain-signal" then c[#c + 1] = e elseif e.name == "rail-signal" then n[#n + 1] = e end
+        end
+        return c, n
+    end
+    local plan = helpers.plan(loop, layer())
+    local chains, normal = signals(plan)
+    check("over itself: two chain signals", #chains, 2)
+    check("... and the others", #normal > 20, true)
+    check("... counted", plan.extra_counts[0]["rail-chain-signal"] .. " " .. plan.extra_counts[0]["rail-signal"], #chains .. " " .. #normal)
+    local near = 0
+    for _, c in ipairs(chains) do
+        for _, n in ipairs(normal) do
+            if (n.position.x - c.position.x) ^ 2 + (n.position.y - c.position.y) ^ 2 < 5 ^ 2 then near = near + 1 end
+        end
+    end
+    check("... none needless right by them", near <= 2, true)
+    local sliced = helpers.plan(loop, layer(), 7)
+    local same = #sliced.entities == #plan.entities
+    for i, e in ipairs(plan.entities) do
+        local o = sliced.entities[i] or { position = {} }
+        if o.name ~= e.name or o.position.x ~= e.position.x or o.position.y ~= e.position.y then same = false end
+    end
+    check("... the same in slices", same, true)
+    check("without spacing: only the crossing's", #select(1, signals(helpers.plan(loop, layer({ signal_spacing = 0 })))) + #select(2, signals(helpers.plan(loop, layer({ signal_spacing = 0 })))), 4)
+    check("turned off: none", #(signals(helpers.plan(loop, layer({ signal_crossings = false })))), 0)
+    -- (every joint's pair is whole on track used both ways)
+    local both = signals(helpers.plan(loop, layer({ direction_of_travel = 0 })))
+    check("both ways: pairs of chain signals", #both > 4 and #both % 2 == 0, true)
+end
+
 -- The rules, on random track --------------------------------------------------------
 
 --- What stands after a build: what's there, less the removed, with the new ones.
@@ -294,9 +339,13 @@ for case = 1, 500 do
                 local wired, chain = r.int(1, 8) == 1, r.int(1, 4) == 1
                 if one_way then
                     signal(g, state, chain, wired)
-                elseif graph.room(g, graph.turned(graph.joint(g, state))) then
-                    signal(g, state, chain, wired)
-                    signal(g, graph.back(states[i + 1]), chain, false)
+                else
+                    local one, other = graph.place(g, graph.joint(g, state), true, yes)
+                    if one and other then
+                        one.chain, one.wired, other.chain = chain, wired, chain
+                        graph.add_signal(g, one)
+                        graph.add_signal(g, other)
+                    end
                 end
             end
         end
@@ -309,6 +358,8 @@ for case = 1, 500 do
         local faults = {}
         local function fault(what, ...) faults[#faults + 1] = string.format(what, ...) end
         local sliced = solve(helpers.deepcopy(g), helpers.deepcopy(tracks), nil, 1)
+        local before = {}
+        for key in pairs(g.signals) do before[key] = true end
         local job = solve(g, tracks)
         if list(sliced.signals) .. places(sliced.removals) ~= list(job.signals) .. places(job.removals) then fault("not the same in slices") end
         made, removed = made + #job.signals, removed + #job.removals
@@ -321,6 +372,14 @@ for case = 1, 500 do
         end
         local runs = job.runs
         apply(g, job)
+        for _, c in ipairs(job.chosen) do
+            local id, side = graph.parts(c.state)
+            -- (one there before, with no room beside it, has none)
+            if c.paired and not c.dropped and not graph.signal(g, graph.turned(c.at)) and runs[graph.state(id, 3 - side)]
+                and #job.unsignalled == 0 and not before[graph.key(job.spots[graph.key(c.at)])] then
+                fault("half a pair at %s", at(job.spots[graph.key(c.at)]))
+            end
+        end
         for i, p in ipairs(g.pieces) do
             for _, under in ipairs(p.track and graph.under(g, i) or {}) do
                 if not under.wired and not (graph.twin(g, under) or {}).wired then fault("%s stands in the way", at(under)) end

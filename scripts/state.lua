@@ -55,7 +55,7 @@ local lib = {}
 --- @field smoothing integer|nil           # ... with this Smoothing (nil: presets.SMOOTHING.default), instead of the rail layers' own
 
 --- @class Work  # a player's jobs (a drawing's own plan and progress: drawings.lua, DrawingWork)
---- @field builds {id: integer, mode: BezierioBuildMode|"blueprint"}[]  # builds requested, waiting for their drawing's plan and the builds before them
+--- @field builds {id: integer, mode: BezierioBuildMode|"blueprint", replanned: boolean|nil}[]  # builds requested, waiting for their drawing's plan and the builds before them (replanned: once already, for track that changed)
 --- @field build BuildJob|BlueprintJob|nil
 --- @field undo UndoJob|nil               # a build being undone or redone, item by item (build/undo.lua)
 --- @field undo_seen UndoSeen|nil         # their undo and redo stacks at the end of the last tick
@@ -95,6 +95,8 @@ local lib = {}
 --- @field highlight_unpowered LuaRenderObject[]|nil  # marks (highlight.lua): kept when the drawing is redone
 --- @field highlight_unfed LuaRenderObject[]|nil
 --- @field highlight_broken LuaRenderObject[]|nil
+--- @field highlight_unsignalled LuaRenderObject[]|nil
+--- @field highlight_removed LuaRenderObject[]|nil
 --- @field trash (LuaRenderObject[]|LuaRenderObject)[]|nil  # retired caches, destroyed a few objects per tick
 
 --- @return Work

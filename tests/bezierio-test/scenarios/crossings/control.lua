@@ -1,0 +1,307 @@
+-- Signalling crossings: a new track across existing ones, one-way, two-way and without
+-- signals, as ghosts and instantly, undone, and with trains on it. tests/run.sh crossings
+local flow = require("__bezierio-test__/lib/flow")
+local P, dev, check, step = flow.P, flow.dev, flow.check, flow.step
+
+local SIGNALS = { "rail-signal", "rail-chain-signal" }
+local AREA = { { -100, -100 }, { 100, 100 } }
+
+local function clear_all(s)
+  for _, e in pairs(s.find_entities_filtered { area = AREA }) do
+    if e.valid and e.type ~= "character" then e.destroy() end
+  end
+end
+
+--- A signal of the track at `x` for trains southwards (or northwards, opposite it), at the
+--- joint at `y`.
+local function signal(s, x, y, north, name)
+  return s.create_entity { name = name or "rail-signal", force = "player", direction = north and 8 or 0,
+    position = north and { x + 1.5, y - 0.5 } or { x - 1.5, y - 0.5 } }
+end
+local function track(s, x)
+  for y = -89, 89, 2 do s.create_entity { name = "straight-rail", position = { x, y }, direction = 0, force = "player" } end
+end
+
+--- Three tracks from north to south, 40 tiles apart.
+local function lay_existing(s)
+  clear_all(s)
+  -- one-way: signals far off, needless ones by the crossing, and one where the new track goes
+  track(s, -41)
+  for _, y in ipairs({ -60, -8, 2, 20, 60 }) do signal(s, -41, y) end
+  -- two-way
+  track(s, 1)
+  for _, y in ipairs({ -60, 60 }) do
+    signal(s, 1, y)
+    signal(s, 1, y, true)
+  end
+  -- no signals at all
+  track(s, 41)
+end
+
+--- Everything there, in one string to compare.
+local function state_of(s)
+  local out = {}
+  for _, e in pairs(s.find_entities_filtered { area = AREA, force = "player" }) do
+    if e.type ~= "character" and e.type ~= "locomotive" and e.type ~= "cargo-wagon" and e.type ~= "train-stop" then
+      local name = e.type == "entity-ghost" and "ghost " .. e.ghost_name or e.name
+      if e.type ~= "entity-ghost" and e.to_be_upgraded() then name = name .. ">" .. e.get_upgrade_target().name end
+      if e.to_be_deconstructed() then name = name .. "!" end
+      out[#out + 1] = name .. " " .. e.position.x .. "," .. e.position.y .. "/" .. e.direction
+    end
+  end
+  table.sort(out)
+  return table.concat(out, "\n")
+end
+--- The first lines two of those differ in.
+local function difference(a, b)
+  local has, out = {}, {}
+  for line in a:gmatch("[^\n]+") do has[line] = true end
+  for line in b:gmatch("[^\n]+") do if has[line] then has[line] = nil else out[#out + 1] = "+" .. line end end
+  for line in pairs(has) do out[#out + 1] = "-" .. line end
+  table.sort(out)
+  return #out .. ": " .. table.concat(out, "; ", 1, math.min(#out, 12))
+end
+
+--- What robots would do.
+local function finish_ghosts(s)
+  for _, e in pairs(s.find_entities_filtered { area = AREA, to_be_deconstructed = true }) do e.destroy() end
+  for _, e in pairs(s.find_entities_filtered { area = AREA, name = SIGNALS }) do
+    if e.to_be_upgraded() then
+      s.create_entity { name = e.get_upgrade_target().name, position = e.position, direction = e.direction, force = e.force, fast_replace = true, spill = false }
+    end
+  end
+  for _ = 1, 2 do -- (signals once their rails are there)
+    for _, g in pairs(s.find_entities_filtered { area = AREA, type = "entity-ghost" }) do g.revive() end
+  end
+  check(s.count_entities_filtered { area = AREA, type = "entity-ghost" } == 0, "every ghost can be built")
+end
+
+--- The rules, asked of the game: only chain signals let trains into a crossing.
+local function check_crossings(s, count)
+  local crossings = 0
+  for _, x in ipairs({ -41, 1, 41, 61 }) do
+    local rail = s.find_entity("straight-rail", { x, 1 })
+    if rail and s.count_entities_filtered { area = { { x - 0.5, 0.5 }, { x + 0.5, 1.5 } }, type = "straight-rail" } == 2 then
+      crossings = crossings + 1
+      local inbound = rail.get_inbound_signals()
+      check(#inbound >= 2, "signals before the crossing at " .. x .. ": " .. #inbound)
+      for _, one in pairs(inbound) do
+        check(one.type == "rail-chain-signal", "a chain signal before the crossing at " .. x .. ", not at " .. one.position.x .. "," .. one.position.y)
+      end
+      for _, one in pairs(rail.get_outbound_signals()) do
+        check(#one.get_connected_rails() > 0, "the signal after it is on the track")
+      end
+    end
+  end
+  check(crossings == count, "crossings: " .. crossings)
+  for _, one in pairs(s.find_entities_filtered { area = AREA, name = SIGNALS }) do
+    check(#one.get_connected_rails() > 0, "every signal is on track: " .. one.position.x .. "," .. one.position.y)
+  end
+end
+
+step("setup", function(player)
+  local s = player.surface
+  flow.prepare_ground(s)
+  player.teleport({ -80, -80 })
+  flow.open_window(player)
+  dev("click", P, "pointer_button")
+  dev("pointer", P, { x = -89, y = 1 })
+  dev("pointer", P, { x = 89, y = 1 })
+  dev("click", P, "pointer_button")
+  dev("set_elem", P, "layer_type", { name = "rail", quality = "normal" })
+  check(flow.layers()[0].chain_signal_name == "rail-chain-signal", "the layer knows chain signals")
+  dev("set_value", P, "signal_spacing_slider", 0)
+  lay_existing(s)
+  dev("click", P, "preview_build")
+end, "idle")
+
+step("planned", function(player)
+  local plan = flow.controller().work.plan.plan
+  local n = flow.count_planned(plan)
+  log("plan: " .. serpent.line { n, removed = plan.removed, unsignalled = plan.unsignalled, foreign = plan.foreign_from and #plan.entities - plan.foreign_from + 1 })
+  check(plan.track_read and plan.track_read.found, "existing track read")
+  check(plan.unsignalled == 0, "all crossings signalled")
+  check(plan.removed >= 2, "signals to remove: " .. plan.removed)
+  check(#plan.warnings == 0 and n["straight-rail"] > 80, "straight track: " .. n["straight-rail"])
+  storage.rails = n["straight-rail"]
+  storage.before = state_of(player.surface)
+  dev("click", P, "normal_build")
+end, "idle")
+
+step("ghosts: orders on what's there; undo", function(player)
+  local s = player.surface
+  local marked = #s.find_entities_filtered { area = AREA, name = SIGNALS, to_be_deconstructed = true }
+  local plan = flow.controller().work.plan.plan
+  check(marked == plan.removed, "signals marked for removal: " .. marked .. "/" .. plan.removed)
+  check(#flow.ghosts(s, "straight-rail") == storage.rails, "all rails, also where a signal stood: " .. #flow.ghosts(s, "straight-rail"))
+  check(state_of(s) ~= storage.before, "something changed")
+  player.undo_redo_stack.undo()
+end, "idle")
+
+step("undone: as it was; build again", function(player)
+  check(state_of(player.surface) == storage.before, "undone: " .. difference(storage.before, state_of(player.surface)))
+  dev("click", P, "normal_build")
+end, "idle")
+
+step("ghosts built; built again", function(player)
+  local s = player.surface
+  finish_ghosts(s)
+  check_crossings(s, 3)
+  storage.after = state_of(s)
+  dev("click", P, "normal_build")
+end, "idle")
+
+step("building again changes nothing; instantly", function(player)
+  local s = player.surface
+  check(state_of(s) == storage.after, "the same: " .. difference(storage.after, state_of(s)))
+  lay_existing(s)
+  player.cheat_mode = true
+  dev("click", P, "normal_build")
+end, "idle")
+
+step("instantly: the same as ghosts; undo", function(player)
+  local s = player.surface
+  check_crossings(s, 3)
+  check(state_of(s) == storage.after, "the same: " .. difference(storage.after, state_of(s)))
+  player.undo_redo_stack.undo()
+end, "idle")
+
+step("undone (as ghosts and orders); trains", function(player)
+  local s = player.surface
+  -- (undoing an instant build marks things and leaves ghosts, as after a player's own)
+  finish_ghosts(s)
+  check(state_of(s) == storage.before, "undone: " .. difference(storage.before, state_of(s)))
+  dev("click", P, "normal_build")
+end, "idle")
+
+-- Trains --------------------------------------------------------------------------
+
+local function train(s, name, front, back, direction, stop, stop_direction)
+  s.create_entity { name = "train-stop", position = stop, direction = stop_direction, force = "player" }.backer_name = name
+  local loco = s.create_entity { name = "locomotive", position = front, direction = direction, force = "player" }
+  check(loco, name .. ": locomotive")
+  loco.insert { name = "rocket-fuel", count = 10 }
+  for i = 1, 2 do
+    check(s.create_entity { name = "cargo-wagon", position = { front[1] + back[1] * i, front[2] + back[2] * i }, direction = direction, force = "player" }, name .. ": wagon " .. i)
+  end
+  local t = loco.train
+  check(#t.carriages == 3, name .. ": one train of " .. #t.carriages)
+  t.schedule = { current = 1, records = { { station = name, wait_conditions = { { type = "time", compare_type = "or", ticks = 100000 } } } } }
+  t.manual_mode = false
+  return t
+end
+
+step("trains from every side at once", function(player)
+  local s = player.surface
+  check_crossings(s, 3)
+  storage.trains = {
+    train(s, "east", { -70, 1 }, { -7, 0 }, 4, { 87, 3 }, 4),
+    train(s, "one-way", { -41, -70 }, { 0, -7 }, 8, { -43, 87 }, 8),
+    train(s, "two-way", { 1, 70 }, { 0, 7 }, 0, { 3, -87 }, 0),
+    train(s, "no signals before", { 41, -70 }, { 0, -7 }, 8, { 39, 87 }, 8),
+  }
+  storage.stopped, storage.started = 0, game.tick
+end)
+for _ = 1, 90 do
+  step("trains run", function(player)
+    for _, t in pairs(storage.trains) do
+      check(t.valid, "no train was hit")
+      if t.speed == 0 and game.tick > storage.started + 60 then
+        for _, c in pairs(t.carriages) do
+          for _, x in ipairs({ -41, 1, 41 }) do
+            if math.abs(c.position.x - x) < 5 and math.abs(c.position.y - 1) < 5 then storage.stopped = storage.stopped + 1 end
+          end
+        end
+      end
+    end
+  end, 10)
+end
+step("all arrived, none stopped on a crossing", function(player)
+  for _, t in pairs(storage.trains) do
+    check(t.valid and t.state == defines.train_state.wait_station, "arrived: " .. (t.valid and t.state or "gone"))
+    for _, c in pairs(t.carriages) do check(c.health == c.max_health, "no collision") end
+  end
+  check(storage.stopped == 0, "stopped on a crossing: " .. storage.stopped)
+  lay_existing(player.surface)
+  player.cheat_mode = false
+end, "idle")
+
+-- What the map does meanwhile -------------------------------------------------------
+
+step("track changed after the preview", function(player)
+  track(player.surface, 61)
+  dev("click", P, "normal_build")
+end, "idle")
+step("... is seen by the build; a signal's place taken after the plan", function(player)
+  local s = player.surface
+  finish_ghosts(s)
+  check_crossings(s, 4)
+  lay_existing(s)
+  dev("click", P, "normal_build") -- (a plan for the track as it is)
+end, "idle")
+step("... the old signal stays", function(player)
+  local s = player.surface
+  player.undo_redo_stack.undo()
+  local plan = flow.controller().work.plan.plan
+  for _, r in pairs(plan.removed_at) do
+    if not r.first and r.instead[1] and not storage.kept then
+      storage.kept = r
+      check(s.create_entity { name = "wooden-chest", position = { r.instead[1].x, r.instead[1].y }, force = "player" }, "a chest in the way")
+    end
+  end
+  check(storage.kept, "a signal that needs a stand-in")
+  dev("click", P, "normal_build")
+end, "idle")
+step("... as its stand-in couldn't be built; a wired one", function(player)
+  local s, r = player.surface, storage.kept
+  local kept = s.find_entities_filtered { position = { r.x, r.y }, radius = 0.4, name = SIGNALS }[1]
+  check(kept and not kept.to_be_deconstructed(), "the old signal stays")
+  lay_existing(s)
+  local wired = s.find_entities_filtered { position = { r.x, r.y }, radius = 0.4, name = SIGNALS }[1]
+  local pole = s.create_entity { name = "small-electric-pole", position = { r.x - 3, r.y }, force = "player" }
+  local red = defines.wire_connector_id.circuit_red
+  check(wired.get_wire_connector(red, true).connect_to(pole.get_wire_connector(red, true)), "wired")
+  dev("click", P, "normal_build")
+end, "idle")
+step("... stays too; the blueprint", function(player)
+  local s, r = player.surface, storage.kept
+  local kept = s.find_entities_filtered { position = { r.x, r.y }, radius = 0.4, name = SIGNALS }[1]
+  check(kept and not kept.to_be_deconstructed(), "the wired signal stays")
+  lay_existing(s)
+  dev("click", P, "blueprint_build")
+end, "idle")
+step("... has only the new track's own signals", function(player)
+  local plan = flow.controller().work.plan.plan
+  local n = 0
+  for _, e in pairs(player.cursor_stack.get_blueprint_entities()) do
+    if e.name ~= "straight-rail" then
+      n = n + 1
+      check(e.direction == 12, "a signal of the new track: " .. tostring(e.direction))
+    end
+  end
+  check(n >= 4, "signals in the blueprint: " .. n)
+  player.clear_cursor()
+  dev("click", P, "layer_settings_0")
+  dev("set_checked", P, "signal_crossings", false)
+end, "idle")
+step("turned off: none", function(player)
+  local plan = flow.controller().work.plan.plan
+  local n = flow.count_planned(plan)
+  check(not n["rail-chain-signal"] and not n["rail-signal"] and plan.removed == 0, "no signals")
+  dev("set_checked", P, "signal_crossings", true)
+end, "idle")
+
+step("elevated: only where it's on the ground", function(player)
+  if not prototypes.entity["elevated-straight-rail"] then
+    log("(no elevated-rails mod: skipped)")
+    return
+  end
+  dev("set_checked", P, "elevated", true)
+end, "idle")
+step("... no signals at the crossings below", function(player)
+  if not prototypes.entity["elevated-straight-rail"] then return end
+  local plan = flow.controller().work.plan.plan
+  check(not plan.foreign_from and plan.removed == 0, "existing track left alone: " .. tostring(plan.foreign_from) .. ", " .. plan.removed)
+end)
+
+flow.run("crossings")

@@ -85,6 +85,13 @@ return {
         obstacle.destroy { raise_destroy = true, player = player, undo_index = undo_index }
     end,
 
+    upgrade = function(job, player, target, undo_index, name)
+        return job.surface.create_entity {
+            name = name, position = target.position, direction = target.direction, rail_layer = target.rail_layer, quality = target.quality,
+            force = job.force, player = player, fast_replace = true, spill = false, raise_built = true, undo_index = undo_index,
+        } ~= nil
+    end,
+
     create_entity = function(job, player, entity, undo_index)
         local built = job.surface.create_entity {
             name = entity.name, position = entity.position, quality = entity.quality,

@@ -30,6 +30,7 @@ local raster = require("scripts.build.plan.raster")
 local lines = require("scripts.build.plan.lines")
 local joins = require("scripts.build.plan.joins")
 local spaced = require("scripts.build.plan.spaced")
+local existing_track = require("scripts.build.existing_track")
 
 local lib = {}
 
@@ -38,6 +39,7 @@ lib.SAMPLE_STEP = C.SAMPLE_STEP
 lib.END_PROBE_STEP = C.END_PROBE_STEP
 lib.COST = C.COST
 lib.WAGON = track.WAGON
+lib.signals_crossings = track.signals_crossings
 lib.LINK_WINDOW = raster.LINK_WINDOW
 lib.MAX_REROUTES = lines.MAX_REROUTES
 lib.MIN_SCRAP = lines.MIN_SCRAP
@@ -63,6 +65,7 @@ lib.bands = bands.bands
 --- @field gate string|nil         # walls: the gate to build instead where a rail crosses
 --- @field track {from: Vector, to: Vector}|nil  # rails: the piece's two ends (for the preview)
 --- @field rail_layer "elevated"|nil  # signals on elevated track
+--- @field foreign true|nil      # signals beside track that isn't planned (after all the others)
 --- @field priority_targets string[]|nil  # turrets: what to shoot first, in order
 --- @field ignore_unprioritised boolean|nil  # turrets: shoot nothing else
 
@@ -79,6 +82,17 @@ lib.bands = bands.bands
 --- @field w number|nil     # footprint, when not size x size
 --- @field h number|nil
 --- @field icon string|nil  # "ammo" or "fluid" (unfed)
+
+--- @class RemovedSignal: PlanMark  # a signal beside track that's there already, needless with the new ones
+--- @field direction integer
+--- @field up boolean|nil      # on elevated track
+--- @field first boolean|nil   # it stands where planned track goes: before that's built
+--- @field instead {x: number, y: number, direction: integer, up: boolean|nil}[]  # what makes it needless: without these it stays
+
+--- @class TrackRead  # the existing track a plan looked at
+--- @field chunks {x: integer, y: integer}[]
+--- @field hash number    # of what was there (existing_track.hash)
+--- @field found boolean  # there was any
 
 --- @class PlanChain
 --- @field red boolean          # connect consecutive members with red wire too
@@ -102,6 +116,12 @@ lib.bands = bands.bands
 --- @field unfed_at PlanMark[]      # ... and the unfed ones
 --- @field broken integer         # places a belt line is broken (its lines squeezed into each other)
 --- @field broken_at PlanMark[]     # the loose ends of each (a belt feeding nothing, or one fed by nothing)
+--- @field unsignalled integer     # places where track crosses other track without signals
+--- @field unsignalled_at PlanMark[]
+--- @field removed integer         # signals to remove
+--- @field removed_at RemovedSignal[]
+--- @field foreign_from integer|nil  # entities from here on belong to track that isn't planned (not in blueprints)
+--- @field track_read TrackRead|nil
 --- @field draft_from integer|nil  # entities from here on may still change (a smart pole line being refined)
 --- @field warnings Vector[]       # where a bend is tighter than the layers on its inside
 --- @field closed boolean        # the curve is a loop (pole chains close too)
@@ -113,7 +133,7 @@ lib.bands = bands.bands
 --- @field hi number
 --- @field under boolean   # underlay tile band: shares its cells with the other bands
 
---- @alias PlannerStage "sample"|"tangents"|"fill"|"normals"|"bands"|"bends"|"guide"|"rails"|"rasterize"|"paths"|"joins"|"spaced"|"done"
+--- @alias PlannerStage "sample"|"tangents"|"fill"|"normals"|"bands"|"bends"|"guide"|"rails"|"signals"|"rasterize"|"paths"|"joins"|"spaced"|"done"
 
 --- @class SpacedWalk
 --- @field i integer              # next frame
@@ -167,6 +187,10 @@ lib.bands = bands.bands
 --- @field rail_queue integer[]|nil             # rails: bands left to lay track in (plan/track.lua)
 --- @field rail_line RailLine|nil               # rails: the band being fitted
 --- @field rail_fit RailFit|nil
+--- @field world TrackWorld|nil                 # signals: where to read existing track (nil: there's none)
+--- @field tracks LaidTrack[]|nil               # signals: the tracks laid, when any has its crossings signalled
+--- @field signal_work SignalWork|nil
+--- @field foreign PlannedEntity[]|nil          # signals beside existing track, added to the plan last
 --- @field path_setup {lines: {line: string, cells: PathCell[], belts: boolean}[], li: integer, ci: integer}|nil  # paths: filing the lines' cells (plan/lines.lua)
 --- @field path_queue table[]|nil               # paths: route and emit items, in order
 --- @field path_emits table[]|nil               # paths: the emit items, queued once routing is done
@@ -188,11 +212,14 @@ lib.bands = bands.bands
 --- @param curve Curve
 --- @param layers table<integer, Layer>
 --- @param follow integer|nil  # follow the rails, with this Smoothing (does nothing without a rail layer)
+--- @param surface LuaSurface|nil  # where it will be built, for signalling crossings with the track there
+--- @param force LuaForce|nil      # ... by whom
 --- @return PlannerJob
-function lib.new_job(curve, layers, follow)
-    local copy, has_rails = {}, false
+function lib.new_job(curve, layers, follow, surface, force)
+    local copy, has_rails, crosses = {}, false, false
     for k, layer in pairs(layers) do
         has_rails = has_rails or registry.type_of(layer).placement == "rail"
+        crosses = crosses or lib.signals_crossings(layer)
         local c = {}
         for field, value in pairs(layer) do c[field] = value end
         copy[k] = c
@@ -203,6 +230,7 @@ function lib.new_job(curve, layers, follow)
         layers = copy,
         follow = has_rails and follow or nil,
         smoothing = has_rails and follow or nil,
+        world = crosses and surface and force and existing_track.new(surface, force) or nil,
         closed = curve_lib.is_closed(curve),
         sampler = sampler,
         points = {},
@@ -226,7 +254,7 @@ function lib.new_job(curve, layers, follow)
         plan = {
             entities = {}, tiles = {}, unsupported = {}, skipped = 0,
             length = 0, counts = {}, extra_counts = {}, chains = {}, links = {}, gaps = 0, unpowered = 0, unfed = 0, broken = 0, warnings = {},
-            unpowered_at = {}, unfed_at = {}, broken_at = {},
+            unpowered_at = {}, unfed_at = {}, broken_at = {}, unsignalled = 0, unsignalled_at = {}, removed = 0, removed_at = {},
             closed = curve_lib.is_closed(curve),
             done = sampler == nil,
         },
@@ -242,6 +270,7 @@ local STAGES = {
     bends = bands.stage_bends,
     guide = guide.stage_guide,
     rails = track.stage_rails,
+    signals = track.stage_signals,
     rasterize = raster.stage_rasterize,
     paths = lines.stage_paths,
     joins = joins.stage_joins,
@@ -262,6 +291,10 @@ function lib.step(job, budget, until_stage)
         used = used + STAGES[job.stage](job, budget - used)
     end
     if job.stage == "done" and not job.plan.done then
+        if job.foreign and job.foreign[1] then
+            job.plan.foreign_from = #job.plan.entities + 1
+            for _, entity in ipairs(job.foreign) do table.insert(job.plan.entities, entity) end
+        end
         job.plan.done = true
         -- Working data is no longer needed (it would stay in the save); keep
         -- `points` for drawing the curve.
@@ -282,7 +315,7 @@ function lib.progress(job)
     local n = math.max(1, #job.frames)
     if stage == "tangents" or stage == "fill" or stage == "normals" or stage == "bands" or stage == "guide" then return 0.05 end
     if stage == "bends" then return 0.05 + 0.05 * job.cursor / n end
-    if stage == "rails" then return 0.1 end
+    if stage == "rails" or stage == "signals" then return 0.1 end
     if stage == "rasterize" then return 0.1 + 0.7 * job.cursor / n end
     if stage == "paths" or stage == "joins" then return 0.8 end
     local spaced = math.max(1, #job.spaced)
@@ -331,7 +364,8 @@ lib.SHIFT_COST = 0.1
 --- @return boolean done, number used
 function lib.shift(job, move, budget)
     local plan, x, y, used = job.plan, move.x, move.y, 0
-    local lists = { job.points, plan.tiles, plan.entities, plan.warnings, plan.unpowered_at, plan.unfed_at, plan.broken_at }
+    local lists = { job.points, plan.tiles, plan.entities, plan.warnings, plan.unpowered_at, plan.unfed_at, plan.broken_at, plan.unsignalled_at }
+    -- (nothing to remove: a plan near existing track is made again instead, jobs.lua)
     move.list, move.at = move.list or 1, move.at or 0
     while lists[move.list] and used < budget do
         move.at = move.at + 1
@@ -360,9 +394,11 @@ end
 --- @param curve Curve
 --- @param layers table<integer, Layer>
 --- @param follow integer|nil
+--- @param surface LuaSurface|nil
+--- @param force LuaForce|nil
 --- @return BuildPlan
-function lib.plan(curve, layers, follow)
-    local job = lib.new_job(curve, layers, follow)
+function lib.plan(curve, layers, follow, surface, force)
+    local job = lib.new_job(curve, layers, follow, surface, force)
     lib.step(job, math.huge)
     return job.plan
 end

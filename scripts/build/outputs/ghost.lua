@@ -35,6 +35,10 @@ return {
         obstacle.order_deconstruction(job.force, player, undo_index)
     end,
 
+    upgrade = function(job, player, target, undo_index, name)
+        return target.order_upgrade { target = name, force = job.force, player = player, undo_index = undo_index }
+    end,
+
     create_entity = function(job, player, entity, undo_index)
         local ghost = job.surface.create_entity {
             name = "entity-ghost", inner_name = entity.name, position = entity.position, quality = entity.quality,

@@ -17,11 +17,12 @@ local MARGIN = 10
 --- @field found boolean               # there is track
 
 --- Rail types and the ground rail each is shaped like. (Types, so modded rails count too.)
-local GROUND, TYPES = {}, { "rail-ramp" }
+local GROUND, TYPES, ELEVATED = {}, { "rail-ramp" }, { "rail-ramp" }
 for _, name in ipairs({ "straight-rail", "half-diagonal-rail", "curved-rail-a", "curved-rail-b" }) do
     GROUND[name], GROUND["elevated-" .. name] = name, name
     TYPES[#TYPES + 1] = name
     TYPES[#TYPES + 1] = "elevated-" .. name
+    ELEVATED[#ELEVATED + 1] = "elevated-" .. name
 end
 GROUND["rail-ramp"] = "rail-ramp"
 local LEGACY = { ["legacy-straight-rail"] = true, ["legacy-curved-rail"] = true }
@@ -37,6 +38,29 @@ local SIGNALS = { "rail-signal", "rail-chain-signal" }
 --- @return TrackWorld
 function lib.new(surface, force)
     return { surface = surface, force = force, read = {}, chunks = {}, hash = 0, found = false }
+end
+
+--- Whether a signal (or ghost of one) is on elevated track. A ghost doesn't say, but a
+--- blueprint of it does: asked only where there's elevated track beside it.
+--- @param signal LuaEntity
+--- @return boolean
+function lib.is_up(signal)
+    if signal.type ~= "entity-ghost" then return signal.rail_layer == defines.rail_layer.elevated end
+    local surface, p, up = signal.surface, signal.position, false
+    for _, field in ipairs({ "type", "ghost_type" }) do
+        up = up or surface.count_entities_filtered { position = p, radius = 6, limit = 1, [field] = ELEVATED } > 0
+    end
+    if not up then return false end
+    local inventory = game.create_inventory(1)
+    inventory.insert { name = "blueprint" }
+    local item = inventory[1]
+    item.create_blueprint { surface = surface, force = signal.force, area = { { p.x - 0.4, p.y - 0.4 }, { p.x + 0.4, p.y + 0.4 } } }
+    up = false
+    for _, entity in pairs(item.get_blueprint_entities() or {}) do
+        if entity.name == signal.ghost_name and (entity.direction or 0) == signal.direction and entity.rail_layer == "elevated" then up = true end
+    end
+    inventory.destroy()
+    return up
 end
 
 --- Everything in a chunk that matters, and a number that changes when any of it does
@@ -71,7 +95,7 @@ local function read_chunk(surface, force, cx, cy)
         for _, connector in pairs(entity.get_wire_connectors(false)) do
             if connector.connection_count > 0 then wired = true end
         end
-        local p, up = entity.position, entity.rail_layer == defines.rail_layer.elevated
+        local p, up = entity.position, lib.is_up(entity)
         signals[#signals + 1] = { x = p.x, y = p.y, direction = entity.direction, up = up or nil, chain = kind == "rail-chain-signal", wired = wired }
         count(p.x, p.y, entity.direction, 32 + (kind == "rail-chain-signal" and 1 or 0) + (up and 2 or 0) + (wired and 4 or 0))
     end
@@ -96,7 +120,7 @@ end
 --- @param y number
 --- @return {rails: table[], signals: GraphSignal[], legacy: {x: number, y: number}[]}|nil
 function lib.read(world, x, y)
-    if not world then return nil end
+    if not (world and world.surface.valid and world.force.valid) then return nil end
     local cx, cy = math.floor(x / 32), math.floor(y / 32)
     local key = cx * 1048576 + cy
     if world.read[key] then return nil end

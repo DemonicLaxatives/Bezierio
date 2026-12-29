@@ -59,7 +59,8 @@ local LEGACY_NEAR = 5
 --- @field runs table<integer, boolean> # state -> whether trains go that way
 --- @field chosen ChosenJoint[]
 --- @field by_joint table<integer, integer>  # joint key -> index in chosen
---- @field taken table<integer, GraphSignal>  # tile -> the signal chosen there
+--- @field spots table<integer, GraphSignal>  # joint key -> where its signal is or goes
+--- @field taken table<integer, true>         # tiles with those
 --- @field removed table<integer, integer>   # spot key -> the planned track it's for
 --- @field inside {spot: GraphSignal, state: integer, track: integer}[]  # signals to remove from inside crossings
 --- @field signals CrossingSignal[]
@@ -71,7 +72,7 @@ local LEGACY_NEAR = 5
 --- @return CrossingsJob
 function lib.new(g, tracks)
     return { graph = g, tracks = tracks, stage = "find", cursor = 1, at = {}, list = {}, runs = {}, chosen = {}, by_joint = {},
-        taken = {}, removed = {}, inside = {}, signals = {}, removals = {}, unsignalled = {} }
+        spots = {}, taken = {}, removed = {}, inside = {}, signals = {}, removals = {}, unsignalled = {} }
 end
 
 --- @param job CrossingsJob
@@ -160,17 +161,28 @@ local function is_foreign(job, state) return job.graph.pieces[(graph.parts(state
 
 local function tile(spot) return graph.key({ x = math.floor(spot.x), y = math.floor(spot.y), direction = 0, up = spot.up }) end
 
---- Whether a signal can go at a joint (or is there).
+--- @param job CrossingsJob
+--- @param at GraphEnd
+--- @param spot GraphSignal
+local function take(job, at, spot)
+    job.spots[graph.key(at)] = spot
+    job.taken[tile(spot)] = true
+end
+
+--- Find the place of a joint's signal, or both of a pair: whether there is one.
 --- @param job CrossingsJob
 --- @param at GraphEnd
 --- @param foreign boolean
+--- @param paired boolean
 --- @param free fun(spot: GraphSignal, foreign: boolean): boolean
-local function fits(job, at, foreign, free)
-    if graph.signal(job.graph, at) then return true end
-    local spot = graph.spot(at)
-    local other = job.taken[tile(spot)]
-    if other then return other.direction == spot.direction end
-    return graph.room(job.graph, at) and free(spot, foreign)
+--- @return boolean
+local function place(job, at, foreign, paired, free)
+    if job.spots[graph.key(at)] then return true end
+    local spot, other = graph.place(job.graph, at, paired, function(s) return not job.taken[tile(s)] and free(s, foreign) end)
+    if not spot then return false end
+    take(job, at, spot)
+    if other then take(job, graph.turned(at), other) end
+    return true
 end
 
 --- @param job CrossingsJob
@@ -187,8 +199,7 @@ local function choose(job, state, kind, track, paired, chain)
         i = #job.chosen + 1
         job.chosen[i] = { at = { x = at.x, y = at.y, direction = at.direction, up = at.up }, state = state, paired = paired, track = track }
         job.by_joint[key] = i
-        local spot = graph.signal(job.graph, at) or graph.spot(at)
-        job.taken[tile(spot)] = spot
+        if not job.spots[key] then take(job, at, (graph.signal(job.graph, at)) --[[@as GraphSignal]]) end
     end
     local chosen = job.chosen[i]
     chosen[kind] = true
@@ -239,10 +250,12 @@ local function look(job, from, kind, track, free)
                     else
                         stack[#stack + 1] = { other, depth + 1 }
                     end
-                elseif fits(job, at, is_foreign(job, lead), free)
-                    and (not paired or signal or fits(job, graph.turned(at), is_foreign(job, lead), free)) then
-                    -- (a signal there with no room for its twin would stop trains anyway)
+                elseif place(job, at, is_foreign(job, lead), paired, free) then
                     choose(job, lead, kind, track, paired)
+                    -- (never half a pair: that would make the track one-way)
+                    if paired and job.spots[graph.key(graph.turned(at))] then
+                        choose(job, graph.back(kind == "entry" and state or other), kind == "entry" and "exit" or "entry", track, true)
+                    end
                 elseif depth >= lib.REACH then
                     mark(job, g.pieces[(graph.parts(from))].x, g.pieces[(graph.parts(from))].y)
                 else
@@ -294,7 +307,7 @@ end
 --- @param reach number
 local function clear(job, chosen, step, reach)
     local g, far = job.graph, 0
-    local state, own = chosen.state, graph.signal(job.graph, chosen.at) or graph.spot(chosen.at)
+    local state, own = chosen.state, job.spots[graph.key(chosen.at)]
     if step == graph.after then
         local others = graph.after(g, state)
         if #others ~= 1 then return end
@@ -458,7 +471,7 @@ function STAGES.inside(job, i)
         for _, other in ipairs(depth < lib.REACH and used(job, graph.before(g, state)) or {}) do
             local at = graph.joint(g, other)
             if job.by_joint[graph.key(at)] then
-                instead[#instead + 1] = graph.signal(g, at) or graph.spot(at)
+                instead[#instead + 1] = job.spots[graph.key(at)]
             elseif not seen[other] then
                 seen[other] = true
                 stack[#stack + 1] = { other, depth + 1 }
@@ -475,12 +488,25 @@ function STAGES.finish(job, i)
     if not chosen.dropped then
         local there = graph.signal(job.graph, chosen.at)
         table.insert(job.signals, {
-            spot = there or graph.spot(chosen.at), layer = job.tracks[chosen.track].layer, foreign = is_foreign(job, chosen.state),
+            spot = job.spots[graph.key(chosen.at)], layer = job.tracks[chosen.track].layer, foreign = is_foreign(job, chosen.state),
             -- (a chain signal that's there already stays one)
             chain = chosen.chain or (there ~= nil and there.chain) or short_exit(job, chosen),
         })
     end
     return nil, 10
+end
+
+--- Whether a joint of a planned track got a signal, for either way.
+--- @param job CrossingsJob
+--- @param at TrackEnd
+--- @param up boolean|nil
+--- @return boolean
+function lib.has_signal(job, at, up)
+    for _, direction in ipairs({ at.direction, (at.direction + 8) % 16 }) do
+        local i = job.by_joint[graph.key({ x = at.x, y = at.y, direction = direction, up = up or nil })]
+        if i and not job.chosen[i].dropped then return true end
+    end
+    return false
 end
 
 --- Do up to about `budget` units of work.

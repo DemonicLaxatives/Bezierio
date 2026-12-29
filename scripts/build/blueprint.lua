@@ -76,19 +76,25 @@ function lib.new_job(player, plan, label, source)
     }
 end
 
+--- How many of the plan's entities go in: not signals beside track that's only on the
+--- map (they come last).
+--- @param plan BuildPlan
+--- @return integer
+local function own_entities(plan) return plan.foreign_from and plan.foreign_from - 1 or #plan.entities end
+
 --- @param job BlueprintJob
 --- @return number
 function lib.progress(job)
     local plan = job.plan
-    local total = 2 * (#plan.entities + #plan.tiles)
+    local total = 2 * (own_entities(plan) + #plan.tiles)
     if total == 0 then return 1 end
     local done = 0
     if job.stage == "bounds" then
         done = job.cursor - 1
     elseif job.stage == "entities" then
-        done = #plan.entities + #plan.tiles + job.cursor - 1
+        done = own_entities(plan) + #plan.tiles + job.cursor - 1
     elseif job.stage == "tiles" then
-        done = 2 * #plan.entities + #plan.tiles + job.cursor - 1
+        done = 2 * own_entities(plan) + #plan.tiles + job.cursor - 1
     else
         done = total
     end
@@ -109,7 +115,7 @@ end
 --- @return number used
 local function step_bounds(job, budget)
     local plan, used = job.plan, 0
-    local n_entities = #plan.entities
+    local n_entities = own_entities(plan)
     local total = n_entities + #plan.tiles
     while job.cursor <= total and used < budget do
         local i = job.cursor
@@ -150,7 +156,7 @@ end
 --- @return number used
 local function step_entities(job, budget)
     local plan, used, origin = job.plan, 0, job.origin
-    while job.cursor <= #plan.entities and used < budget do
+    while job.cursor <= own_entities(plan) and used < budget do
         local i = job.cursor
         local e = plan.entities[i]
         local entry = {
@@ -179,7 +185,7 @@ local function step_entities(job, budget)
         job.cursor = i + 1
         used = used + lib.COST.entity
     end
-    if job.cursor > #plan.entities then job.stage, job.cursor = "tiles", 1 end
+    if job.cursor > own_entities(plan) then job.stage, job.cursor = "tiles", 1 end
     return used
 end
 

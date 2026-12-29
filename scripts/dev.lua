@@ -236,7 +236,8 @@ remote.add_interface("bezierio-dev", {
     end,
     --- The plan for the current curve and layers, computed in one go.
     plan = function(player_index)
-        return planner.plan(state.curve(player_index), state.layers(player_index), presets.follow(presets.selected(state.get(player_index))))
+        return planner.plan(state.curve(player_index), state.layers(player_index), presets.follow(presets.selected(state.get(player_index))),
+            state.drawing(player_index).surface, game.get_player(player_index).force --[[@as LuaForce]])
     end,
     --- True when this player's planning, drawing and building have caught up.
     idle = function(player_index)
