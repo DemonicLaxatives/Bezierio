@@ -24,6 +24,7 @@ lib.TRAIN = 6
 --- @field layer Layer
 --- @field elevated boolean
 --- @field pieces RailPiece[]
+--- @field closed boolean|nil  # its end joins its start
 --- @field ids integer[]|nil   # its pieces in the graph
 
 --- @class SignalWork  # the signals stage
@@ -59,13 +60,15 @@ end
 --- @param spot {x: number, y: number, direction: integer}
 --- @param elevated boolean|nil
 --- @param chain boolean
+--- @param twin {x: number, y: number, direction: integer}|nil  # the other one of a pair
 --- @return PlannedEntity
-local function new_signal(job, layer, spot, elevated, chain)
+local function new_signal(job, layer, spot, elevated, chain, twin)
     if not elevated then job.occupied[cell_key(math.floor(spot.x), math.floor(spot.y))] = true end
     count_extra(job.plan, layer.idx, chain and layer.chain_signal_item or layer.signal_item)
     return {
         name = chain and layer.chain_signal_name or layer.signal_name, quality = "normal", position = { x = spot.x, y = spot.y }, size = 1,
         layer = layer.idx, direction = spot.direction, rail_layer = elevated and "elevated" or nil,
+        twin = twin and { x = twin.x - spot.x, y = twin.y - spot.y, direction = twin.direction } or nil,
     }
 end
 
@@ -84,7 +87,9 @@ local function place_signals(job, layer, at, elevated, last)
         local e = { x = at.x, y = at.y, direction = travel < 0 and (at.direction + 8) % 16 or at.direction, up = elevated or nil }
         local one, other = rail_graph.place(g, e, travel == 0, function(spot) return unoccupied(job, spot.x, spot.y, elevated) end)
         if not one or travel == 0 and not other then return false end
-        for _, spot in ipairs({ one, other }) do table.insert(job.plan.entities, new_signal(job, layer, spot, elevated, false)) end
+        for i, spot in ipairs({ one, other }) do
+            table.insert(job.plan.entities, new_signal(job, layer, spot, elevated, false, i == 1 and other or i == 2 and one or nil))
+        end
         return true
     end
     local spots = {}
@@ -96,7 +101,7 @@ local function place_signals(job, layer, at, elevated, last)
         local spot = { x = at.x + loc.x, y = at.y + loc.y, direction = loc.direction }
         if unoccupied(job, spot.x, spot.y, elevated) then spots[#spots + 1] = spot end
     end
-    for _, spot in ipairs(spots) do table.insert(job.plan.entities, new_signal(job, layer, spot, elevated, false)) end
+    for i, spot in ipairs(spots) do table.insert(job.plan.entities, new_signal(job, layer, spot, elevated, false, spots[3 - i])) end
     return spots[1] ~= nil
 end
 
@@ -118,6 +123,14 @@ local function space_signals(job, track)
         if cross.at[track.ids[k]] then taken[#taken + 1] = { from = from, to = along } end
         if crossings.has_signal(cross, piece.goal, track.elevated and piece.ground_name ~= "rail-ramp") then
             taken[#taken + 1] = { from = along, to = along }
+        end
+    end
+    if track.closed then
+        -- (on past where a loop's end joins its start, both ways)
+        local once = taken
+        taken = {}
+        for round = -1, 1 do
+            for _, t in ipairs(once) do taken[#taken + 1] = { from = t.from + round * along, to = t.to + round * along } end
         end
     end
     -- (before one: no signal where the crossing's own would make it needless; after one: a train fits)
@@ -201,7 +214,7 @@ local function lay_track(job, band, fit)
         end
     end
     -- (signals at crossings: once all the tracks are laid)
-    local track = { layer = layer, elevated = fit.elevated, pieces = fit.pieces }
+    local track = { layer = layer, elevated = fit.elevated, pieces = fit.pieces, closed = fit.closed }
     if job.tracks then table.insert(job.tracks, track) else space_signals(job, track) end
     for _, off in ipairs(fit.off) do
         if job.follow then C.warn_bend(plan, off) else table.insert(plan.warnings, { x = off.x, y = off.y }) end
@@ -271,9 +284,9 @@ local function place_crossing_signals(job, work)
         local layer, spot = job.layers[s.layer], s.spot
         local there = work.graph.signals[rail_graph.key(spot)]
         if not s.foreign then
-            table.insert(plan.entities, new_signal(job, layer, spot, spot.up, s.chain))
+            table.insert(plan.entities, new_signal(job, layer, spot, spot.up, s.chain, s.twin))
         elseif not there or there.chain ~= s.chain then
-            local signal = new_signal(job, layer, spot, spot.up, s.chain)
+            local signal = new_signal(job, layer, spot, spot.up, s.chain, s.twin)
             signal.foreign = true
             table.insert(work.foreign, signal)
         elseif not spot.up then

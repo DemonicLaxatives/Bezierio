@@ -63,6 +63,9 @@ function lib.is_up(signal)
     return up
 end
 
+--- For the hash: the largest prime whose square is still a whole number in Lua.
+local PRIME = 94906249
+
 --- Everything in a chunk that matters, and a number that changes when any of it does
 --- (whatever order the game lists it in).
 --- @param surface LuaSurface
@@ -73,8 +76,10 @@ local function read_chunk(surface, force, cx, cy)
     local area = { { cx * 32 - MARGIN, cy * 32 - MARGIN }, { cx * 32 + 32 + MARGIN, cy * 32 + 32 + MARGIN } }
     local rails, signals, legacy, hash = {}, {}, {}, 0
     local function count(x, y, direction, kind)
-        local h = ((x * 2 + 2097152) * 7919 + (y * 2 + 2097152) * 104729) % 2147483647
-        hash = (hash + (h * 31 + direction * 64 + kind) % 2147483647) % 2147483647
+        local h = ((x * 2 + 2097152) * 7919 + (y * 2 + 2097152) * 104729) % PRIME
+        h = (h * 31 + direction * 64 + kind) % PRIME
+        -- (squared: else changes that even out, like two signals swapping kinds, wouldn't show)
+        hash = (hash + h * h) % PRIME
     end
     local function rail(entity, kind)
         local p, d = entity.position, entity.direction
@@ -127,7 +132,7 @@ function lib.read(world, x, y)
     world.read[key] = true
     world.chunks[#world.chunks + 1] = { x = cx, y = cy }
     local found, hash = read_chunk(world.surface, world.force, cx, cy)
-    world.hash = (world.hash + hash) % 2147483647
+    world.hash = (world.hash + hash) % PRIME
     world.found = world.found or #found.rails > 0 or #found.legacy > 0
     return found
 end
@@ -141,7 +146,7 @@ function lib.hash(surface, force, chunks)
     local total = 0
     for _, c in ipairs(chunks) do
         local _, hash = read_chunk(surface, force, c.x, c.y)
-        total = (total + hash) % 2147483647
+        total = (total + hash) % PRIME
     end
     return total
 end
@@ -162,7 +167,7 @@ end
 --- @param spot GraphSignal
 --- @return boolean
 function lib.fits(world, name, spot)
-    if not world then return true end
+    if not (world and world.surface.valid and world.force.valid) then return true end
     return world.surface.can_place_entity {
         name = name, position = { spot.x, spot.y }, direction = spot.direction --[[@as defines.direction]], force = world.force,
         rail_layer = spot.up and defines.rail_layer.elevated or defines.rail_layer.ground,

@@ -801,6 +801,23 @@ local function step_removals(job, player, output, first, budget)
     return list[job.cursor] == nil, used
 end
 
+--- Whether the other signal of a pair stands or can be built: with only one of the two,
+--- trains would go only one way. (Super force clears its place, except for what another
+--- force has there; up on elevated track nothing is in the way.)
+--- @param job BuildJob
+--- @param entity PlannedEntity
+--- @return boolean
+local function twin_fits(job, entity)
+    local twin = entity.twin
+    if not twin or job.mode == "superforced" or entity.rail_layer == "elevated" then return true end
+    local at = { x = entity.position.x + twin.x, y = entity.position.y + twin.y, direction = twin.direction }
+    if signal_at(job, at) then return true end
+    return job.surface.can_place_entity {
+        name = entity.name, position = at, direction = at.direction --[[@as defines.direction]], force = job.force,
+        build_check_type = defines.build_check_type.manual_ghost, forced = true,
+    } or job.mode == "forced" and not hard_obstacle(job, { { at.x - 0.4, at.y - 0.4 }, { at.x + 0.4, at.y + 0.4 } })
+end
+
 local function build_entity(job, player, output, entity)
     local surface, force, result = job.surface, job.force, job.result
     if entity.gate and entity.track then
@@ -891,11 +908,17 @@ local function build_entity(job, player, output, entity)
     -- Check with the real entity name: with name = "entity-ghost" + inner_name the
     -- engine's manual ghost check rejects free spots next to existing walls (2.1.24).
     -- With forced = true, trees and rocks don't block (they get cleared below).
+    -- (Signals clear them in every mode: half a signalled crossing isn't safe.)
+    local signal = prototype.type == "rail-signal" or prototype.type == "rail-chain-signal"
     local function placeable()
         return surface.can_place_entity {
             name = entity.name, position = position, direction = entity.direction, force = force,
-            build_check_type = defines.build_check_type.manual_ghost, forced = job.mode ~= "normal",
+            build_check_type = defines.build_check_type.manual_ghost, forced = signal or job.mode ~= "normal",
         }
+    end
+    if not twin_fits(job, entity) then
+        result.blocked = result.blocked + 1
+        return
     end
 
     -- Ghosts the game wouldn't let the player place aren't placed in any mode:
@@ -958,6 +981,9 @@ local function build_entity(job, player, output, entity)
         if not placeable() then
             result.blocked = result.blocked + 1
             return
+        end
+        for _, other in pairs(signal and surface.find_entities_filtered { area = area, type = NATURAL } or {}) do
+            with_undo(job, player, output.clear, other)
         end
     else
         -- Trees and rocks don't fail the forced check, cliffs do: when only those

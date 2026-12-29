@@ -16,6 +16,7 @@ local lib = {}
 --- @class GraphPiece
 --- @field name string       # its ground rail's name (rail-ramp for ramps)
 --- @field direction integer
+--- @field shape string      # both of those
 --- @field x number
 --- @field y number
 --- @field up boolean|nil    # elevated (a ramp isn't)
@@ -37,16 +38,17 @@ local lib = {}
 --- @class RailGraph
 --- @field world TrackWorld|nil     # where to read existing track from (nil: there's none)
 --- @field pieces GraphPiece[]
---- @field by_key table<string, integer>
 --- @field by_end table<integer, integer[]>  # end key -> states leaving by it (see `state`)
 --- @field near table<integer, integer[]>    # bucket -> pieces
 --- @field signals table<integer, GraphSignal>  # spot key -> the signal there
 --- @field signal_tiles table<integer, integer>  # tile -> the spot key of the signal on it
 --- @field work number  # work units used so far (reading the map, following track)
---- @field legacy {x: number, y: number}[]  # rails from before 2.0: nothing is known about them
+--- @field legacy table<integer, table<integer, {x: number, y: number}>>  # bucket -> tile -> a rail from before 2.0: nothing is known about them
 
 --- Bucket size (tiles) for finding pieces near each other.
 local BUCKET = 16
+--- Work units for each piece looked at there.
+local NEAR_COST = 0.2
 
 --- A number for a place, facing and level (coordinates within the map's million tiles;
 --- halves count).
@@ -81,11 +83,16 @@ end
 --- Where a piece of each kind crosses one of another: overlaps[a][b][packed offset].
 --- @type table<string, table<string, table<integer, true>>>
 local crossing = {}
+--- ... and the farthest of those offsets (tiles).
+local FARTHEST = 0
 for a, others in pairs(data.overlaps) do
     crossing[a] = {}
     for b, list in pairs(others) do
         local set = {}
-        for _, offset in ipairs(list) do set[offset] = true end
+        for _, offset in ipairs(list) do
+            set[offset] = true
+            FARTHEST = math.max(FARTHEST, math.abs(math.floor(offset / 64) - 32), math.abs(offset % 64 - 32))
+        end
         crossing[a][b] = set
     end
 end
@@ -93,7 +100,7 @@ end
 --- @param world TrackWorld|nil
 --- @return RailGraph
 function lib.new(world)
-    return { world = world, pieces = {}, by_key = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, work = 0, legacy = {} }
+    return { world = world, pieces = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, work = 0, legacy = {} }
 end
 
 --- A state as a number: piece `id`, left by side 1 or 2.
@@ -132,13 +139,12 @@ function lib.add(g, name, direction, x, y, up)
         ends[i] = { x = x + e.x, y = y + e.y, direction = e.direction, up = up or e.up or nil }
     end
     local a, b = lib.key(ends[1]), lib.key(ends[2])
-    local id_key = string.format("%.0f %.0f", math.min(a, b), math.max(a, b))
-    local id = g.by_key[id_key]
-    if id then return id end
-    id = #g.pieces + 1
-    g.pieces[id] = { name = name, direction = direction, x = x, y = y, up = up or nil, ends = ends,
+    for _, state in ipairs(g.by_end[a] or {}) do
+        if lib.key(lib.joint(g, lib.back(state))) == b then return (lib.parts(state)) end
+    end
+    local id = #g.pieces + 1
+    g.pieces[id] = { name = name, direction = direction, shape = key, x = x, y = y, up = up or nil, ends = ends,
         length = math.sqrt((ends[1].x - ends[2].x) ^ 2 + (ends[1].y - ends[2].y) ^ 2) }
-    g.by_key[id_key] = id
     for side, k in ipairs({ a, b }) do
         g.by_end[k] = g.by_end[k] or {}
         table.insert(g.by_end[k], lib.state(id, side))
@@ -158,6 +164,32 @@ function lib.add_signal(g, signal)
     g.signal_tiles[tile_key(signal.x, signal.y, signal.up)] = key
 end
 
+--- @param g RailGraph
+--- @param at {x: number, y: number}
+function lib.add_legacy(g, at)
+    local near = bucket(at.x, at.y)
+    g.legacy[near] = g.legacy[near] or {}
+    g.legacy[near][tile_key(at.x, at.y)] = at
+end
+
+--- Whether there's a rail from before 2.0 nearer to a place than `reach` (a bucket at most).
+--- @param g RailGraph
+--- @param x number
+--- @param y number
+--- @param reach number
+--- @return boolean
+function lib.legacy_near(g, x, y, reach)
+    for bx = -1, 1 do
+        for by = -1, 1 do
+            for _, at in pairs(g.legacy[bucket(x + bx * BUCKET, y + by * BUCKET)] or {}) do
+                g.work = g.work + 0.1
+                if (at.x - x) ^ 2 + (at.y - y) ^ 2 < reach ^ 2 then return true end
+            end
+        end
+    end
+    return false
+end
+
 --- Know the existing track around a place.
 --- @param g RailGraph
 --- @param x number
@@ -167,7 +199,7 @@ function lib.load(g, x, y)
     if not read then return end
     for _, rail in ipairs(read.rails) do lib.add(g, rail.name, rail.direction, rail.x, rail.y, rail.up) end
     for _, signal in ipairs(read.signals) do lib.add_signal(g, signal) end
-    for _, at in ipairs(read.legacy) do g.legacy[#g.legacy + 1] = at end
+    for _, at in ipairs(read.legacy) do lib.add_legacy(g, at) end
     g.work = g.work + existing_track.COST + 4 * #read.rails
 end
 
@@ -217,17 +249,18 @@ function lib.crossings(g, id)
     if piece.crosses then return piece.crosses end
     g.work = g.work + 10
     lib.load(g, piece.x, piece.y)
-    local out, key = {}, piece.name .. "/" .. piece.direction
+    local out = {}
     for bx = -1, 1 do
         for by = -1, 1 do
-            for _, other_id in ipairs(g.near[bucket(piece.x + bx * BUCKET, piece.y + by * BUCKET)] or {}) do
+            local near = g.near[bucket(piece.x + bx * BUCKET, piece.y + by * BUCKET)] or {}
+            g.work = g.work + #near * NEAR_COST
+            for _, other_id in ipairs(near) do
                 local other = g.pieces[other_id]
-                if other_id ~= id and (other.up or false) == (piece.up or false) then
-                    local other_key = other.name .. "/" .. other.direction
-                    local dx, dy = other.x - piece.x, other.y - piece.y
-                    local set = crossing[key][other_key]
+                local dx, dy = other.x - piece.x, other.y - piece.y
+                if other_id ~= id and math.abs(dx) <= FARTHEST and math.abs(dy) <= FARTHEST and (other.up or false) == (piece.up or false) then
+                    local set = crossing[piece.shape][other.shape]
                     if not (set and set[(dx + 32) * 64 + dy + 32]) then
-                        set = crossing[other_key][key]
+                        set = crossing[other.shape][piece.shape]
                         dx, dy = -dx, -dy
                     end
                     if set and set[(dx + 32) * 64 + dy + 32] then out[#out + 1] = other_id end
@@ -261,11 +294,6 @@ end
 local function spot_at(e, loc)
     return { x = e.x + loc.x, y = e.y + loc.y, direction = loc.direction, up = e.up, chain = false, wired = false }
 end
-
---- Where a new signal for a train at a joint goes first.
---- @param e GraphEnd
---- @return GraphSignal
-function lib.spot(e) return spot_at(e, spots[e.direction][1]) end
 
 --- The places for a new signal at a joint, best first: not beside a rail that isn't there
 --- (where the track ends).
@@ -345,7 +373,7 @@ function lib.under(g, id)
             if signal then own[signal] = true end
         end
     end
-    for _, c in ipairs(data.signal_blocks[piece.name .. "/" .. piece.direction]) do
+    for _, c in ipairs(data.signal_blocks[piece.shape]) do
         local key = g.signal_tiles[tile_key(piece.x + c[1], piece.y + c[2], piece.up)]
         local signal = key and g.signals[key]
         if signal and not own[signal] then out[#out + 1] = signal end
@@ -371,10 +399,9 @@ end
 --- game takes no signal at either end of a ramp.
 --- @param g RailGraph
 --- @param e GraphEnd
---- @param spot GraphSignal|nil  # its place (nil: lib.spot's)
+--- @param spot GraphSignal  # its place
 --- @return boolean
 function lib.room(g, e, spot)
-    spot = spot or lib.spot(e)
     g.work = g.work + 10
     lib.load(g, spot.x, spot.y)
     local there = g.signal_tiles[tile_key(spot.x, spot.y, spot.up)]
@@ -382,7 +409,9 @@ function lib.room(g, e, spot)
     local tx, ty = math.floor(spot.x), math.floor(spot.y)
     for bx = -1, 1 do
         for by = -1, 1 do
-            for _, id in ipairs(g.near[bucket(spot.x + bx * BUCKET, spot.y + by * BUCKET)] or {}) do
+            local near = g.near[bucket(spot.x + bx * BUCKET, spot.y + by * BUCKET)] or {}
+            g.work = g.work + #near * NEAR_COST
+            for _, id in ipairs(near) do
                 local piece, own = g.pieces[id], false
                 for _, other in ipairs(piece.ends) do
                     if other.x == e.x and other.y == e.y and other.direction % 8 == e.direction % 8 and (other.up or false) == (e.up or false) then
@@ -392,7 +421,7 @@ function lib.room(g, e, spot)
                 if own then
                     if piece.name == "rail-ramp" then return false end
                 elseif (piece.up or false) == (e.up or false) and math.abs(piece.x - tx) < 12 and math.abs(piece.y - ty) < 12 then
-                    for _, c in ipairs(data.signal_blocks[piece.name .. "/" .. piece.direction]) do
+                    for _, c in ipairs(data.signal_blocks[piece.shape]) do
                         if piece.x + c[1] == tx and piece.y + c[2] == ty then return false end
                     end
                 end

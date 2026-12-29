@@ -291,14 +291,114 @@ step("turned off: none", function(player)
   dev("set_checked", P, "signal_crossings", true)
 end, "idle")
 
--- Bends across bends, at any angle ----------------------------------------------------
-
 local function curve(points)
   dev("click", P, "control_points_clear")
   dev("click", P, "pointer_button")
   for _, p in ipairs(points) do dev("pointer", P, { x = p[1], y = p[2] }) end
   dev("click", P, "pointer_button")
 end
+
+-- Pairs: on track used both ways, one signal alone would let trains go only one way ----
+
+--- The two-way track, with a pair by the crossing that new ones make needless.
+local function lay_two_way(s)
+  clear_all(s)
+  track(s, 1)
+  for _, y in ipairs({ -60, -8, 60 }) do
+    signal(s, 1, y)
+    signal(s, 1, y, true)
+  end
+end
+--- Signals (and ghosts of them) that stay, by joint: every one has its twin.
+local function check_pairs(s, what)
+  local n, by_y = 0, {}
+  for _, field in ipairs({ "type", "ghost_type" }) do
+    for _, e in pairs(s.find_entities_filtered { area = { { -1, -100 }, { 3, 100 } }, [field] = SIGNALS }) do
+      if e.direction % 8 == 0 and not e.to_be_deconstructed() then
+        n = n + 1
+        by_y[e.position.y] = (by_y[e.position.y] or 0) + (e.direction == 0 and 1 or 2)
+      end
+    end
+  end
+  for y, sides in pairs(by_y) do check(sides == 3, what .. ": a pair at " .. y .. ", not only side " .. sides) end
+  return n
+end
+step("a pair by the crossing", function(player) lay_two_way(player.surface) dev("click", P, "preview_build") end, "idle")
+step("... planned again for it", function(player) dev("click", P, "preview_build") dev("click", P, "normal_build") end, "idle")
+for _, thing in ipairs({ "tree-01", "wooden-chest" }) do
+  for side = 1, 2 do
+    step("a " .. thing .. " on side " .. side .. " of a pair", function(player)
+      local s = player.surface
+      if thing == "tree-01" and side == 1 then
+        local plan = flow.controller().work.plan.plan
+        storage.spots, storage.pair = {}, {}
+        for _, r in pairs(plan.removed_at) do
+          check(#r.instead == 2, "a pair stands in for each: " .. #r.instead)
+          storage.pair[#storage.pair + 1] = r
+          storage.spots = r.instead
+        end
+        check(#storage.pair == 2, "the needless pair: " .. #storage.pair)
+      end
+      lay_two_way(s)
+      local at = storage.spots[side]
+      check(s.create_entity { name = thing, position = { at.x, at.y }, force = thing == "tree-01" and "neutral" or "player" }, "it's there")
+      dev("click", P, "normal_build")
+    end, "idle")
+    step("... pairs are whole", function(player)
+      local s = player.surface
+      check_pairs(s, thing .. " " .. side)
+      local at = storage.spots[side]
+      local built = #s.find_entities_filtered { ghost_type = SIGNALS, position = { at.x, at.y }, radius = 0.4 }
+      if thing == "tree-01" then
+        local tree = s.find_entities_filtered { type = "tree", position = { at.x, at.y }, radius = 1 }[1]
+        check(tree and tree.to_be_deconstructed() and built == 1, "the tree goes, the signal comes: " .. built)
+      else
+        check(built == 0, "nothing in the chest's place")
+        for _, r in pairs(storage.pair) do
+          local old = s.find_entities_filtered { type = SIGNALS, position = { r.x, r.y }, radius = 0.4 }[1]
+          check(old and not old.to_be_deconstructed(), "the old pair stays")
+        end
+      end
+    end)
+  end
+end
+step("a yard: tracks side by side with no signals", function(player)
+  local s = player.surface
+  clear_all(s)
+  for i = 0, 3 do track(s, 1 + 2 * i) end
+  dev("click", P, "normal_build")
+end, "idle")
+step("... marked", function()
+  local plan = flow.controller().work.plan.plan
+  check(plan.unsignalled > 0 and not plan.foreign_from, "no room for signals: " .. plan.unsignalled .. " marks")
+end)
+
+-- Another force's end while a plan is made
+step("the force goes away meanwhile", function(player)
+  local s = player.surface
+  lay_two_way(s)
+  local force = game.create_force("others")
+  player.force = force
+  for _, e in pairs(s.find_entities_filtered { area = AREA, force = "player" }) do if e.type ~= "character" then e.force = force end end
+  dev("set_budget", 200)
+  curve({ { -89, 1 }, { 89, 1 } })
+end, 1)
+for _ = 1, 200 do
+  step("... while it's signalling", function()
+    local job = flow.controller().work.plan
+    local work = job and job.stage == "signals" and job.signal_work
+    if storage.merged or not (work and work.crossings and work.crossings.stage == "choose") then return end
+    game.merge_forces("others", "player")
+    storage.merged = true
+  end, 1)
+end
+step("... no harm done", function(player)
+  check(storage.merged and player.force.name == "player", "merged in time")
+  dev("set_budget", 1000)
+end, "idle")
+
+-- Bends across bends, at any angle ----------------------------------------------------
+
 local BENDS = {
   { { { -80, -61 }, { -10, 30 }, { 80, 10 } }, { { -80, 40 }, { 0, -20 }, { 80, -60 } } },
   { { { -80, 0 }, { 0, 50 }, { 80, -50 } }, { { -70, 70 }, { 10, -10 }, { 70, 70 } } },

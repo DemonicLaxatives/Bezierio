@@ -65,6 +65,7 @@ lib.bands = bands.bands
 --- @field gate string|nil         # walls: the gate to build instead where a rail crosses
 --- @field track {from: Vector, to: Vector}|nil  # rails: the piece's two ends (for the preview)
 --- @field rail_layer "elevated"|nil  # signals on elevated track
+--- @field twin {x: number, y: number, direction: integer}|nil  # signals of a pair: the other one, from this one's place
 --- @field foreign true|nil      # signals beside track that isn't planned (after all the others)
 --- @field priority_targets string[]|nil  # turrets: what to shoot first, in order
 --- @field ignore_unprioritised boolean|nil  # turrets: shoot nothing else
