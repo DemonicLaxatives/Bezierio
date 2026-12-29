@@ -258,7 +258,7 @@ for _, case in ipairs(ENDS) do
     local s, from = player.surface, case[4]
     check(state_of(s) == storage.after, "the same: " .. difference(storage.after, state_of(s)))
     storage.trains = { train(s, "there", { from[1] + 11, from[2] }, { -7, 0 }, EAST, case[8], case[7]) }
-  end, 900)
+  end, 500)
   step("... arrived", function()
     local t = storage.trains[1]
     check(t.valid and t.state == defines.train_state.wait_station, "arrived: " .. (t.valid and t.state or "gone"))
@@ -350,6 +350,66 @@ for round, name in ipairs({ "left", "right" }) do
     end
     check(storage.stopped == 0, "stopped on the crossing: " .. storage.stopped)
     for _, e in pairs(player.surface.find_entities_filtered { type = { "locomotive", "cargo-wagon", "train-stop" } }) do e.destroy() end
+  end)
+end
+
+-- Up on elevated track (elevated-rails mod) ---------------------------------------------
+
+local elevated = prototypes.entity["elevated-straight-rail"] ~= nil
+local function lay_elevated(s)
+  clear_all(s)
+  for y = -80, 80, 20 do s.create_entity { name = "rail-support", position = { 1, y }, direction = 0, force = "player" } end
+  for y = -89, 89, 2 do s.create_entity { name = "elevated-straight-rail", position = { 1, y }, direction = 0, force = "player" } end
+  -- (on the ground: under where the turns would stand)
+  for _, y in ipairs({ -13, -7, 9, 15 }) do
+    for x = -89, 89, 2 do s.create_entity { name = "straight-rail", position = { x, y }, direction = EAST, force = "player" } end
+  end
+end
+if elevated then
+  step("elevated track over elevated track", function(player)
+    lay_elevated(player.surface)
+    dev("click", P, "layer_delete_1")
+    curve({ { -89, 1 }, { 89, 1 } })
+    dev("click", P, "layer_settings_0")
+    dev("set_value", P, "direction_of_travel_slider", 1)
+    dev("set_checked", P, "elevated", true)
+    dev("set_checked", P, "ramps", false)
+    dev("click", P, "normal_build")
+  end, "idle")
+  step("... joined, on supports the game takes", function(player)
+    local s, plan = player.surface, the_plan()
+    log("elevated: " .. serpent.line { flow.count_planned(plan), unconnected = plan.unconnected, warnings = plan.warnings })
+    check(plan.unconnected == 0 and #plan.warnings == 0, "all connected and carried: " .. #plan.warnings)
+    for _, e in pairs(plan.entities) do
+      if e.name == "rail-support" then check(s.count_entities_filtered { name = e.name, position = e.position, radius = 0.1 } == 1, "a support at " .. e.position.x .. "," .. e.position.y) end
+      if e.track then check(e.name:find("^elevated%-"), "up there: " .. e.name) end
+    end
+    -- (as a player's build: refused where nothing carries it)
+    local loose = 0
+    for _, e in pairs(plan.entities) do
+      if e.track then
+        local there = s.find_entities_filtered { name = e.name, position = e.position, direction = e.direction, radius = 0.4 }[1]
+        check(there, "built: " .. e.name .. " " .. e.position.x .. "," .. e.position.y)
+        there.destroy()
+        if not s.can_place_entity { name = e.name, position = e.position, direction = e.direction, force = "player", build_check_type = defines.build_check_type.manual } then loose = loose + 1 end
+        s.create_entity { name = e.name, position = e.position, direction = e.direction, force = "player" }
+      end
+    end
+    check(loose == 0, "pieces nothing carries: " .. loose)
+    for _, way in ipairs({ { { -79, 1 }, EAST, { 1, 79 }, SOUTH }, { { -79, 1 }, EAST, { 1, -79 }, NORTH }, { { 1, -79 }, SOUTH, { 79, 1 }, EAST }, { { 1, 79 }, NORTH, { 79, 1 }, EAST } }) do
+      check(leads(s, way[1], way[2], way[3], way[4], 160), "a way from " .. way[2] .. " to " .. way[4])
+    end
+    storage.after = state_of(s)
+    dev("click", P, "normal_build")
+  end, "idle")
+  step("... building again changes nothing; a train", function(player)
+    local s = player.surface
+    check(state_of(s) == storage.after, "the same: " .. difference(storage.after, state_of(s)))
+    storage.trains = { train(s, "up there", { -70, 1 }, { -7, 0 }, EAST, { 1, 79 }) }
+  end, 500)
+  step("... arrived", function()
+    local t = storage.trains[1]
+    check(t.valid and t.state == defines.train_state.wait_station, "arrived: " .. (t.valid and t.state or "gone"))
   end)
 end
 

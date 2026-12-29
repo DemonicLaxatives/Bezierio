@@ -237,4 +237,23 @@ function lib.fits_rail(world, piece, up, signals_go)
     return only_signals
 end
 
+--- Whether a support for elevated track stands here already, or the game would take one.
+--- @param world TrackWorld|nil
+--- @param name string
+--- @param at TrackEnd
+--- @return boolean
+function lib.fits_support(world, name, at)
+    if not (world and world.surface.valid and world.force.valid) then return true end
+    local surface, force, place, direction = world.surface, world.force, { at.x, at.y }, at.direction % 8
+    for _, field in ipairs({ "name", "ghost_name" }) do
+        for _, there in pairs(surface.find_entities_filtered { position = place, radius = 0.1, force = force, to_be_deconstructed = false, [field] = name }) do
+            if there.direction % 8 == direction then return true end
+        end
+    end
+    return surface.can_place_entity {
+        name = name, position = place, direction = direction --[[@as defines.direction]], force = force,
+        build_check_type = defines.build_check_type.manual_ghost, forced = true,
+    }
+end
+
 return lib

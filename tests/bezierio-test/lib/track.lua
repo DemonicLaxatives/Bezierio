@@ -114,8 +114,15 @@ function lib.check_crossings(s, count)
   end
 end
 
+--- A train of three with its front at a place, going to a stop of its own, or a rail (no
+--- `stop_direction`: there are no stops up on elevated track).
 function lib.train(s, name, front, back, direction, stop, stop_direction)
-  s.create_entity { name = "train-stop", position = stop, direction = stop_direction, force = "player" }.backer_name = name
+  local record = { station = name }
+  if stop_direction then
+    s.create_entity { name = "train-stop", position = stop, direction = stop_direction, force = "player" }.backer_name = name
+  else
+    record = { rail = s.find_entities_filtered { type = lib.RAILS, position = stop, radius = 0.4 }[1], temporary = true }
+  end
   local loco = s.create_entity { name = "locomotive", position = front, direction = direction, force = "player" }
   check(loco, name .. ": locomotive")
   loco.insert { name = "rocket-fuel", count = 10 }
@@ -124,7 +131,8 @@ function lib.train(s, name, front, back, direction, stop, stop_direction)
   end
   local t = loco.train
   check(#t.carriages == 3, name .. ": one train of " .. #t.carriages)
-  t.schedule = { current = 1, records = { { station = name, wait_conditions = { { type = "time", compare_type = "or", ticks = 100000 } } } } }
+  record.wait_conditions = { { type = "time", compare_type = "or", ticks = 100000 } }
+  t.schedule = { current = 1, records = { record } }
   t.manual_mode = false
   return t
 end

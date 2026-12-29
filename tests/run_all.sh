@@ -13,8 +13,11 @@ run() {
   local label="$1"; shift
   local out
   out="$("$@" 2>&1)"
-  if [[ $? -eq 0 ]]; then
-    echo "ok    $label: $(grep -oE "TEST PASS.*|SMOKE OK.*|MIGRATION PASS.*" <<<"$out" | tail -1)"
+  # (the game also exits with 0 when a scenario runs out of ticks: only its own word counts)
+  local code=$? passed
+  passed="$(grep -oE "TEST PASS.*|SMOKE OK.*|MIGRATION PASS.*" <<<"$out" | tail -1)"
+  if [[ $code -eq 0 && -n "$passed" ]]; then
+    echo "ok    $label: $passed"
   else
     echo "FAIL  $label"
     grep -E "FAIL|Error" <<<"$out" | tail -5 | sed 's/^/      /'

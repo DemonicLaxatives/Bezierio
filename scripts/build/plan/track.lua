@@ -214,6 +214,8 @@ local function lay_track(job, track, fit)
             for _, c in ipairs(cells) do
                 if job.occupied[cell_key(at.x + c[1], at.y + c[2])] then return false end
             end
+            -- (by track that's there: its supports and the ground track below are in the way)
+            if lib.connects(layer) and not existing_track.fits_support(job.world, layer.support_name, at) then return false end
             for _, c in ipairs(cells) do job.occupied[cell_key(at.x + c[1], at.y + c[2])] = true end
             return true
         end

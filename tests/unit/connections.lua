@@ -322,6 +322,21 @@ for _, gap in ipairs({ 4, 6, 8 }) do
     check("... nothing left out", #job.unconnected, 0)
 end
 
+-- Up on elevated track
+do
+    local g = graph.new()
+    local new, old = through(g, 1, 1, 4, 40, 1, true), through(g, 1, 1, 8, 40, nil, true)
+    signal(g, old[3])
+    signal(g, old[#old - 3])
+    local job = solve(g, { connecting(g, new) })
+    check("elevated over elevated", joins(g, job, { new = new, old = old }), "new>old old>new")
+    local up = 0
+    for _, turn in ipairs(job.turns) do
+        for _, p in ipairs(turn.pieces) do up = up + (turn.up and p.name == "elevated-" .. p.ground_name and 0 or 1) end
+    end
+    check("... all of it up there", up, 0)
+end
+
 -- Nothing to connect
 do
     local g, new = cross(8, false, true)
