@@ -48,6 +48,8 @@ of its own first:
 
 1. Connect with track on the other level, with ramps.
 2. Elevated rails inside a junction, so that fewer of its tracks cross.
+3. Move existing poles that stand where new track goes: a new one beside it with the same
+   wires, then the old one removed. Now they block that piece of track in a normal build.
 
 ## Known limits
 
@@ -56,7 +58,10 @@ of its own first:
   signalled. Trains longer than the signal spacing (or 6 wagons) can stop on a crossing.
   After a ghost build, robots may remove an old signal before the new ones are up. A
   second build can move a signal to a better place, one the first build freed. Existing
-  track with signals that contradict each other counts as used both ways.
+  track with signals that contradict each other counts as used both ways, and so does
+  track with no signal within 1,000 tiles.
+- New poles, turrets, lamps and the like keep off existing rails and signals only if a rail
+  layer has *Signal crossings* or *Connect to track* on, and never off other buildings.
 - Connections: trees in a normal build can block a piece of a turn, as with any rail, and
   so can what's built there after the preview. Layers beside the track go on to the curve's
   end where the track is cut before it. Rails from before 2.0 aren't connected, nor are

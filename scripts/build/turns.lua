@@ -50,7 +50,8 @@ local STEP = 5
 --- @field headings integer[]  # the ways `to` faces
 --- @field heap TurnEnd[]
 --- @field seen table<integer, table<integer, true>>  # by how it's turned so far, then the rail end
---- @field banned table<string, true>  # pieces that don't fit
+--- @field banned table<string, true>  # pieces not to use
+--- @field fit table<string, boolean>|nil  # careful: whether pieces fit, for those asked about
 --- @field tried integer
 --- @field done boolean
 --- @field found {pieces: RailPiece[], from: LegEnd, to: LegEnd}|nil
@@ -118,18 +119,33 @@ function lib.ban(s, piece)
     start(s)
 end
 
+--- Start over, asking about every piece on the way whether it fits. That's more work: only
+--- for when something is in the way of the first turn found.
+--- @param s TurnSearch
+function lib.be_careful(s)
+    s.fit = {}
+    start(s)
+end
+
+--- The piece that leads to a rail end.
+--- @param node TurnEnd
+--- @return RailPiece
+local function piece_to(node)
+    local from, ext = node.from --[[@as TurnEnd]], node.ext --[[@as table]]
+    return {
+        name = node.up and "elevated-" .. ext.name or ext.name, ground_name = ext.name, x = from.x + ext.x, y = from.y + ext.y, direction = ext.direction,
+        from = { x = from.x, y = from.y, direction = from.direction }, goal = { x = node.x, y = node.y, direction = node.direction },
+    }
+end
+
 --- @param s TurnSearch
 --- @param last TurnEnd  # the finished one
 local function trace(s, last)
-    local pieces, up = {}, s.from[1].up
+    local pieces = {}
     local node = last.from --[[@as TurnEnd]]
     while node.from do
-        local from, ext = node.from --[[@as TurnEnd]], node.ext --[[@as table]]
-        table.insert(pieces, 1, {
-            name = up and "elevated-" .. ext.name or ext.name, ground_name = ext.name, x = from.x + ext.x, y = from.y + ext.y, direction = ext.direction,
-            from = { x = from.x, y = from.y, direction = from.direction }, goal = { x = node.x, y = node.y, direction = node.direction },
-        })
-        node = from
+        table.insert(pieces, 1, piece_to(node))
+        node = node.from --[[@as TurnEnd]]
     end
     s.found = { pieces = pieces, from = node.start, to = last.stop }
 end
@@ -137,8 +153,9 @@ end
 --- Do up to about `budget` units of work.
 --- @param s TurnSearch
 --- @param budget number
+--- @param fits (fun(piece: RailPiece): boolean, number)|nil  # for a careful search: whether a piece fits, and the work of asking
 --- @return boolean done, number used
-function lib.step(s, budget)
+function lib.step(s, budget, fits)
     local used = 0
     while not s.done and used < budget do
         used = used + lib.COST
@@ -153,7 +170,17 @@ function lib.step(s, budget)
             local bends, key = node.net * 3 + node.way, graph.key(node)
             local seen = s.seen[bends] or {}
             s.seen[bends] = seen
-            if not seen[key] then
+            local fit = true --- @type boolean|nil
+            if s.fit and node.from and not seen[key] then
+                local piece = piece_key(node.from --[[@as TurnEnd]], node)
+                fit = s.fit[piece]
+                if fit == nil then
+                    local work
+                    fit, work = fits(piece_to(node))
+                    s.fit[piece], used = fit, used + work
+                end
+            end
+            if fit and not seen[key] then
                 seen[key] = true
                 s.tried = s.tried + 1
                 local goal = node.from and s.goals[graph.key(node)]

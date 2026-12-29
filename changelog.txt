@@ -10,6 +10,7 @@ Date: 00.00.0000
     - Presets can have a description, shown in their tooltips in the main window and the preset manager, and kept in export strings and blueprints. The preset bar's pencil button edits it with the name. The built-in presets have one, also those you got before.
   Changes:
     - New players' built-in railway preset follows the rails.
+    - Beside rail layers with Signal crossings or Connect to track on, new poles, turrets, lamps and other spaced entities keep off existing rails and signals. Poles look further along the curve for room, so their line doesn't break at junctions.
   Bugfixes:
     - Rails no longer run off straight, sometimes for over 100 tiles, after a bend much tighter than they can turn. They swing wide and come back to the curve, and loops close.
     - A straight rail crossing another one exactly at its middle was taken for that rail and left out.

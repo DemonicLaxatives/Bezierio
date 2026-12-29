@@ -382,6 +382,46 @@ end
 
 -- Up on elevated track (elevated-rails mod) ---------------------------------------------
 
+-- Poles beside the track, across a double line: where they'd be spaced is on it
+step("poles across existing track", function(player)
+  local s = player.surface
+  clear_all(s)
+  for _, x in ipairs({ 1, 5 }) do
+    for y = -89, 89, 2 do s.create_entity { name = "straight-rail", position = { x, y }, direction = NORTH, force = "player" } end
+  end
+  dev("click", P, "add_layer_above")
+  dev("set_elem", P, "layer_type", { name = "big-electric-pole", quality = "normal" })
+  dev("set_value", P, "spacing_slider", 30)
+  curve({ { -89, 1 }, { 89, 1 } })
+end, "idle")
+step("... none on it, none missing", function(player)
+  local s, plan, poles = player.surface, the_plan(), 0
+  for _, e in pairs(plan.entities) do
+    if e.name == "big-electric-pole" then
+      poles = poles + 1
+      check(s.can_place_entity { name = e.name, position = e.position, force = "player", build_check_type = defines.build_check_type.manual }, "room for the pole at " .. e.position.x .. "," .. e.position.y)
+    end
+  end
+  check(poles >= 6 and plan.gaps == 0, "poles: " .. poles .. ", gaps: " .. plan.gaps)
+  storage.poles = poles
+  dev("click", P, "normal_build")
+end, "idle")
+step("... built", function(player)
+  finish_ghosts(player.surface)
+  check(player.surface.count_entities_filtered { name = "big-electric-pole" } == storage.poles, "all of them")
+  storage.after = state_of(player.surface)
+  dev("click", P, "normal_build")
+end, "idle")
+step("... building again adds none", function(player)
+  local s = player.surface
+  check(state_of(s) == storage.after, "the same track: " .. difference(storage.after, state_of(s)))
+  check(s.count_entities_filtered { name = "big-electric-pole" } == storage.poles and s.count_entities_filtered { type = "entity-ghost" } == 0, "the same poles")
+  for _, e in pairs(s.find_entities_filtered { name = "big-electric-pole" }) do e.destroy() end
+  local top = 0
+  for idx in pairs(flow.layers()) do top = math.max(top, idx) end
+  dev("click", P, "layer_delete_" .. top)
+end)
+
 local elevated = prototypes.entity["elevated-straight-rail"] ~= nil
 local function lay_elevated(s)
   clear_all(s)

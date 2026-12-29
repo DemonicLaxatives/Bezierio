@@ -221,7 +221,7 @@ local function next_pole(job, walk, layer, h)
     -- Nothing free within wire reach: place the farthest free spot anyway (a gap,
     -- counted by commit), or skip ahead.
     local target, direction = point_at(walk, to)
-    local spot, more = h.search_spot(job, layer.size, target, direction)
+    local spot, more = h.search_spot(job, layer, target, direction)
     used = used + more
     if spot then
         put(job, walk, layer, h, spot, to)
@@ -465,7 +465,7 @@ function lib.step(job, walk, band, budget, h)
             -- leaves them for later (draw.lua).
             job.plan.draft_from = job.plan.draft_from or #job.plan.entities + 1
             local target, direction = point_at(walk, 0)
-            local spot, more = h.search_spot(job, layer.size, target, direction)
+            local spot, more = h.search_spot(job, layer, target, direction)
             used = used + more
             if spot then put(job, walk, layer, h, spot, 0) else job.plan.skipped = job.plan.skipped + 1 end
             if not walk.last then

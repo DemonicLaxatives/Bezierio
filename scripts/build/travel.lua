@@ -5,22 +5,23 @@ local graph = require("scripts.build.rail_graph")
 local lib = {}
 
 --- How far (tiles) existing track is followed for signals telling which way it runs.
-lib.REACH = 200
+lib.REACH = 1000
 --- Pieces of plain track it's settled for at once.
 local PLAIN = 60
---- Map chunks read at once for that: the next ones in another step.
-local READS = 2
+--- Map chunks read at once for that, and work units: the rest in another step.
+local READS, WORK = 2, 500
 
 --- @class Travel
 --- @field graph RailGraph
 --- @field tracks {travel: integer}[]   # the planned ones: 1 forwards, -1 backwards, 0 both
 --- @field runs table<integer, boolean> # state -> whether trains go that way
---- @field reads integer|nil         # chunks read at which working out `runs` stops for now (see `known`)
+--- @field pause {reads: number, work: number}|nil  # chunks read and work done at which working out `runs` stops for now (see `known`)
+--- @field walks table<string, {open: boolean|nil, seen: table<integer, true>, stack: [integer, number][]}>  # ... and how far that is
 
 --- @param g RailGraph
 --- @param tracks {travel: integer}[]
 --- @return Travel
-function lib.new(g, tracks) return { graph = g, tracks = tracks, runs = {} } end
+function lib.new(g, tracks) return { graph = g, tracks = tracks, runs = {}, walks = {} } end
 
 --- Whether trains leave a planned piece by a side.
 --- @param t Travel
@@ -32,11 +33,12 @@ local function track_runs(t, piece, side)
     return travel == 0 or (travel == 1) == (side == piece.forward)
 end
 
---- Whether `known` has read enough of the map for now.
+--- Whether `known` has done enough for now.
 --- @param t Travel
 --- @return boolean
-local function read_enough(t)
-    return t.reads ~= nil and #t.graph.world.chunks >= t.reads
+local function enough(t)
+    local g, pause = t.graph, t.pause
+    return pause ~= nil and (g.work >= pause.work or g.world ~= nil and #g.world.chunks >= pause.reads)
 end
 
 --- Whether nothing tells trains not to go on from a state (step: graph.after) or not to
@@ -47,19 +49,22 @@ end
 --- @param step fun(g: RailGraph, state: integer): integer[]
 --- @return boolean
 local function open_way(t, from, step)
-    local g, seen, stack = t.graph, { [from] = true }, { { from, 0 } }
-    while stack[1] and not read_enough(t) do
+    local g, key = t.graph, (step == graph.after and "after " or "before ") .. from
+    local walk = t.walks[key] or { seen = { [from] = true }, stack = { { from, 0 } } }
+    t.walks[key] = walk
+    local seen, stack = walk.seen, walk.stack
+    while walk.open == nil and stack[1] and not enough(t) do
         local state, far = table.unpack(table.remove(stack))
         local others = step(g, state)
         -- (the joint between: where the earlier of the two leads)
         local joint = step == graph.after and graph.joint(g, state) or graph.turned(graph.joint(g, graph.back(state)))
-        if graph.signal(g, joint, true) or far > lib.REACH or not others[1] then return true end
+        if graph.signal(g, joint, true) or far > lib.REACH or not others[1] then walk.open = true end
         if not graph.signal(g, graph.turned(joint), true) then
             for _, other in ipairs(others) do
                 local id, side = graph.parts(other)
                 local piece = g.pieces[id]
                 if piece.track then
-                    if track_runs(t, piece, side) then return true end
+                    if track_runs(t, piece, side) then walk.open = true end
                 elseif not seen[other] then
                     seen[other] = true
                     stack[#stack + 1] = { other, far + piece.length }
@@ -67,7 +72,7 @@ local function open_way(t, from, step)
             end
         end
     end
-    return false
+    return walk.open == true
 end
 
 --- Whether trains go through a piece this way: planned track's direction, else what the
@@ -84,7 +89,8 @@ function lib.runs(t, state)
         else
             local a = open_way(t, state, graph.after) and open_way(t, state, graph.before)
             local b = open_way(t, back, graph.after) and open_way(t, back, graph.before)
-            if read_enough(t) then return nil end
+            if enough(t) then return nil end
+            t.walks = {}
             t.runs[state], t.runs[back] = a or not b, b or not a
             -- (the same along plain track, without following it again from every piece)
             for _, from in ipairs({ state, back }) do
@@ -103,16 +109,16 @@ function lib.runs(t, state)
     return t.runs[state]
 end
 
---- Whether it's worked out which ways trains go through a piece (`runs`). If not, it has
---- read some of the map: ask again in another step, it gets further with that read.
+--- Whether it's worked out which ways trains go through a piece (`runs`). If not, ask
+--- again in another step: it goes on from there.
 --- @param t Travel
 --- @param state integer
 --- @return boolean
 function lib.known(t, state)
-    local world = t.graph.world
-    t.reads = world and #world.chunks + READS
+    local g = t.graph
+    t.pause = { reads = (g.world and #g.world.chunks or 0) + READS, work = g.work + WORK }
     local way = lib.runs(t, state)
-    t.reads = nil
+    t.pause = nil
     return way ~= nil
 end
 

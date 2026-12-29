@@ -44,6 +44,7 @@ local lib = {}
 --- @field near table<integer, integer[]>    # bucket -> pieces
 --- @field signals table<integer, GraphSignal>  # spot key -> the signal there
 --- @field signal_tiles table<integer, integer>  # tile -> the spot key of the signal on it
+--- @field tiles table<integer, table<integer, true>>  # bucket -> tiles under the ground track that's there (see `on_track`)
 --- @field work number  # work units used so far (reading the map, following track)
 --- @field legacy table<integer, table<integer, {x: number, y: number}>>  # bucket -> tile -> a rail from before 2.0: nothing is known about them
 
@@ -102,7 +103,7 @@ end
 --- @param world TrackWorld|nil
 --- @return RailGraph
 function lib.new(world)
-    return { world = world, pieces = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, work = 0, legacy = {} }
+    return { world = world, pieces = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, tiles = {}, work = 0, legacy = {} }
 end
 
 --- A state as a number: piece `id`, left by side 1 or 2.
@@ -256,6 +257,39 @@ function lib.load(g, x, y)
     for _, signal in ipairs(read.signals) do lib.add_signal(g, signal) end
     for _, at in ipairs(read.legacy) do lib.add_legacy(g, at) end
     g.work = g.work + existing_track.COST + 4 * #read.rails
+end
+
+--- A signal goes: its tile is free. (It stays known: it's still on the map, and read
+--- again with the next chunk.)
+--- @param g RailGraph
+--- @param signal GraphSignal
+function lib.free_tile(g, signal) g.signal_tiles[tile_key(signal.x, signal.y, signal.up)] = nil end
+
+--- Whether a tile is under track that's there, or a signal of it. (On the ground.)
+--- @param g RailGraph
+--- @param x integer
+--- @param y integer
+--- @return boolean
+function lib.on_track(g, x, y)
+    lib.load(g, x, y)
+    local at = bucket(x, y)
+    if not g.tiles[at] then
+        local tiles = {}
+        for bx = -1, 1 do
+            for by = -1, 1 do
+                for _, id in ipairs(g.near[bucket(x + bx * BUCKET, y + by * BUCKET)] or {}) do
+                    local piece = g.pieces[id]
+                    if piece.there and not piece.up then
+                        g.work = g.work + 1
+                        for _, c in ipairs(data.cells[piece.shape]) do tiles[tile_key(piece.x + c[1], piece.y + c[2])] = true end
+                    end
+                end
+            end
+        end
+        g.tiles[at] = tiles
+    end
+    local key = tile_key(x, y)
+    return g.tiles[at][key] or g.signal_tiles[key] ~= nil
 end
 
 --- The joint a state leads to.

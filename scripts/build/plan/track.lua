@@ -466,6 +466,7 @@ local function place_crossing_signals(job, work)
         end
     end
     for _, r in ipairs(cross.removals) do
+        rail_graph.free_tile(work.graph, r.spot)
         local instead = {}
         for i, spot in ipairs(r.instead) do instead[i] = { x = spot.x, y = spot.y, direction = spot.direction, up = spot.up } end
         table.insert(plan.removed_at, { x = r.spot.x, y = r.spot.y, size = 1, direction = r.spot.direction, up = r.spot.up, first = r.first, instead = instead })
@@ -506,10 +507,10 @@ local function stage_signals(job, budget)
         space_signals(job, track)
         used = used + #track.pieces
     end
-    local world = job.world
-    if world then job.plan.track_read = { chunks = world.chunks, hash = world.hash, found = world.found } end
     job.foreign = work.foreign
-    job.tracks, job.signal_work, job.world = nil, nil, nil
+    -- (poles and the like keep off the track that's there)
+    if job.world then job.there, g.work = g, 0 end
+    job.tracks, job.signal_work = nil, nil
     job.stage, job.cursor = "rasterize", 1
     return used
 end

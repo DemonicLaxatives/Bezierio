@@ -6,6 +6,7 @@ local geometry = require("scripts.build.geometry")
 local registry = require("scripts.layers.registry")
 local common = require("scripts.layers.common")
 local smart_poles = require("scripts.build.smart_poles")
+local rail_graph = require("scripts.build.rail_graph")
 local C = require("scripts.build.plan.common")
 local cell_key, count_extra, snap_candidates, footprint_origin = C.cell_key, C.count_extra, C.snap_candidates, C.footprint_origin
 
@@ -15,6 +16,15 @@ local feed_context
 local make_entity
 local feed_spot
 
+--- Whether a cell is taken: by what's planned, or track that's on the map.
+--- @param job PlannerJob
+--- @param x integer
+--- @param y integer
+--- @return boolean
+local function taken(job, x, y)
+    return job.occupied[cell_key(x, y)] ~= nil or job.there ~= nil and rail_graph.on_track(job.there, x, y)
+end
+
 --- The free grid positions for an entity of `size` among the nearest to `target`,
 --- nearest first.
 --- @param job PlannerJob
@@ -22,7 +32,6 @@ local feed_spot
 --- @param target Vector
 --- @return Vector[]
 local function free_spots(job, size, target)
-    local occupied = job.occupied
     local xa, xb = snap_candidates(target.x, size)
     local ya, yb = snap_candidates(target.y, size)
     local candidates = { { x = xa, y = ya }, { x = xb, y = ya }, { x = xa, y = yb }, { x = xb, y = yb } }
@@ -33,7 +42,7 @@ local function free_spots(job, size, target)
         local free = true
         for dx = 0, size - 1 do
             for dy = 0, size - 1 do
-                if occupied[cell_key(x0 + dx, y0 + dy)] then free = false end
+                if free and taken(job, x0 + dx, y0 + dy) then free = false end
             end
         end
         if free then out[#out + 1] = pos end
@@ -52,17 +61,26 @@ end
 
 --- Shifts along the curve (tiles) tried when the spot itself is taken.
 local SHIFTS = { 0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2 }
+--- For poles by track: the turns of a junction may leave no room for longer, and the line would break.
+--- (Up to half their reach.)
+local POLE_SHIFTS = { table.unpack(SHIFTS) }
+for shift = 2.5, 16, 0.5 do
+    POLE_SHIFTS[#POLE_SHIFTS + 1] = shift
+    POLE_SHIFTS[#POLE_SHIFTS + 1] = -shift
+end
 
 --- A free spot near `target`, also trying a little ahead of and behind it along
 --- the curve.
 --- @param job PlannerJob
---- @param size integer
+--- @param layer Layer
 --- @param target Vector
 --- @param direction Vector  # unit vector along the curve
 --- @return Vector|nil, number used
-local function search_spot(job, size, target, direction)
-    local used = 0
-    for _, shift in ipairs(SHIFTS) do
+local function search_spot(job, layer, target, direction)
+    local used, size = 0, layer.size
+    local further = job.there and layer.wire_distance
+    for i, shift in ipairs(further and POLE_SHIFTS or SHIFTS) do
+        if i > #SHIFTS and math.abs(shift) > further / 2 then break end
         used = used + C.COST.place
         local pos = find_spot(job, size, vect.add(target, vect.scale(shift, direction)))
         if pos then return pos, used end
@@ -77,6 +95,15 @@ end
 --- @field add fun(spec: {name: string, x: integer, y: integer, direction: integer|nil, power: boolean|nil, item: string|nil})
 --- @field add_pipe fun(x: integer, y: integer)             # a stub joining the line it touches
 --- @field unfed fun(entity: PlannedEntity, icon: "ammo"|"fluid")  # the turret gets no feed
+
+--- The work of reading the map since last asked.
+--- @param job PlannerJob
+--- @return number
+local function reading(job)
+    local used = job.there and job.there.work or 0
+    if job.there then job.there.work = 0 end
+    return used
+end
 
 --- What a turret layer's attach hook may look at and add (its feed).
 --- @param job PlannerJob
@@ -95,7 +122,7 @@ feed_context = function(job, layer)
         count_extra(plan, layer.idx, spec.item)
     end
     return {
-        occupied = function(x, y) return job.occupied[cell_key(x, y)] ~= nil end,
+        occupied = function(x, y) return taken(job, x, y) end,
         belt = function(x, y) return (job.feed_belts or {})[cell_key(x, y)] == true end,
         pipe_line = function(x, y) return (job.feed_pipes or {})[cell_key(x, y)] end,
         add = add,
@@ -208,14 +235,14 @@ local function bridge(job, layer, a, b, depth)
     if not reach or vect.distance(a, b) <= reach or depth > 4 then return 0 end
     local mid = vect.scale(0.5, vect.add(a, b))
     local direction = vect.normalize(vect.sub(b, a))
-    local pos, used = search_spot(job, layer.size, mid, direction)
+    local pos, used = search_spot(job, layer, mid, direction)
     if not pos then return used end
     used = used + bridge(job, layer, a, pos, depth + 1)
     -- The poles just added between a and pos may have taken pos.
     if not find_spot(job, layer.size, pos) or find_spot(job, layer.size, pos).x ~= pos.x
         or find_spot(job, layer.size, pos).y ~= pos.y then
         local more
-        pos, more = search_spot(job, layer.size, mid, direction)
+        pos, more = search_spot(job, layer, mid, direction)
         used = used + more
         if not pos then return used end
     end
@@ -238,11 +265,11 @@ local function place(job, layer, walk, target, direction)
         pos, used = feed_spot(job, layer, target, direction, walk.i and math.min(walk.i, #job.frames) or nil, walk.aim, walk.along)
         if not pos then
             local more
-            pos, more = search_spot(job, layer.size, target, direction)
+            pos, more = search_spot(job, layer, target, direction)
             used = used + more
         end
     else
-        pos, used = search_spot(job, layer.size, target, direction)
+        pos, used = search_spot(job, layer, target, direction)
     end
     if not pos then
         job.plan.skipped = job.plan.skipped + 1
@@ -250,7 +277,7 @@ local function place(job, layer, walk, target, direction)
     end
     if walk.last and layer.wire_distance and vect.distance(walk.last, pos) > layer.wire_distance then
         used = used + bridge(job, layer, walk.last, pos, 0)
-        local again, more = search_spot(job, layer.size, target, direction)
+        local again, more = search_spot(job, layer, target, direction)
         used = used + more
         pos = again
         if not pos then
@@ -313,7 +340,7 @@ local function stage_spaced(job, budget)
         if walk.smart then
             local u
             u, walked = smart_poles.step(job, walk --[[@as SmartWalk]], band, budget - used, SMART_HELPERS)
-            used = used + u
+            used = used + u + reading(job)
         end
         local b -- (the previous frame's point, for the next)
         while not walk.smart and walk.i <= #frames and used < budget do
@@ -344,7 +371,7 @@ local function stage_spaced(job, budget)
             walk.travelled = walk.travelled + seg
             walk.centre = (walk.centre or 0) + centre_seg
             walk.i = walk.i + 1
-            used = used + C.COST.frame
+            used = used + C.COST.frame + reading(job)
         end
         if walked or (not walk.smart and walk.i > #frames) then
             -- Close a pole loop: the last pole must reach the first.

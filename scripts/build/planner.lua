@@ -191,7 +191,8 @@ lib.bands = bands.bands
 --- @field rail_line RailLine|nil               # rails: the band being fitted
 --- @field rail_fit RailFit|nil
 --- @field fits RailFit[]|nil                  # connect: the tracks fitted, not laid yet, when any connects
---- @field world TrackWorld|nil                 # connect, signals: where to read existing track (nil: there's none)
+--- @field world TrackWorld|nil                 # connect, signals, spaced: where to read existing track (nil: there's none)
+--- @field there RailGraph|nil                  # spaced: that track, to keep off it
 --- @field tracks LaidTrack[]|nil               # connect, signals: the tracks, when any connects or has its crossings signalled
 --- @field signal_work SignalWork|nil
 --- @field foreign PlannedEntity[]|nil          # signals beside existing track, added to the plan last
@@ -300,6 +301,8 @@ function lib.step(job, budget, until_stage)
             job.plan.foreign_from = #job.plan.entities + 1
             for _, entity in ipairs(job.foreign) do table.insert(job.plan.entities, entity) end
         end
+        local world = job.world
+        if world then job.plan.track_read = { chunks = world.chunks, hash = world.hash, found = world.found } end
         job.plan.done = true
         -- Working data is no longer needed (it would stay in the save); keep
         -- `points` for drawing the curve.

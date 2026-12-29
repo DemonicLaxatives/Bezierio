@@ -24,12 +24,11 @@ local lib = {}
 --- How far from a meeting (tiles) a turn may leave and join, and track is followed to
 --- tell what it is.
 lib.LEG = 40
---- How far (tiles) from its end a planned track meets others there, and past it.
+--- How far (tiles) from its end a planned track meets others there, and past it. Past the
+--- end, others may be as far again behind the first one (the second track of a line).
 lib.END = 12
 --- How far (tiles) from its end a loose rail end or a track beside it may be.
 lib.LOOSE = 4
---- Searches for a turn when pieces of the ones found don't fit.
-lib.TRIES = 3
 --- The longest turn there already that's told from track (tiles).
 local BUILT = 60
 --- The longest way there already that's taken for a turn (tiles).
@@ -94,7 +93,6 @@ local FITS_COST = 5
 --- @field own table<integer, true>  # pieces of the other track's legs
 --- @field route RouteSearch|nil     # looking for a way that's there
 --- @field search TurnSearch|nil     # looking for a new one
---- @field tries integer
 --- @field avoided integer
 --- @field made integer
 --- @field found MeetingTurn[]  # ... these
@@ -381,7 +379,7 @@ local function plan_turns(job, t, id, at, comes, goes)
             table.insert(wishes, { from = existing_leg(job, state, true, own), to = to, travel = 1 })
         end
     end
-    return { track = t, at = at, wishes = wishes, next = 1, own = own, tries = 0, avoided = 0, made = 0, found = {} }
+    return { track = t, at = at, wishes = wishes, next = 1, own = own, avoided = 0, made = 0, found = {} }
 end
 
 --- The turns a meeting should get.
@@ -457,25 +455,20 @@ local function step_route(job, route, own)
     return false
 end
 
---- The first new piece of a turn that doesn't fit.
+--- Whether a turn's piece fits, or is there already.
 --- @param job ConnectionsJob
---- @param pieces RailPiece[]
+--- @param piece RailPiece
 --- @param up boolean|nil
 --- @param t integer  # the planned track it's for
 --- @param fits FitsRail
---- @return RailPiece|nil
-local function misfit(job, pieces, up, t, fits)
-    local g = job.graph
-    for _, piece in ipairs(pieces) do
-        graph.load(g, piece.x, piece.y)
-        local a, b = piece.from, piece.goal
-        local state = graph.between(g, { x = a.x, y = a.y, direction = a.direction, up = up }, { x = b.x, y = b.y, direction = b.direction, up = up })
-        if not (state and g.pieces[(graph.parts(state))].there) then
-            g.work = g.work + FITS_COST
-            if not fits(piece, up, t) then return piece end
-        end
-    end
-    return nil
+--- @return boolean
+local function piece_fits(job, piece, up, t, fits)
+    local g, a, b = job.graph, piece.from, piece.goal
+    graph.load(g, piece.x, piece.y)
+    local state = graph.between(g, { x = a.x, y = a.y, direction = a.direction, up = up }, { x = b.x, y = b.y, direction = b.direction, up = up })
+    if state and g.pieces[(graph.parts(state))].there then return true end
+    g.work = g.work + FITS_COST
+    return fits(piece, up, t)
 end
 
 --- The keys of a piece's two ends, facing out of it: where trains come onto it, and leave.
@@ -530,29 +523,33 @@ local function make_turns(job, now, fits, budget)
         if not done then return false end
         now.route, found = nil, there
         if not found then
-            now.search, now.tries, now.avoided = turns.new(wish.from, wish.to, now.at), 0, 0
+            now.search, now.avoided = turns.new(wish.from, wish.to, now.at), 0
             -- (too sharp, or no track there to turn from or to)
             if now.search then return false end
         end
     else
-        local done, used = turns.step(now.search, budget)
+        local up = wish.from[1].up
+        local done, used = turns.step(now.search, budget, function(piece)
+            local before = g.work
+            local fit = piece_fits(job, piece, up, now.track, fits)
+            local work = g.work - before
+            g.work = before -- (it's in what the step used)
+            return fit, work
+        end)
         g.work = g.work + used
         if not done then return false end
         found = now.search.found
-        local bad = found and misfit(job, found.pieces, wish.from[1].up, now.track, fits) or nil
-        local touching = found and not bad and now.avoided < AVOID and touches(job, found --[[@as MeetingTurn]], wish.from[1].up)
+        for _, piece in ipairs(found and not now.search.fit and found.pieces or {}) do
+            if not piece_fits(job, piece, up, now.track, fits) then
+                turns.be_careful(now.search)
+                return false
+            end
+        end
+        local touching = found and now.avoided < AVOID and touches(job, found --[[@as MeetingTurn]], wish.from[1].up)
         if touching then
             now.avoided = now.avoided + 1
             turns.ban(now.search, touching)
             return false
-        end
-        if bad then
-            now.tries = now.tries + 1
-            if now.tries < lib.TRIES then
-                turns.ban(now.search, bad)
-                return false
-            end
-            found = nil
         end
         missing = not found
     end
@@ -711,8 +708,9 @@ local function each_once(job, all, own)
     return out
 end
 
---- The tracks that a planned one crosses on its pieces past where it's cut, besides the
---- ones joined there: its end is their end too.
+--- The tracks that a planned one crosses on its pieces past where it's cut, or shortly
+--- before that, besides the ones joined there: its end is their end too. (Turns from them
+--- onto it would only lead to the ones joined at its end.)
 --- @param job ConnectionsJob
 --- @param t integer
 --- @param stop boolean
@@ -723,13 +721,22 @@ local function cut_off(job, t, stop, work)
     for _, one in ipairs(work.list) do
         for side = 1, one.joined and 2 or 0 do existing_leg(job, graph.state(one.id, side), false, own) end
     end
-    for k = stop and #track.ids or 1, stop and work.cut + 1 or work.cut, stop and -1 or 1 do
+    local k, step, before = stop and #track.ids or 1, stop and -1 or 1, 0
+    while track.ids[k] do
         local id = track.ids[k]
+        local kept = stop and k <= work.cut or not stop and k > work.cut
+        -- (a loose end: trains go on there)
+        if kept and (before >= lib.END or work.list[1].loose) then break end
+        if kept then before = before + g.pieces[id].length end
         local piece = g.pieces[id]
         for _, other in ipairs(crossed_tracks(job, piece, graph.crossings(g, id))) do
             all[#all + 1] = { id = other, far = far + piece.length / 2, at = { x = (piece.x + g.pieces[other].x) / 2, y = (piece.y + g.pieces[other].y) / 2 }, beside = false, k = k }
         end
-        far = far + piece.length
+        far, k = far + piece.length, k + step
+    end
+    if not work.list[1].loose then
+        local inner = job.inner[t]
+        if stop then inner.last = math.min(inner.last, k) else inner.first = math.max(inner.first, k) end
     end
     return each_once(job, all, own)
 end
@@ -758,11 +765,14 @@ local function tracks_at(job, t, stop, e)
     local straight
     for _, ext in ipairs(rails.extensions(e.direction)) do if ext.goal.direction == e.direction then straight = ext end end
     local length = math.sqrt(straight.goal.x ^ 2 + straight.goal.y ^ 2)
-    for i = 0, math.ceil(lib.END / length) - 1 do
+    local i, limit = 0, lib.END
+    while i * length < limit do
         local piece = graph.piece(straight.name, straight.direction, e.x + i * straight.goal.x + straight.x, e.y + i * straight.goal.y + straight.y, e.up) --[[@as GraphPiece]]
         for _, id in ipairs(crossed_tracks(job, piece, graph.crossed_by(g, piece))) do
             add(id, (i + 0.5) * length, (piece.x + g.pieces[id].x) / 2, (piece.y + g.pieces[id].y) / 2, false)
+            if limit == lib.END then limit = i * length + lib.END end
         end
+        i = i + 1
     end
     for _, state in ipairs(graph.joints_near(g, e, lib.LOOSE)) do
         local id, at = graph.parts(state), graph.joint(g, state)
@@ -813,7 +823,7 @@ local function plan_end(job, t, stop, one)
         if not stop then at = { x = at.x, y = at.y, direction = (at.direction + 8) % 16, up = at.up, far = 0 } end
         local leg_there, own_end = { at }, end_leg(job, t, stop, 1, 0)
         return { track = t, at = one.at, wishes = { { from = stop and own_end or leg_there, to = stop and leg_there or own_end, travel = 1 } },
-            next = 1, own = {}, tries = 0, avoided = 0, made = 0, found = {} }
+            next = 1, own = {}, avoided = 0, made = 0, found = {} }
     end
     local comes, goes = {}, {}
     local function leg_for(way)

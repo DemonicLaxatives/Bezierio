@@ -155,6 +155,31 @@ do
     check("one that's there can't be taken out", pcall(graph.remove, g, (graph.parts(new[1]))), false)
 end
 
+-- Which way long track runs: worked out bit by bit as the map is read, it's followed once
+do
+    local directions = require("scripts.build.travel")
+    local things = {}
+    for x = 1, 2399, 2 do things[#things + 1] = { "straight-rail", x, 1, 4 } end
+    local function map() return graph.new(existing_track.new(track_helpers.surface(things), { valid = true })) end
+    local g, read = map(), map()
+    for x = 201, 2201, 32 do graph.load(read, x, 1) end
+    local state = graph.onward(g, { x = 1200, y = 1, direction = 4 })[1]
+    local function work(t)
+        local before, longest, known = g.work, 0, false
+        while not known do
+            local at = g.work
+            known = directions.known(t, state)
+            longest = math.max(longest, g.work - at)
+        end
+        return g.work - before, longest
+    end
+    local bits, longest = work(directions.new(g, {}))
+    local whole, longest_read = work(directions.new(g, {}))
+    check("long track: a bit at a time", longest < 1500, true)
+    check("... read before too", longest_read < 1500, true)
+    check("... and followed once", bits - read.work < 1.5 * whole, true)
+end
+
 -- Turns where tracks cross ------------------------------------------------------------
 
 --- Track through (about) a place, `n` straight pieces each way.
@@ -369,6 +394,39 @@ do
     job = solve(g, { connecting(g, new) }, no_first)
     check("one piece doesn't fit", joins(g, job, { new = new, old = old }), "new>old old>new")
     check("... it's gone round", text(job):find(string.format("%s@%g,%g/%d", first.name, first.x, first.y, first.direction), 1, true), nil)
+end
+
+-- A big pole anywhere by the crossing: both turns go round it
+do
+    local lost, long = {}, 0
+    for x = -16, 16, 2 do
+        for y = -16, 16, 2 do
+            local function off_pole(piece)
+                for _, c in ipairs(data.cells[piece.name .. "/" .. piece.direction]) do
+                    local tx, ty = math.floor(piece.x + c[1]), math.floor(piece.y + c[2])
+                    if tx >= x and tx <= x + 1 and ty >= y and ty <= y + 1 then return false end
+                end
+                return true
+            end
+            local g, new, old = cross(8, true)
+            local job, longest = solve(g, { connecting(g, new) }, off_pole, 1000)
+            long = math.max(long, longest)
+            if joins(g, job, { new = new, old = old }) ~= "new>old old>new" then lost[#lost + 1] = x .. "," .. y end
+        end
+    end
+    check("poles that cost a turn", table.concat(lost, " "), "")
+    check("... in short steps: " .. long, long <= 1500, true)
+end
+
+-- The signal that says which way the old track runs is far away
+do
+    for _, back in ipairs({ false, true }) do
+        local g = graph.new()
+        local new, old = through(g, 1, 1, 4, 40, 1), through(g, 1, 1, 8, 400)
+        signal(g, old[back and #old - 60 or 60])
+        local job = solve(g, { connecting(g, new) })
+        check("a signal 680 tiles " .. (back and "on" or "back"), joins(g, job, { new = new, old = old }), "new>old old>new")
+    end
 end
 
 -- A switch on the old track 10 tiles past the crossing: onto the track that goes straight on
@@ -611,6 +669,46 @@ do
                 tracks = { connecting(g, new) }
                 job = solve(g, tracks)
                 local label = string.format("a double line %d apart, %s %d past it", gap, back and "starts" or "ends", past)
+                check(label, joins(g, job, { new = new, near = near_one, far = far_one }) .. " " .. #job.unconnected,
+                    back and "far>new near>new 0" or "new>far new>near 0")
+                again(label, g, job, tracks)
+            end
+        end
+    end
+
+    -- (slanted: turns leave long before the first track, which is at the end all the same)
+    for _, d in ipairs({ 2, 3, 5, 6 }) do
+        for past = 6, 14, 2 do
+            g = graph.new()
+            local near_one, far_one = through(g, 1, 1, 8, 40), through(g, 5, 1, 0, 40)
+            signal(g, near_one[3])
+            signal(g, far_one[3])
+            new = through(g, 1, 1, d, 30, 1)
+            local kept = {}
+            for _, state in ipairs(new) do
+                if graph.joint(g, state).x <= past then kept[#kept + 1] = state else graph.remove(g, (graph.parts(state))) end
+            end
+            tracks = { connecting(g, kept) }
+            job = solve(g, tracks)
+            local label = string.format("facing %d, ends %d past a double line", d, past)
+            local marks = #job.unconnected
+            check(label, (joins(g, job, { new = kept, near = near_one, far = far_one }):gsub("new>far new>near", "both")) .. " " .. marks, "both 0")
+            again(label, g, job, tracks)
+        end
+    end
+
+    -- (before a double line: the second track is further than one alone may be)
+    for _, gap in ipairs({ 4, 8 }) do
+        for short = 2, 10, 2 do
+            for _, back in ipairs({ false, true }) do
+                g = graph.new()
+                new = lay(g, back and short + 2 or -80, 1, 4, "s" .. (80 - short) / 2, 1)
+                local near_one, far_one = through(g, 1, 1, back and 0 or 8, 40), through(g, back and 1 - gap or 1 + gap, 1, back and 8 or 0, 40)
+                signal(g, near_one[3])
+                signal(g, far_one[3])
+                tracks = { connecting(g, new) }
+                job = solve(g, tracks)
+                local label = string.format("a double line %d apart, %s %d before it", gap, back and "starts" or "ends", short)
                 check(label, joins(g, job, { new = new, near = near_one, far = far_one }) .. " " .. #job.unconnected,
                     back and "far>new near>new 0" or "new>far new>near 0")
                 again(label, g, job, tracks)
@@ -970,6 +1068,69 @@ do
         seen[key] = true
     end
     check("each piece once", twice, 0)
+end
+
+-- Poles along the track keep off what's there ------------------------------------------
+
+do
+    local rails = require("scripts.build.rails")
+    local on_track, on_signals, gone, changes, reads, gaps = 0, 0, 0, 0, 0, 0
+    for case = 0, 59 do
+        -- (a double line across; its signals are where poles may come, and some of them go)
+        local x, things = 1 + case * 2, {}
+        for i, there in ipairs({ x, x + 8 }) do
+            for y = -199, 199, 2 do things[#things + 1] = { "straight-rail", there, y, 0 } end
+            for y = -60, 60, 6 do things[#things + 1] = { "rail-signal", i == 2 and there + 1.5 or there - 1.5, y + 0.5, i == 2 and 8 or 0 } end
+        end
+        local function plan_on(all, budget)
+            return helpers.plan({ { x = -90, y = 1 }, { x = 210, y = 1 + case % 7 * 8 } }, {
+                [-1] = track_helpers.layer({ idx = -1, direction_of_travel = -1, connect_track = case % 2 == 0 }),
+                [0] = { idx = 0, type = "electric-pole", name = "big-electric-pole", quality = "normal", size = 2, offset = 0, spacing = 30, wire_distance = 32,
+                    supply = 2, smart = case % 3 == 0 },
+                [1] = track_helpers.layer({ idx = 1, connect_track = case % 2 == 0 }),
+            }, budget, nil, 2, track_helpers.surface(all))
+        end
+        local plan = plan_on(things)
+        local tiles = {}
+        for _, t in ipairs(things) do
+            for _, c in ipairs(t[1] == "straight-rail" and rails.cells(t[1], t[4]) or { { 0, 0 } }) do
+                tiles[math.floor(t[2] + c[1]) .. "," .. math.floor(t[3] + c[2])] = t[1]
+            end
+        end
+        for _, at in ipairs(plan.removed_at) do
+            tiles[math.floor(at.x) .. "," .. math.floor(at.y)] = nil
+            gone = gone + 1
+        end
+        gaps = gaps + plan.gaps
+        local poles = {}
+        for _, e in ipairs(plan.entities) do
+            if e.size == 2 and e.layer == 0 then
+                poles[#poles + 1] = string.format("%g,%g", e.position.x, e.position.y)
+                local on = {}
+                for dx = -1, 0 do for dy = -1, 0 do on[tiles[(e.position.x + dx) .. "," .. (e.position.y + dy)] or 0] = true end end
+                if on["straight-rail"] then on_track = on_track + 1 end
+                if on["rail-signal"] then on_signals = on_signals + 1 end
+            end
+        end
+        poles = table.concat(poles, " ")
+        for _, budget in ipairs({ 1, 200 }) do
+            local sliced, of = plan_on(things, budget), {}
+            for _, e in ipairs(sliced.entities) do if e.size == 2 and e.layer == 0 then of[#of + 1] = string.format("%g,%g", e.position.x, e.position.y) end end
+            if table.concat(of, " ") ~= poles then changes = changes + 1 end
+        end
+        local read = {}
+        for _, c in ipairs(plan.track_read.chunks) do read[c.x .. "," .. c.y] = true end
+        if plan.track_read.hash ~= existing_track.hash(track_helpers.surface(things), {}, plan.track_read.chunks) then reads = reads + 1 end
+        for _, e in ipairs(plan.entities) do
+            if e.layer == 0 and not read[math.floor(e.position.x / 32) .. "," .. math.floor(e.position.y / 32)] then reads = reads + 1 end
+        end
+    end
+    check("poles on track that's there", on_track, 0)
+    check("poles on signals that stay", on_signals, 0)
+    check("... some signals go", gone > 0, true)
+    check("... the same in slices", changes, 0)
+    check("... the track around them is what the plan depends on", reads, 0)
+    check("... no gaps in the line", gaps, 0)
 end
 
 print(string.format("%d/%d checks passed", cases - failures, cases))
