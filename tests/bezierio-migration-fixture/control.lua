@@ -49,7 +49,7 @@ local function verify(when)
     "the built-in presets in a folder beside it")
   local showcase = builtin and c.preset_nodes[builtin.children[4]]
   local release = showcase and showcase.children and c.preset_nodes[showcase.children[1]]
-  check(showcase and showcase.name == "release showcase" and release and release.name == "v0.5.0" and #release.children == 3, "and the release showcase in it")
+  check(showcase and showcase.name == "release showcase" and release and release.name == "v0.5.0" and #release.children == 4, "and the release showcase in it")
   check(builtin and c.preset_nodes[builtin.children[1]].description, "described")
   check(s.rebuild_needed == nil, "rebuilt")
   if #problems == 0 then

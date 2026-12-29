@@ -21,7 +21,7 @@ scripts/
   draw.lua               rendering: control points, curve, build preview, bend warnings
   widgets.lua            the icons beside the selected drawing, clicked with the pointer, and the handle that moves a folder
   mover.lua              moving whole curves: the move icon, move mode, the handle; on the grid or off it
-  highlight.lua          marks on unpowered / unfed entities, broken belt lines' ends, crossings without signals and signals to remove, toggled from the window
+  highlight.lua          marks on unpowered / unfed entities, broken belt lines' ends, crossings without signals, connections left out and signals to remove, toggled from the window
   presets.lua            named layer stacks in their tree: the flat list, copy, delete, hide, export/import strings
   export_string.lua      export strings: encoded or indented plain JSON; import reads either
   preset_book.lua        presets to nested blueprint books, or one to a blueprint (a planned slice each, tagged with the preset), or drawings to nested books (all they build); a job over ticks; and presets or drawings back from them
@@ -69,8 +69,12 @@ scripts/
     rails.lua            rail track fitted to a line, signals' sides, elevated supports
     rail_data.lua        the game's rail planner data, generated (tests/gen-rail-data.sh): don't edit
     rail_graph.lua       planned and existing track as a graph: what leads where, what crosses, where signals fit
+    travel.lua           which ways trains go through a piece: planned track's direction, existing track's signals
     crossings.lua        the rules for signals at crossings, on that graph
-    existing_track.lua   reading the track on the map, a chunk at a time
+    turns.lua            the search for one turn's track between two others
+    connections.lua      where planned track meets existing track, and the turns there
+    heap.lua             a queue that gives the cheapest first (rails.lua, turns.lua)
+    existing_track.lua   reading the track on the map, a chunk at a time, and what the map has room for
     smart_poles.lua      pole lines as far apart as reach allows, powering what needs it
     undo.lua             keeps a build together in the undo stack; undoes / redoes large ones over many ticks
     outputs/ghost.lua    ... as ghosts
@@ -966,6 +970,49 @@ crossings' signals, then places the regularly spaced ones clear of those.
   rocks for signals in every mode (the planner takes such places as free), removes signals
   in the way of track before the entities and the others after them, each only if it's
   still there, unwired, and what stands in for it was built. All in the build's undo items.
+- **Room for a signal** is asked with the game's check for blueprints
+  (`existing_track.takes_signal`). The one for a player's own building also refuses signals
+  that, with those standing so far, lead trains nowhere: which ones depends on the order,
+  and halfway through a T-junction there always are some.
+
+### Connections (`connections.lua`, `turns.lua`)
+
+With *Connect to track* on for some rail layer, the fitted tracks aren't laid until the
+`connect` stage has found the turns between them and the track on the map (`plan/track.lua`,
+`stage_connect`). It puts them in the same graph, cuts their ends, and adds each turn as a
+track of its own with its own direction, so signalling needs no rules for turns. All the
+ground is claimed first, then everything is laid, a track or turn at a time. Without a
+surface, or a layer that connects, the stage doesn't run.
+
+- **A meeting** is a stretch where a planned track crosses an existing one; crossing
+  pieces next to each other are one. For each way both tracks' directions allow
+  (`travel.lua`) there is one turn, up to 135°.
+- **Finding a turn:** it may leave its first track and join its second at any rail end up
+  to `LEG` (40) tiles from the meeting (`legs`), followed the straightest way past
+  switches and across a loop's seam. `turns.lua` searches the game's rail pieces for the
+  cheapest way from any of the ones to any of the others (A*: length, plus how far from
+  the meeting it leaves and joins, plus 4 for each change of side). Sharp turns bend one
+  way only: about 270 rail ends are tried for 90°, 2,200 for 135°.
+- **What's in the way:** each new piece of a found turn is asked about
+  (`existing_track.fits_rail`; signals the signalling will remove, trees and rocks don't
+  count). A piece that doesn't fit is banned and the search starts over, 3 times at most;
+  then the place is marked (`unconnected_at`, at most one per 10 tiles). A turn that
+  touches other track halfway is searched again too (`AVOID`), as trains could change
+  there.
+- **Left out:** the junctions already there. Track that ends in a switch on both sides and
+  turns 45° or more between them is a junction's own turn, not a track to connect to.
+- **Ends.** Within `END` (12) tiles of a track, the new one is cut at the last turn (a
+  T-junction). Beside a track it joins it (a siding). A loose rail end within `LOOSE` (4)
+  tiles, facing it roughly, is joined by a tail instead (`tails`).
+- **Built twice, nothing changes.** On the second plan the first one's turns are on the
+  map. A turn is recognised by where it comes from: track trains only get to from planned
+  track, until it joins other track, within `BUILT` (60) tiles (stages `leave`, `derive`,
+  `mark`). Those aren't met, and a way that exists already (`step_route`) is used as it
+  is. On random layouts about 2% still change something the second time.
+- **Elevated** track connects to elevated track the same way. Its supports ask the map for
+  room (`fits_support`), as there are others already, and maybe track below.
+- **Work:** 24 tracks crossed by a double line of 1,000 tiles, 128 turns, take about 180
+  ticks, 1.4 a turn.
 
 ## Building (`scripts/build/executor.lua`, `outputs/`)
 
@@ -1409,6 +1456,7 @@ tests/run.sh paths                                     # belts and pipes: real e
 tests/run.sh feeds                                     # inserters feed turrets, flamethrowers piped (straight, diagonal), gates over rails
 tests/run.sh rails                                     # continuous track, signal sides, ghosts, blueprints, gates across walls (blueprints of track on the rail grid and stamping onto the plan wherever the build lies; smoothing: fewer turns, one continuous track; following the rails: three tracks and the walls beside them all built, the walls unbroken; elevated with the DLC: every piece carried by the supports, every signal one a player could place there, none of the supports needless, 20 apart on a straight; walls right beside them all built)
 tests/run.sh crossings                                 # a track across existing ones (one-way, two-way, no signals) as ghosts, undone, instantly, twice; the game's own signals before each crossing; trains from all sides; track changed after the preview; signals kept (stand-in blocked, wired); pairs whole with a tree or a chest in one's place; a yard without room, marked; the force merged into another while planning; blueprint; moved and selected again
+tests/run.sh connections                               # turns to and from the same three tracks, as ghosts, undone, instantly, twice; the way there by the game's own rail ends; round a wall, out of a lake, through trees and signals, marked when left out; a T-junction, a siding, a loose end, each with a train; a double line across another with a train on every turn; with the DLC elevated over elevated on supports that hold
 tests/run.sh undo                                      # large builds undone and redone over ticks: undo spam, turned round, the player acting meanwhile, both settings, a full stack
 tests/run.sh build space-age quality elevated-rails    # same, with DLC mods enabled
 tests/gen-rail-data.sh space-age elevated-rails quality # regenerate scripts/build/rail_data.lua (after a game update: no git diff = the game's rails, crossings and signal places are as they were)
@@ -1450,6 +1498,7 @@ parallel on 24 threads):
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
 | `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; on hairpins, small circles and random curves the track gets to the end, or closes, within 32 tiles of the curve; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
 | `crossings.lua` | Signals at crossings on hand-laid track, case by case, through the planner, and on 500 random layouts the rules checked by walking the result: only chain signals before a crossing, a train fits after a normal one (on closed loops too), no signal in a rail's way, pairs whole, wired ones kept, yards and long tracks planned in short steps, reading the map and its hash on a made-up surface, the same in slices, nothing changes when built again. |
+| `connections.lua` | The search for a turn against known shapes, far from the origin too, in slices and without a banned piece; which turns every kind of meeting gets (one-way, two-way, slanted, elevated, near a switch, through a junction, along the same rails, a loop's seam); ends, sidings and loose ends; on 400 random layouts every way is there or marked, and little changes when built again; whole plans, the same in slices. |
 | `follow_rails.lua` | Presets that follow the rails: `square_distance` against brute force; parallel tracks joined, on the grid and exactly their distance apart, also round loops and with ramps; no rail tile outside its band; walls between tracks and inside a tight corner unbroken; a bend too tight for the inner track fits that one alone, with one warning however many tracks; walls go along round a hairpin too tight for rails; track that gets lost takes no walls with it; track far from the drawn curve always warns, calm curves never; random stacks never overlap and plan the same in slices. |
 | `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses, arcs, rectangles and polygons (corners hit, rounded corners turning smoothly), spirals and waves; snapping of partly used handles; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam; the new shapes plan. |
 | `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, the presets of schema 11 in a tree, the built-in presets given once, current data untouched, newer data reset. |

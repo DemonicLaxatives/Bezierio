@@ -84,6 +84,17 @@ return {
                         { idx = 1, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 6, signal_crossings = true, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
                     },
                 },
+                {
+                    name = "connected main line",
+                    description = "Two tracks, one each way. Shows Connect to track: draw it across track you have, or end it there, and trains can turn from each onto the other.",
+                    follow_rails = true,
+                    smoothing = 2,
+                    layers = {
+                        { idx = -1, item = "rail", quality = "normal", offset = 0, direction_of_travel = -1, signal_spacing = 6, signal_crossings = true, connect_track = true, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
+                        { idx = 0, item = "big-electric-pole", quality = "normal", offset = 0, spacing = 30, smart = false, red_wire = false, green_wire = false },
+                        { idx = 1, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 6, signal_crossings = true, connect_track = true, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
+                    },
+                },
             },
         },
     },

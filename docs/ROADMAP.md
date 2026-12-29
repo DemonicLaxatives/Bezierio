@@ -42,12 +42,12 @@ player can reproduce it.
 
 ## Rail junctions
 
-Signalled crossings are done (DEVELOPMENT.md, Signalled crossings). Each of the next
-builds on the graph of track they brought and needs a design of its own first:
+Signalled crossings and connections on the same level are done (DEVELOPMENT.md,
+Signalled crossings and Connections). Each of the next builds on them and needs a design
+of its own first:
 
-1. Connect the new track with the track it crosses, or ends at, on the same level.
-2. Connect with track on the other level, with ramps.
-3. Elevated rails inside a junction, so that fewer of its tracks cross.
+1. Connect with track on the other level, with ramps.
+2. Elevated rails inside a junction, so that fewer of its tracks cross.
 
 ## Known limits
 
@@ -57,6 +57,12 @@ builds on the graph of track they brought and needs a design of its own first:
   After a ghost build, robots may remove an old signal before the new ones are up. A
   second build can move a signal to a better place, one the first build freed. Existing
   track with signals that contradict each other counts as used both ways.
+- Connections: trees in a normal build can block a piece of a turn, as with any rail, and
+  so can what's built there after the preview. Layers beside the track go on to the curve's
+  end where the track is cut before it. Rails from before 2.0 aren't connected, nor are
+  loops' ends or an elevated track's ramp at its end. Turns you deleted come back when that
+  drawing is built again. A track that starts at the new one's rail end and joins others
+  within 60 tiles is taken for a turn of an earlier build, and isn't connected to.
 - Drawings that cross don't know about each other: the one built second meets the
   first as it meets any other building. Nothing warns about it beforehand.
 - The managers build all their rows at once: 30 to 80 ms whenever the tree

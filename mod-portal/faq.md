@@ -56,7 +56,9 @@ What layers can hold:
 
 Rails can't follow every curve exactly. With **Follow the rails**, above the layer list, all layers are laid out from the track instead of the curve: walls beside it stay clear of it, and parallel tracks stay evenly spaced.
 
-**Signal crossings**, on by default for rails, puts signals where the new track crosses other track, so you can draw a railway across your network and run trains on it. The track you had gets signals too, and some of its signals may be upgraded or removed; undo brings them back. Existing track with no signals counts as used both ways. Trains up to the signal spacing (6 wagons at least) don't stop on a crossing; for longer ones, raise the signal spacing. The tracks cross, they aren't connected: for a junction, add the curves yourself.
+**Signal crossings**, on by default for rails, puts signals where the new track crosses other track, so you can draw a railway across your network and run trains on it. The track you had gets signals too, and some of its signals may be upgraded or removed; undo brings them back. Existing track with no signals counts as used both ways. Trains up to the signal spacing (6 wagons at least) don't stop on a crossing; for longer ones, raise the signal spacing. On its own it doesn't connect the tracks.
+
+**Connect to track**, off by default, turns those crossings into junctions: trains can turn from each track onto the other, every way the tracks' directions allow. End the new track at an existing one for a T-junction, beside one for a siding, or near a loose end to join it. It connects track on the same level only, and your trains may start using the new track as a shortcut. Turns that don't fit are left out and marked.
 
 Quality items can be selected, and are used in the build.
 
@@ -68,7 +70,7 @@ Its list button opens the **preset manager**, with folders like the drawing mana
 
 ## What do the preview and its warnings show?
 
-Toggle **Preview** to see what would be built, coloured by layer. The summary shows the length and the items needed, and warns about bends too tight for the inner layers, pole gaps, broken belt lines, rail crossings with no room for signals, and entities that won't get power, ammo or fluid. It also counts the signals a build removes from existing track. Click a warning to highlight them.
+Toggle **Preview** to see what would be built, coloured by layer. The summary shows the length and the items needed, and warns about bends too tight for the inner layers, pole gaps, broken belt lines, rail crossings with no room for signals, rail connections left out, and entities that won't get power, ammo or fluid. It also counts the signals a build removes from existing track. Click a warning to highlight them.
 
 ## What's the difference between Build, Force build and Super-forced build?
 
