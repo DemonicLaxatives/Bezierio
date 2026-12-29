@@ -340,6 +340,35 @@ step("back to the straight one", function(player)
   curve({ { -89, 1 }, { 89, 1 } })
 end, "idle")
 
+-- Rails that can't be built -----------------------------------------------------------
+
+for _, cheat in ipairs({ false, true }) do
+  step("chests under some rails", function(player)
+    local s = player.surface
+    clear_all(s)
+    for x = -83, 83, 14 do s.create_entity { name = "wooden-chest", position = { x + 0.5, 1.5 }, force = "player" } end
+    player.cheat_mode = cheat
+    dev("set_value", P, "signal_spacing_slider", 1)
+    curve({ { -89, 1 }, { 89, 1 } })
+    dev("click", P, "normal_build")
+  end, "idle")
+  step("... no signals without a rail", function(player)
+    local s = player.surface
+    finish_ghosts(s)
+    local signals = s.find_entities_filtered { area = AREA, name = SIGNALS }
+    check(#signals > 0 and s.count_entities_filtered { area = AREA, name = "straight-rail" } < 85, "some of both: " .. #signals)
+    for _, one in pairs(signals) do
+      check(#one.get_connected_rails() > 0, "on track: " .. one.position.x .. "," .. one.position.y)
+    end
+  end)
+end
+step("back to the straight one, again", function(player)
+  player.cheat_mode = false
+  dev("set_value", P, "signal_spacing_slider", 0)
+  lay_existing(player.surface)
+  curve({ { -89, 1 }, { 89, 1 } })
+end, "idle")
+
 -- Moving and selecting ----------------------------------------------------------------
 
 local function render_objects() return #dev("storage").sprites[P].drawings[storage.drawing].preview end

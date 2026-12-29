@@ -188,6 +188,33 @@ step("... no turn over the water", function(player)
   s.set_tiles(tiles)
 end)
 
+for _, side in ipairs({ -1, 1 }) do
+  step("signals in pairs, one of each wired", function(player)
+    local s = player.surface
+    clear_all(s)
+    track(s, 1)
+    local pole
+    for y = -40, 40, 4 do
+      local pair = { [-1] = signal(s, 1, y), [1] = signal(s, 1, y, true) }
+      local red = defines.wire_connector_id.circuit_red
+      local on = s.create_entity { name = "small-electric-pole", position = { 1 + side * 4, y - 0.5 }, force = "player" }
+      check(pair[side].get_wire_connector(red, true).connect_to(on.get_wire_connector(red, true)), "wired")
+      pole = on
+    end
+    check(pole, "poles")
+    build_anew()
+  end, "idle")
+  step("... every turn planned is whole", function(player)
+    for _, e in pairs(the_plan().entities) do
+      if e.track then
+        check(player.surface.count_entities_filtered { ghost_name = e.name, position = e.position, direction = e.direction, radius = 0.4 }
+          + player.surface.count_entities_filtered { name = e.name, position = e.position, direction = e.direction, radius = 0.4 } > 0,
+          "a hole at " .. e.name .. " " .. e.position.x .. "," .. e.position.y)
+      end
+    end
+  end)
+end
+
 -- What the map does meanwhile ---------------------------------------------------------
 
 step("a plan for the track as it is", function(player)

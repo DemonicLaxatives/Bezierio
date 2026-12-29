@@ -452,10 +452,10 @@ end
 
 --- The signals standing where a piece goes. (Not the ones at its own ends: they fit.)
 --- @param g RailGraph
---- @param id integer
+--- @param piece GraphPiece  # in the graph or not
 --- @return GraphSignal[]
-function lib.under(g, id)
-    local piece, out, own = g.pieces[id], {}, {}
+function lib.under(g, piece)
+    local out, own = {}, {}
     lib.load(g, piece.x, piece.y)
     for _, e in ipairs(piece.ends) do
         for _, at in ipairs({ e, lib.turned(e) }) do
@@ -469,6 +469,21 @@ function lib.under(g, id)
         if signal and not own[signal] then out[#out + 1] = signal end
     end
     return out
+end
+
+--- Whether a place for a signal is one of a piece's own.
+--- @param piece GraphPiece
+--- @param at {x: number, y: number, direction: integer}
+--- @return boolean
+function lib.is_beside(piece, at)
+    for _, e in ipairs(piece.ends) do
+        for _, before in ipairs({ true, false }) do
+            for _, loc in ipairs(spots[before and e.direction or (e.direction + 8) % 16]) do
+                if loc.before == before and e.x + loc.x == at.x and e.y + loc.y == at.y and loc.direction == at.direction then return true end
+            end
+        end
+    end
+    return false
 end
 
 --- The signal for trains the other way at the same joint.

@@ -596,6 +596,28 @@ do
     job = solve(g, { connecting(g, new, { travel = -1 }) })
     check("... going back", joins(g, job, { new = new, old = old }), "old>new")
 
+    -- (past a double line: the turn onto the second track leaves before the first one)
+    for _, gap in ipairs({ 4, 8 }) do
+        for past = 0, 12, 2 do
+            for _, back in ipairs({ false, true }) do
+                local x1, x2 = -80, 1 + gap + past - 1
+                if back then x1, x2 = 2 - x2, 82 end
+                g = graph.new()
+                new = lay(g, x1, 1, 4, "s" .. (x2 - x1) / 2, 1)
+                local far = back and 1 - gap or 1 + gap
+                local near_one, far_one = through(g, 1, 1, back and 0 or 8, 40), through(g, far, 1, back and 8 or 0, 40)
+                signal(g, near_one[3])
+                signal(g, far_one[3])
+                tracks = { connecting(g, new) }
+                job = solve(g, tracks)
+                local label = string.format("a double line %d apart, %s %d past it", gap, back and "starts" or "ends", past)
+                check(label, joins(g, job, { new = new, near = near_one, far = far_one }) .. " " .. #job.unconnected,
+                    back and "far>new near>new 0" or "new>far new>near 0")
+                again(label, g, job, tracks)
+            end
+        end
+    end
+
     g, new, old = ending(-80, -14)
     job = solve(g, { connecting(g, new) })
     check("ends too far away", #job.turns .. cut(job) .. #job.unconnected, "0none0")
@@ -661,6 +683,16 @@ do
     check("... joined", tail and #tail > 0 and place_key(tail[#tail].goal), "2,3/4")
     check("... from where it's cut", tail and tail[1] and place_key(tail[1].from), job.cuts[1] and place_key(tracks[1].pieces[job.cuts[1].last].goal))
     again("a loose end", g, job, tracks)
+
+    -- (crossing a track just before it, on pieces the way there takes the place of: marked)
+    for _, x in ipairs({ -7, -5, -3, -1 }) do
+        g, new, old = loose(2, 3, 4)
+        through(g, x, 1, 8, 40)
+        tracks = { connecting(g, new) }
+        job = solve(g, tracks)
+        check("a track " .. -x .. " before a loose end", #job.turns + #job.unconnected > 0, true)
+        again("a track " .. -x .. " before a loose end", g, job, tracks)
+    end
 
     -- (at the start: in the order trains go)
     g = graph.new()
@@ -735,6 +767,28 @@ local function missing(g, job, tracks)
                 end
                 if not g.pieces[other].track and not shares and not job.skips[other] and not job.built[other] and not met[t .. "/" .. k .. "/" .. other] then
                     faults[#faults + 1] = string.format("crossing at %g,%g left out", piece.x, piece.y)
+                end
+            end
+        end
+    end
+    -- (... also on the pieces cut off: a turn to that track, or a mark)
+    for t, track in ipairs(tracks) do
+        local c = job.cuts[t] or { first = 1, last = #track.ids }
+        for k, id in ipairs(track.ids) do
+            local piece = g.pieces[id]
+            for _, other in ipairs((k < c.first or k > c.last) and graph.crossings(g, id) or {}) do
+                local shares, joined_there = false, false
+                for _, e in ipairs(piece.ends) do
+                    for _, f in ipairs(g.pieces[other].ends) do shares = shares or place_key(e) == place_key(f) end
+                end
+                if not g.pieces[other].track and not shares and not job.skips[other] and not job.built[other] and not marked(piece.x, piece.y) then
+                    local near = {}
+                    for side = 1, 2 do for key in pairs(reach(graph.state(other, side), graph.after)) do near[key] = true end end
+                    for _, turn in ipairs(job.turns) do
+                        local x, y = place_key(turn.pieces[1].from), place_key(turn.pieces[#turn.pieces].goal)
+                        joined_there = joined_there or turn.track == t and (near[x] or near[y])
+                    end
+                    if not joined_there then faults[#faults + 1] = string.format("crossing at %g,%g cut off", piece.x, piece.y) end
                 end
             end
         end

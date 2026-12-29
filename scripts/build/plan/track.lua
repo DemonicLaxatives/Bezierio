@@ -416,7 +416,13 @@ local function stage_connect(job, budget)
                 local taken = job.occupied[cell_key(math.floor(piece.x + c[1]), math.floor(piece.y + c[2]))]
                 if taken and taken ~= "rail" then return false end
             end
-            return existing_track.fits_rail(job.world, piece, up, lib.signals_crossings(tracks[t].layer))
+            -- (signals in its way: the signals stage removes them, but no wired ones, crossings.lua)
+            local g = work.graph
+            for _, signal in ipairs(rail_graph.under(g, rail_graph.piece(piece.ground_name or piece.name, piece.direction, piece.x, piece.y, up) --[[@as GraphPiece]])) do
+                local twin = rail_graph.twin(g, signal)
+                if signal.wired or twin and twin.wired or not lib.signals_crossings(tracks[t].layer) then return false end
+            end
+            return existing_track.fits_rail(job.world, piece, up)
         end)
         used = used + more
         if not done then return used end

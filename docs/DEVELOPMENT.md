@@ -973,7 +973,9 @@ crossings' signals, then places the regularly spaced ones clear of those.
 - **Room for a signal** is asked with the game's check for blueprints
   (`existing_track.takes_signal`). The one for a player's own building also refuses signals
   that, with those standing so far, lead trains nowhere: which ones depends on the order,
-  and halfway through a T-junction there always are some.
+  and halfway through a T-junction there always are some. That check takes signals away from
+  any rail too, so the executor also looks for the rail the signal belongs to
+  (`signal_fits`): it may have been blocked.
 
 ### Connections (`connections.lua`, `turns.lua`)
 
@@ -1002,8 +1004,10 @@ surface, or a layer that connects, the stage doesn't run.
 - **Left out:** the junctions already there. Track that ends in a switch on both sides and
   turns 45° or more between them is a junction's own turn, not a track to connect to.
 - **Ends.** Within `END` (12) tiles of a track, the new one is cut at the last turn (a
-  T-junction). Beside a track it joins it (a siding). A loose rail end within `LOOSE` (4)
-  tiles, facing it roughly, is joined by a tail instead (`tails`).
+  T-junction). Tracks crossed on the pieces cut off, further back than that, are joined the
+  same way (`cut_off`), so a line that ends just past a double line gets both. Beside a track it joins it (a siding). A loose rail end within `LOOSE` (4)
+  tiles, facing it roughly, is joined by a tail instead (`tails`); a track crossed on the
+  pieces the tail replaces is marked.
 - **Built twice, nothing changes.** On the second plan the first one's turns are on the
   map. A turn is recognised by where it comes from: track trains only get to from planned
   track, until it joins other track, within `BUILT` (60) tiles (stages `leave`, `derive`,

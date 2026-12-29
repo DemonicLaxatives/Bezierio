@@ -9,6 +9,7 @@ local wires = require("scripts.build.wires")
 local cover = require("scripts.build.cover")
 local rails = require("scripts.build.rails")
 local existing_track = require("scripts.build.existing_track")
+local rail_graph = require("scripts.build.rail_graph")
 local debug = require("scripts.debug")
 local state = require("scripts.state")
 local insert_plan = require("scripts.build.insert_plan")
@@ -801,6 +802,23 @@ local function step_removals(job, player, output, first, budget)
     return list[job.cursor] == nil, used
 end
 
+--- Whether a signal can go here: there's room, and a rail (or ghost of one) it belongs to.
+--- That one may have been blocked.
+--- @param job BuildJob
+--- @param name string
+--- @param at {x: number, y: number, direction: integer}
+--- @return boolean
+local function signal_fits(job, name, at)
+    if not existing_track.takes_signal(job.surface, job.force, name, at) then return false end
+    for _, field in ipairs({ "type", "ghost_type" }) do
+        for _, rail in pairs(job.surface.find_entities_filtered { position = { at.x, at.y }, radius = 5, [field] = RAIL_TYPES, force = job.force }) do
+            local piece = rail_graph.piece(rail[field], rail.direction --[[@as integer]], rail.position.x, rail.position.y)
+            if piece and rail_graph.is_beside(piece, at) then return true end
+        end
+    end
+    return false
+end
+
 --- Whether the other signal of a pair stands or can be built: with only one of the two,
 --- trains would go only one way. (Super force clears its place, except for what another
 --- force has there; up on elevated track nothing is in the way.)
@@ -812,7 +830,7 @@ local function twin_fits(job, entity)
     if not twin or job.mode == "superforced" or entity.rail_layer == "elevated" then return true end
     local at = { x = entity.position.x + twin.x, y = entity.position.y + twin.y, direction = twin.direction }
     if signal_at(job, at) then return true end
-    return existing_track.takes_signal(job.surface, job.force, entity.name, at) or job.mode == "forced" and not hard_obstacle(job, { { at.x - 0.4, at.y - 0.4 }, { at.x + 0.4, at.y + 0.4 } })
+    return signal_fits(job, entity.name, at) or job.mode == "forced" and not hard_obstacle(job, { { at.x - 0.4, at.y - 0.4 }, { at.x + 0.4, at.y + 0.4 } })
 end
 
 local function build_entity(job, player, output, entity)
@@ -909,7 +927,7 @@ local function build_entity(job, player, output, entity)
     local signal = prototype.type == "rail-signal" or prototype.type == "rail-chain-signal"
     local function placeable()
         if signal then
-            return existing_track.takes_signal(surface, force, entity.name, { x = position.x, y = position.y, direction = entity.direction })
+            return signal_fits(job, entity.name, { x = position.x, y = position.y, direction = entity.direction or 0 })
         end
         return surface.can_place_entity {
             name = entity.name, position = position, direction = entity.direction, force = force,

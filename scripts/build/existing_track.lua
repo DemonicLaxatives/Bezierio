@@ -164,25 +164,21 @@ function lib.any(surface, force, area)
         or surface.count_entities_filtered { area = area, ghost_type = TYPES, force = force, limit = 1 } > 0
 end
 
---- Whether the game would take a signal here, by rails or ghosts of them; trees and rocks
---- don't count.
+--- Whether there's room for a signal here; trees and rocks don't count. (Not whether it's
+--- by a rail.)
 --- @param surface LuaSurface
 --- @param force LuaForce
 --- @param name string
---- @param spot {x: number, y: number, direction: integer|nil, up: boolean|nil}
+--- @param spot {x: number, y: number, direction: integer, up?: boolean}
 --- @return boolean
 function lib.takes_signal(surface, force, name, spot)
     -- (The check for a player's own building also refuses signals that, with those standing
     -- so far, lead trains nowhere: halfway through signalling a junction there are such.)
-    if not surface.can_place_entity {
-            name = name, position = { spot.x, spot.y }, direction = spot.direction --[[@as defines.direction]], force = force,
-            rail_layer = spot.up and defines.rail_layer.elevated or defines.rail_layer.ground,
-            build_check_type = defines.build_check_type.blueprint_ghost, forced = true,
-        } then
-        return false
-    end
-    return surface.count_entities_filtered { position = { spot.x, spot.y }, radius = 3, type = TYPES, force = force, limit = 1 } > 0
-        or surface.count_entities_filtered { position = { spot.x, spot.y }, radius = 3, ghost_type = TYPES, force = force, limit = 1 } > 0
+    return surface.can_place_entity {
+        name = name, position = { spot.x, spot.y }, direction = spot.direction --[[@as defines.direction]], force = force,
+        rail_layer = spot.up and defines.rail_layer.elevated or defines.rail_layer.ground,
+        build_check_type = defines.build_check_type.blueprint_ghost, forced = true,
+    }
 end
 
 --- The same while planning, beside track that's there already.
@@ -195,14 +191,13 @@ function lib.fits(world, name, spot)
     return lib.takes_signal(world.surface, world.force, name, spot)
 end
 
---- Whether the game would take a piece of rail here. Signals on this force's track don't
---- count when the build removes those in its way (`signals_go`), nor trees and rocks.
+--- Whether the game would take a piece of rail here. This force's signals don't count (see
+--- plan/track.lua for those), nor trees and rocks.
 --- @param world TrackWorld|nil
 --- @param piece RailPiece
 --- @param up boolean|nil
---- @param signals_go boolean
 --- @return boolean
-function lib.fits_rail(world, piece, up, signals_go)
+function lib.fits_rail(world, piece, up)
     if up or not (world and world.surface.valid and world.force.valid) then return true end
     local surface, force = world.surface, world.force
     if surface.can_place_entity {
@@ -211,7 +206,6 @@ function lib.fits_rail(world, piece, up, signals_go)
         } then
         return true
     end
-    if not signals_go then return false end
     -- (is it only signals? The game doesn't say what's in the way)
     local layers, only_signals = prototypes.entity[piece.name].collision_mask.layers, false
     for _, c in ipairs(rails.cells(piece.name, piece.direction)) do
@@ -224,9 +218,6 @@ function lib.fits_rail(world, piece, up, signals_go)
             local kind, collides = ghost and entity.ghost_type or entity.type, false
             for layer in pairs((ghost and entity.ghost_prototype or entity.prototype).collision_mask.layers) do collides = collides or layers[layer] end
             if IS_SIGNAL[kind] and entity.force == force then
-                for _, connector in pairs(entity.get_wire_connectors(false)) do
-                    if connector.connection_count > 0 then return false end
-                end
                 only_signals = true
             elseif collides and not (GROUND[kind] and entity.force == force) and kind ~= "tree"
                 and not (kind == "simple-entity" and entity.prototype.count_as_rock_for_filtered_deconstruction) then

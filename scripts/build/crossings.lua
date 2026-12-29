@@ -340,7 +340,7 @@ function STAGES.find(job, i)
         end
     end
     if job.tracks[piece.track].on then
-        for _, signal in ipairs(graph.under(g, i)) do
+        for _, signal in ipairs(graph.under(g, piece)) do
             -- (both of a pair, or trains would only go one way)
             local pair = { signal, graph.twin(g, signal) }
             if not signal.in_way and not signal.wired and not (pair[2] and pair[2].wired) then

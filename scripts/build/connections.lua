@@ -68,6 +68,7 @@ local FITS_COST = 5
 --- @field list EndMeeting[]
 --- @field next integer
 --- @field cut integer|nil  # the pieces before the rail end where the last turn leaves
+--- @field looked true|nil   # for crossings on the pieces cut off
 
 --- @class EndMeeting  # track near the end of a planned one
 --- @field id integer      # its piece
@@ -75,6 +76,7 @@ local FITS_COST = 5
 --- @field far number      # from the end (tiles)
 --- @field k integer|nil   # the planned piece that crosses it (nil: it lies past the end, or beside it)
 --- @field beside boolean|nil
+--- @field joined boolean|nil  # it got turns
 --- @field loose LegEnd|nil  # its loose end, facing the way the planned track goes
 
 --- @class MeetingTurn
@@ -685,6 +687,53 @@ local function tail_there(job, t, stop, e)
     return best, best_joins
 end
 
+--- Track near an end, each once, nearest first.
+--- @param job ConnectionsJob
+--- @param all EndMeeting[]
+--- @param own table<integer, true>  # pieces of tracks met already; gets those of these
+--- @return EndMeeting[]
+local function each_once(job, all, own)
+    local g, out = job.graph, {}
+    table.sort(all, function(a, b)
+        local p, q = g.pieces[a.id], g.pieces[b.id]
+        if a.beside ~= b.beside then return b.beside end
+        if a.far ~= b.far then return a.far < b.far end
+        if p.x ~= q.x then return p.x < q.x end
+        if p.y ~= q.y then return p.y < q.y end
+        return p.shape < q.shape
+    end)
+    for _, one in ipairs(all) do
+        if not own[one.id] then
+            out[#out + 1] = one
+            for side = 1, 2 do existing_leg(job, graph.state(one.id, side), false, own) end
+        end
+    end
+    return out
+end
+
+--- The tracks that a planned one crosses on its pieces past where it's cut, besides the
+--- ones joined there: its end is their end too.
+--- @param job ConnectionsJob
+--- @param t integer
+--- @param stop boolean
+--- @param work TrackEndWork
+--- @return EndMeeting[]
+local function cut_off(job, t, stop, work)
+    local g, track, all, own, far = job.graph, job.tracks[t], {}, {}, 0
+    for _, one in ipairs(work.list) do
+        for side = 1, one.joined and 2 or 0 do existing_leg(job, graph.state(one.id, side), false, own) end
+    end
+    for k = stop and #track.ids or 1, stop and work.cut + 1 or work.cut, stop and -1 or 1 do
+        local id = track.ids[k]
+        local piece = g.pieces[id]
+        for _, other in ipairs(crossed_tracks(job, piece, graph.crossings(g, id))) do
+            all[#all + 1] = { id = other, far = far + piece.length / 2, at = { x = (piece.x + g.pieces[other].x) / 2, y = (piece.y + g.pieces[other].y) / 2 }, beside = false, k = k }
+        end
+        far = far + piece.length
+    end
+    return each_once(job, all, own)
+end
+
 --- The tracks that a planned one meets at its end: that its last pieces cross, or that
 --- it would cross going straight on, or beside it. Each once, nearest first.
 --- @param job ConnectionsJob
@@ -721,22 +770,7 @@ local function tracks_at(job, t, stop, e)
             add(id, math.sqrt((at.x - e.x) ^ 2 + (at.y - e.y) ^ 2), at.x, at.y, true)
         end
     end
-    table.sort(all, function(a, b)
-        local p, q = g.pieces[a.id], g.pieces[b.id]
-        if a.beside ~= b.beside then return b.beside end
-        if a.far ~= b.far then return a.far < b.far end
-        if p.x ~= q.x then return p.x < q.x end
-        if p.y ~= q.y then return p.y < q.y end
-        return p.shape < q.shape
-    end)
-    local out, own = {}, {}
-    for _, one in ipairs(all) do
-        if not own[one.id] then
-            out[#out + 1] = one
-            for side = 1, 2 do existing_leg(job, graph.state(one.id, side), false, own) end
-        end
-    end
-    return out
+    return each_once(job, all, {})
 end
 
 --- What a planned track meets at one of its ends.
@@ -867,6 +901,18 @@ function STAGES.ends(job, i, fits, budget)
     local work = job.ending
     local one = work.list[work.next]
     if not one then
+        -- (once: the cut only moves outwards from here)
+        local cut = work.cut and not work.looked and cut_off(job, t, stop, work) or {}
+        work.looked = true
+        for _, other in ipairs(cut) do
+            if work.list[1].loose then
+                -- (the way to the loose end runs over it, and trains go on there: no end of theirs)
+                graph.mark(job.unconnected, other.at.x, other.at.y)
+            else
+                table.insert(work.list, other)
+            end
+        end
+        if work.list[work.next] then return "again" end
         if work.cut then
             local stay = job.cuts[t] or { first = 1, last = #track.ids }
             if stop then stay.last = work.cut else stay.first = work.cut + 1 end
@@ -885,6 +931,7 @@ function STAGES.ends(job, i, fits, budget)
             job.tails[t][stop and "stop" or "start"] = found.pieces
         end
     end
+    one.joined = job.now.made > 0
     if not one.loose then add_turns(job, job.now) end
     job.now, work.next = nil, work.next + 1
     return "again"

@@ -58,7 +58,6 @@ function lib.surface(things)
     return {
         valid = true,
         can_place_entity = function() return true end,
-        count_entities_filtered = function() return 1 end, -- (a rail by every signal)
         find_entities_filtered = function(filter)
             local out, a, b = {}, filter.area[1], filter.area[2]
             for _, e in ipairs(list) do
@@ -212,7 +211,7 @@ function lib.check_rules(g, job, tracks)
         end
     end
     for i, p in ipairs(g.pieces) do
-        for _, under in ipairs(p.track and graph.under(g, i) or {}) do
+        for _, under in ipairs(p.track and graph.under(g, p) or {}) do
             if not under.wired and not (graph.twin(g, under) or {}).wired then fault("%s stands in the way", at(under)) end
         end
     end
