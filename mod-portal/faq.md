@@ -58,7 +58,9 @@ Rails can't follow every curve exactly. With **Follow the rails**, above the lay
 
 **Signal crossings**, on by default for rails, puts signals where the new track crosses other track, so you can draw a railway across your network and run trains on it. The track you had gets signals too, and some of its signals may be upgraded or removed; undo brings them back. Existing track with no signals counts as used both ways. Trains up to the signal spacing (6 wagons at least) don't stop on a crossing; for longer ones, raise the signal spacing. On its own it doesn't connect the tracks.
 
-**Connect to track**, off by default, turns those crossings into junctions: trains can turn from each track onto the other, every way the tracks' directions allow. End the new track at an existing one for a T-junction, beside one for a siding, or near a loose end to join it. It connects track on the same level only, and your trains may start using the new track as a shortcut. Turns that don't fit are left out and marked.
+**Connect to track**, off by default, turns those crossings into junctions: trains can turn from each track onto the other, every way the tracks' directions allow. End the new track at an existing one for a T-junction, beside one for a siding, or near a loose end to join it. Your trains may start using the new track as a shortcut. Turns that don't fit are left out and marked.
+
+**Other level**, off by default and only with the Elevated Rails mod, does the same between elevated and ground track, with ramps. *Ramp per turn* keeps trains out of each other's way but needs the most room: about 95 x 95 tiles where two double lines cross. *Shared ramps* leads all turns over one ramp up and one down: smaller, but one train at a time on each ramp.
 
 Quality items can be selected, and are used in the build.
 

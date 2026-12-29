@@ -42,13 +42,12 @@ player can reproduce it.
 
 ## Rail junctions
 
-Signalled crossings and connections on the same level are done (DEVELOPMENT.md,
-Signalled crossings and Connections). Each of the next builds on them and needs a design
-of its own first:
+Signalled crossings and connections on the same level and between levels are done
+(DEVELOPMENT.md, Signalled crossings and Connections). Each of the next builds on them and
+needs a design of its own first:
 
-1. Connect with track on the other level, with ramps.
-2. Elevated rails inside a junction, so that fewer of its tracks cross.
-3. Move existing poles that stand where new track goes: a new one beside it with the same
+1. Elevated rails inside a junction, so that fewer of its tracks cross.
+2. Move existing poles that stand where new track goes: a new one beside it with the same
    wires, then the old one removed. Now they block that piece of track in a normal build.
 
 ## Known limits
@@ -61,13 +60,18 @@ of its own first:
   track with signals that contradict each other counts as used both ways, and so does
   track with no signal within 1,000 tiles.
 - New poles, turrets, lamps and the like keep off existing rails and signals only if a rail
-  layer has *Signal crossings* or *Connect to track* on, and never off other buildings.
+  layer has *Signal crossings*, *Connect to track* or *Other level* on, and never off other buildings.
 - Connections: trees in a normal build can block a piece of a turn, as with any rail, and
   so can what's built there after the preview. Layers beside the track go on to the curve's
   end where the track is cut before it. Rails from before 2.0 aren't connected, nor are
-  loops' ends or an elevated track's ramp at its end. Turns you deleted come back when that
+  loops' ends or, without *Other level*, an elevated track's ramp at its end. Turns you deleted come back when that
   drawing is built again. A track that starts at the new one's rail end and joins others
   within 60 tiles is taken for a turn of an earlier build, and isn't connected to.
+- Connections between levels need a lot of room: about 95 x 95 tiles for a double line over
+  a double line at a right angle, 60 x 80 with shared ramps. Where there's less, turns are
+  left out and marked. A train waiting at a shared ramp can hold up the track it came from.
+  Two slanted tracks that meet at 22.5° get no turn. Loose rail ends on the other level
+  aren't joined.
 - Drawings that cross don't know about each other: the one built second meets the
   first as it meets any other building. Nothing warns about it beforehand.
 - The managers build all their rows at once: 30 to 80 ms whenever the tree

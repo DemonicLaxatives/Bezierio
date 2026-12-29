@@ -95,6 +95,26 @@ return {
                         { idx = 1, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 6, signal_crossings = true, connect_track = true, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
                     },
                 },
+                {
+                    name = "elevated main line",
+                    description = "Two elevated tracks, one each way (needs the Elevated Rails mod). Shows Other level: draw it across ground track, and trains can change between them, over a ramp for every turn.",
+                    follow_rails = true,
+                    smoothing = 2,
+                    layers = {
+                        { idx = 0, item = "rail", quality = "normal", offset = 0, direction_of_travel = -1, signal_spacing = 6, signal_crossings = true, connect_levels = "each", smoothing = 2, wall_gates = true, elevated = true, ramps = true },
+                        { idx = 1, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 6, signal_crossings = true, connect_levels = "each", smoothing = 2, wall_gates = true, elevated = true, ramps = true },
+                    },
+                },
+                {
+                    name = "elevated main line, shared ramps",
+                    description = "Two elevated tracks, one each way (needs the Elevated Rails mod). Shows Other level: draw it across ground track, and trains can change between them, over one ramp up and one down.",
+                    follow_rails = true,
+                    smoothing = 2,
+                    layers = {
+                        { idx = 0, item = "rail", quality = "normal", offset = 0, direction_of_travel = -1, signal_spacing = 6, signal_crossings = true, connect_levels = "shared", smoothing = 2, wall_gates = true, elevated = true, ramps = true },
+                        { idx = 1, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 6, signal_crossings = true, connect_levels = "shared", smoothing = 2, wall_gates = true, elevated = true, ramps = true },
+                    },
+                },
             },
         },
     },
