@@ -6,6 +6,8 @@ Date: 00.00.0000
     - Built-in presets showing what a release brings, in Built-in / release showcase. The first two follow the rails: a double track between walls, and four tracks.
   Changes:
     - New players' built-in railway preset follows the rails.
+  Bugfixes:
+    - Rails no longer run off straight, sometimes for over 100 tiles, after a bend much tighter than they can turn. They swing wide and come back to the curve, and loops close.
 ---------------------------------------------------------------------------------------------------
 Version: 0.4.0
 Date: 27.12.2026

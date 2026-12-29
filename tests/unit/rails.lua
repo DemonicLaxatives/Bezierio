@@ -167,6 +167,38 @@ do
     end
     check(closest >= 4, string.format("the two tracks keep apart (%.1f tiles at closest)", closest))
 end
+-- Bends far tighter than rails turn: the track swings wide and comes back to the curve
+-- (it used to run off straight, for 100 tiles and more), and loops close
+do
+    local function check_track(name, points, closed)
+        local pieces, joined = track(helpers.plan(points, { [0] = rail_layer({ smoothing = 2 }) }, nil, closed))
+        local first, last = pieces[1].track.from, pieces[#pieces].track.to
+        local stop = closed and first or points[#points]
+        local off = math.sqrt((last.x - stop.x) ^ 2 + (last.y - stop.y) ^ 2)
+        local worst = stray(pieces, samples_of(points, closed))
+        check(joined and off <= (closed and 0 or 12), string.format("%s: the track gets to the end (%.0f tiles short)", name, off))
+        check(worst < 32, string.format("%s: the track stays near the curve (%.0f tiles off)", name, worst))
+    end
+    for w = 4, 40, 6 do
+        check_track("hairpin " .. w .. " tiles wide", { { x = 0, y = 0 }, { x = 80, y = 0 }, { x = 80 + w * 0.6, y = w / 2 }, { x = 80, y = w }, { x = 0, y = w } })
+    end
+    for radius = 6, 14, 2 do
+        local circle = {}
+        for k = 0, 7 do circle[k + 1] = { x = radius * math.cos(k * math.pi / 4), y = radius * math.sin(k * math.pi / 4) } end
+        check_track("circle of radius " .. radius, circle, true)
+    end
+    -- (a hook at the very end isn't worth turning round for)
+    for tail = 4, 24, 4 do
+        local points = { { x = 0, y = 0 }, { x = 60, y = 0 }, { x = 66, y = 5 }, { x = 60, y = 10 }, { x = 60 - tail, y = 10 } }
+        local plan = helpers.plan(points, { [0] = rail_layer({ smoothing = 2 }) })
+        local pieces, length = track(plan), 0
+        for _, p in ipairs(pieces) do length = length + math.sqrt((p.track.to.x - p.track.from.x) ^ 2 + (p.track.to.y - p.track.from.y) ^ 2) end
+        check(length < plan.length + 10 and #plan.warnings <= 2, string.format("a hook of %d tiles at the end: %.0f tiles of track for %.0f of curve, %d warnings", tail, length, plan.length, #plan.warnings))
+    end
+    local rt = helpers.rng(1234)
+    for i = 1, 30 do check_track("random curve " .. i, helpers.random_points(rt)) end
+end
+
 -- rails.round_line: a right-angle corner rounded until rails can follow it, the
 -- line away from it untouched
 do

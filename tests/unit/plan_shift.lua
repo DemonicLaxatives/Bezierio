@@ -75,7 +75,7 @@ local function track(idx, offset)
 end
 local stacks = {
     { x = 2, y = -6, { [0] = track(0, 0) } },
-    { x = 2, y = -6, follow = 2, { -- (on gentle curves: on tight ones the track gets lost, and isn't followed)
+    { x = 2, y = -6, follow = 2, { -- (on gentle curves: tight ones are slow to plan)
         [-2] = wall(-2), [-1] = track(-1, 1), [0] = track(0, 0), [1] = wall(1), [2] = track(2, 3) } },
     { x = 1, y = -3, {
         [0] = { idx = 0, type = "belt", name = "belt", quality = "normal", size = 1, offset = 0, lines = 4, line_gap = 0, flow = "forward", undergrounds = true, underground_name = "ug", underground_distance = 5 },

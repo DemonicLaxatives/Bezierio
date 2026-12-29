@@ -16,8 +16,22 @@ local lib = {}
 lib.DEPTH = 4
 --- Weight of a direction error (radians squared) against a distance error (tiles squared).
 lib.ANGLE_WEIGHT = 3
---- Pieces looked ahead while the track is off the line, to find the way back.
-lib.RECOVER_DEPTH = 6
+--- How far back (line points, about a tile each) a detour takes the track up first, so it
+--- turns before a bend that's too tight instead of after it.
+lib.DETOUR_BACK = 30
+--- ... and one that closes a loop.
+lib.CLOSE_BACK = 60
+--- With less of an open line left than this (tiles: a U-turn's width), heading back the
+--- other way, the track stops where it leaves it: turning round would take far more track.
+lib.DETOUR_LEFT = 26
+--- Rail ends a detour tries at most before giving up (those around a U-turn: about 2000).
+lib.DETOUR_ENDS = 20000
+--- ... no further than this (tiles) from the line (rails take 26 for a U-turn), plus
+--- WIDEN's share for the tracks beside it.
+lib.DETOUR_WIDTH = 32
+--- What a detour may cost more (tiles of track, times 1 + their distance from the line
+--- squared) to come round the way the line does, not a whole turn more or less.
+lib.SPIN = 10000
 --- Pieces laid without getting further along the line before giving up.
 lib.STALL = 15
 
@@ -41,6 +55,7 @@ lib.WIDEN = 0.5
 --- @field from TrackEnd   # the end it attaches to
 --- @field goal TrackEnd   # its other end
 --- @field ground_name string|nil  # elevated: the piece's ground rail name (rail-ramp for ramps)
+--- @field hint integer|nil  # the fit's `hint` before it
 
 --- The extensions at an end facing `direction` (relative to the end).
 --- @param direction integer
@@ -128,6 +143,7 @@ end
 --- @field tx number[]   # unit tangent
 --- @field ty number[]
 --- @field n integer
+--- @field turned number[]|nil  # the way it heads: see `turned`
 
 --- Tightest bend rails make (1 / tiles of radius): a curved piece turns 22.5°
 --- over about 5.1 tiles, and only another one can follow it to keep turning.
@@ -345,10 +361,33 @@ end
 --- @field smooth RailSmoothing|nil  # nil: the tightest fit
 --- @field turn integer|nil       # the way the last piece turned (0 straight on, 1 right, -1 left)
 --- @field tolerance number       # ends further than this from the line are reported
---- @field lost number            # further than this from the line, it looks further ahead for the way back
+--- @field lost number            # further than this from the line, it takes a detour back to it
 --- @field need table<integer, integer>|nil  # the furthest track on each side (1 right, -1 left): see too_soon
 --- @field entered integer|nil    # the way the track last turned
 --- @field count integer          # pieces since then
+--- @field detour RailDetour|nil  # looking for the way back to the line
+
+--- @class DetourEnd
+--- @field x number
+--- @field y number
+--- @field turned integer         # its direction, counted on past a full turn like the line's
+--- @field hint integer
+--- @field dist number            # from the line
+--- @field cost number            # of the track up to here
+--- @field entered integer|nil
+--- @field count integer
+--- @field from DetourEnd|nil     # the end before
+--- @field ext table|nil          # the piece from there
+
+--- @class RailDetour
+--- @field past integer           # the line point to get beyond
+--- @field target TrackEnd|nil    # a loop's start, to meet exactly
+--- @field head integer           # the straight pieces the loop starts with: that run goes on from the one it ends on (see too_soon)
+--- @field head_turn integer      # the way it turns after them
+--- @field heap DetourEnd[]       # ends to go on from, the cheapest first (a binary heap)
+--- @field seen table<number, true>  # ends gone on from
+--- @field tried integer          # how many
+--- @field spare DetourEnd|nil    # the cheapest one there, but a whole turn more or less round than the line
 
 --- @param line RailLine
 --- @param opts {elevated: boolean|nil, ramps: boolean|nil, smoothing: number|nil, need: table<integer, integer>|nil}|nil
@@ -419,10 +458,177 @@ local function ramp_down(fit, line, depth, reach)
     return best_path, best_worst
 end
 
---- The fit is done. Elevated track with ramps that hasn't come down yet ramps down
---- from here, even if the ramp runs on past the line's end (the line kept bending
---- until too near its end for a ramp to land there).
-local function finish(fit, line)
+--- Take up the track back to line point `hint` (a ramp up at the start stays).
+--- @param fit RailFit
+--- @param hint integer
+local function take_up(fit, hint)
+    local pieces = fit.pieces
+    while fit.hint > hint and #pieces > (fit.ramps and 1 or 0) do
+        local piece = table.remove(pieces) --[[@as RailPiece]]
+        if fit.off[#fit.off] == piece.goal then table.remove(fit.off) end
+        fit.loc, fit.hint = piece.from, piece.hint --[[@as integer]]
+    end
+    fit.turn, fit.entered, fit.count = nil, nil, 0
+    for i = #pieces, 1, -1 do
+        local t = turn_of(pieces[i].from.direction, pieces[i])
+        fit.turn = fit.turn or t
+        if t ~= 0 then fit.entered = t break end
+        fit.count = fit.count + 1
+    end
+end
+
+--- The way the line heads at each point, in 16ths of a turn, counted on past a full turn.
+--- @param line RailLine
+--- @return number[]
+local function turned(line)
+    local out, at = {}, 0
+    for i = 1, line.n do
+        local a = math.atan2(line.tx[i], -line.ty[i]) / (2 * math.pi) * 16
+        at = at + (a - at + 8) % 16 - 8
+        out[i] = at
+    end
+    return out
+end
+
+--- @param heap DetourEnd[]
+--- @param node DetourEnd
+local function push(heap, node)
+    local i = #heap + 1
+    while i > 1 do
+        local up = math.floor(i / 2)
+        if heap[up].cost <= node.cost then break end
+        heap[i], i = heap[up], up
+    end
+    heap[i] = node
+end
+
+--- @param heap DetourEnd[]
+--- @return DetourEnd|nil  # the cheapest, taken out
+local function pop(heap)
+    local top, last = heap[1], table.remove(heap)
+    local n = #heap
+    if n == 0 then return top end
+    local i = 1
+    while 2 * i <= n do
+        local k = 2 * i
+        if k < n and heap[k + 1].cost < heap[k].cost then k = k + 1 end
+        if heap[k].cost >= last.cost then break end
+        heap[i], i = heap[k], k
+    end
+    heap[i] = last
+    return top
+end
+
+--- Off the line, past a bend tighter than rails turn, or at the end of a loop that hasn't
+--- met its start: find the way back from a little earlier, however many pieces that takes.
+--- `search` can't: it compares ways of a fixed number of pieces. A straight one is 2 tiles
+--- and a curved one 5, so going straight on always looks nearer to the line than turning
+--- round, and the track would run off for good.
+--- @param fit RailFit
+--- @param line RailLine
+--- @param past integer  # the line point to get beyond
+--- @param back integer  # the line point to take the track up to
+--- @param target TrackEnd|nil  # a loop's start, to meet exactly
+local function start_detour(fit, line, past, back, target)
+    take_up(fit, back)
+    line.turned = line.turned or turned(line)
+    local heading = line.turned[fit.hint]
+    local head, head_turn = 0, 0
+    if target and fit.need and target.direction % 4 == 0 then
+        for _, piece in ipairs(fit.pieces) do
+            head_turn = turn_of(piece.from.direction, piece)
+            if head_turn ~= 0 then break end
+            head = head + 1
+        end
+    end
+    fit.detour = { past = past, target = target, head = head, head_turn = head_turn, seen = {}, tried = 0, heap = { {
+        x = fit.loc.x, y = fit.loc.y, turned = math.floor(heading + (fit.loc.direction - heading + 8) % 16 - 8 + 0.5), hint = fit.hint, dist = math.huge, cost = 0,
+        entered = fit.entered, count = fit.count,
+    } } }
+end
+
+--- Lay the track a detour found.
+--- @param fit RailFit
+--- @param line RailLine
+--- @param at DetourEnd
+local function lay_detour(fit, line, at)
+    local path = {}
+    while at.from do path[#path + 1], at = at.ext, at.from end
+    for i = #path, 1, -1 do lib.lay(fit, line, path[i]) end
+    if fit.detour.target then fit.closed, fit.done = true, true end
+    fit.detour, fit.progress_at = nil, #fit.pieces
+end
+
+--- Go on with the detour: Dijkstra's search over the rail ends, a tile of track costing
+--- more the further it is from the line. The track is laid once it's found.
+--- @param fit RailFit
+--- @param line RailLine
+--- @return number used  # work units
+local function step_detour(fit, line)
+    local detour, need = fit.detour --[[@as RailDetour]], fit.need
+    local heap, seen, target = detour.heap, detour.seen, detour.target
+    local slack = fit.smooth and fit.smooth.slack or 0
+    local width = lib.DETOUR_WIDTH + (need and lib.WIDEN * math.max(need[1], need[-1]) or 0)
+    for used = 1, 100 do
+        local at = detour.tried < lib.DETOUR_ENDS and pop(heap) or nil
+        local spare = detour.spare
+        if spare and (not at or at.cost > spare.cost + lib.SPIN) then
+            lay_detour(fit, line, spare)
+            return used
+        end
+        if not at then
+            fit.detour, fit.stalled, fit.done = nil, true, true
+            return used
+        end
+        local direction = at.turned % 16
+        local there
+        if target then
+            there = at.from and at.x == target.x and at.y == target.y and direction == target.direction
+                and not too_soon(need, direction, detour.head_turn, at.entered, at.count + detour.head)
+        else
+            there = at.hint > detour.past and at.dist <= lib.TOLERANCE + slack
+                and math.abs((at.turned - line.turned[at.hint] + 8) % 16 - 8) < 1.6
+        end
+        if there then
+            if math.abs(at.turned - line.turned[target and line.n or at.hint]) < 8 then
+                lay_detour(fit, line, at)
+                return used
+            end
+            -- (not with room for tracks beside it: they'd all go round, and a fit without comes next)
+            if not need then detour.spare = spare or at end
+        end
+        -- (straights still to go before it may turn the same way again: see too_soon)
+        local wait = need and at.entered and direction % 4 == 0 and math.max(0, need[at.entered] - at.count) * at.entered or 0
+        local key = (((at.x - fit.loc.x) * 4096 + at.y - fit.loc.y) * 128 + at.turned % 128) * 1024 + wait
+        if not seen[key] then
+            seen[key] = true
+            detour.tried = detour.tried + 1
+            for _, ext in ipairs(extensions(direction)) do
+                local t = turn_of(direction, ext)
+                if not too_soon(need, direction, t, at.entered, at.count) then
+                    local x, y = at.x + ext.goal.x, at.y + ext.goal.y
+                    local i, dist = nearest(line, x, y, at.hint)
+                    -- (`nearest` carries the line on past its end; a detour has to get back before that)
+                    if i == line.n then dist = math.sqrt((x - line.xs[i]) ^ 2 + (y - line.ys[i]) ^ 2) end
+                    if dist <= width then
+                        push(heap, {
+                            x = x, y = y, turned = at.turned + t, hint = math.max(at.hint, i), dist = dist, from = at, ext = ext,
+                            cost = at.cost + math.sqrt(ext.goal.x ^ 2 + ext.goal.y ^ 2) * (1 + math.max(0, dist - slack) ^ 2),
+                            entered = t ~= 0 and t or at.entered, count = t ~= 0 and 0 or at.count + 1,
+                        })
+                    end
+                end
+            end
+        end
+    end
+    return 100
+end
+
+--- The fit is done. A loop that hasn't met its start takes a detour there. Elevated track
+--- with ramps that hasn't come down yet ramps down from here, even if the ramp runs on past
+--- the line's end (the line kept bending until too near its end for a ramp to land there).
+local function finish(fit, line, closed)
+    if closed then return start_detour(fit, line, 0, line.n - lib.CLOSE_BACK, fit.start) end
     fit.done = true
     if fit.ramps and not fit.ramped_down then
         local path = ramp_down(fit, line, 5, math.huge)
@@ -433,14 +639,24 @@ local function finish(fit, line)
     end
 end
 
---- Lay the next piece. On a closed line, near the end, look for pieces that meet
---- the start exactly.
+--- The length of the line from point i on.
+--- @param line RailLine
+--- @param i integer
+--- @return number
+local function left_of(line, i)
+    local left = 0
+    for k = i + 1, line.n do left = left + math.sqrt((line.xs[k] - line.xs[k - 1]) ^ 2 + (line.ys[k] - line.ys[k - 1]) ^ 2) end
+    return left
+end
+
+--- Lay the next piece.
 --- @param fit RailFit
 --- @param line RailLine
 --- @param closed boolean
 --- @return number used  # work units
 function lib.step(fit, line, closed)
     if fit.done then return 0 end
+    if fit.detour then return step_detour(fit, line) end
     local loc = fit.loc
     -- Elevated with ramps: once within reach of the end, ramp down there.
     if fit.ramps and fit.hint > line.n - 28 then
@@ -459,19 +675,8 @@ function lib.step(fit, line, closed)
     -- pointing back across its own middle)
     local near_end = fit.hint >= line.n - 12 and (loc.x - ex) ^ 2 + (loc.y - ey) ^ 2 < 144
     if fit.hint >= line.n - 2 or (near_end and (loc.x - ex) * ux + (loc.y - ey) * uy >= -0.5) then
-        finish(fit, line)
+        finish(fit, line, closed)
         return 3 ^ 5
-    end
-    if closed and fit.hint > line.n - 60 and #fit.pieces > 4 then
-        -- Near the end of a loop: the best way to meet the start exactly, taken
-        -- once it stays close to the line (or when the line runs out).
-        local path, worst = lib.close(loc, fit.start, lib.CLOSE_DEPTH, line, fit.hint, fit)
-        if path and (worst <= lib.TOLERANCE or fit.hint >= line.n - 4) then
-            for _, ext in ipairs(path) do lib.lay(fit, line, ext) end
-            fit.closed = true
-            fit.done = true
-            return 3 ^ lib.CLOSE_DEPTH
-        end
     end
     -- Track that stops moving along the line (it can't follow a hairpin, or the
     -- line runs back over itself) ends here.
@@ -480,13 +685,17 @@ function lib.step(fit, line, closed)
         fit.done = true
         return 1
     end
-    -- Off the line (past a corner tighter than rails turn), look further ahead:
-    -- over DEPTH pieces every way back first leads further away, so the track
-    -- would run on straight, far from the line.
-    local depth = lib.DEPTH
     local _, away = nearest(line, loc.x, loc.y, fit.hint)
-    if away > fit.lost then depth = lib.RECOVER_DEPTH end
-    local _, first = search(line, loc, fit.hint, depth, fit.turn or 0, fit.smooth, fit.need, fit.entered, fit.count)
+    if away > fit.lost then
+        local hx, hy = lib.heading(loc.direction)
+        if not closed and hx * ux + hy * uy < 0 and left_of(line, fit.hint) < lib.DETOUR_LEFT then
+            finish(fit, line, closed)
+            return 3 ^ 5
+        end
+        start_detour(fit, line, fit.hint, fit.hint - lib.DETOUR_BACK)
+        return 1
+    end
+    local _, first = search(line, loc, fit.hint, lib.DEPTH, fit.turn or 0, fit.smooth, fit.need, fit.entered, fit.count)
     if not first then
         fit.done = true
         return 1
@@ -496,14 +705,14 @@ function lib.step(fit, line, closed)
         local now = (loc.x - ex) ^ 2 + (loc.y - ey) ^ 2
         local gx, gy = loc.x + first.goal.x, loc.y + first.goal.y
         if (gx - ex) ^ 2 + (gy - ey) ^ 2 >= now then
-            finish(fit, line)
+            finish(fit, line, closed)
             return 3 ^ 5
         end
     end
     local before = fit.hint
     lib.lay(fit, line, first)
     if fit.hint > before then fit.progress_at = #fit.pieces end
-    return 3 ^ depth
+    return 3 ^ lib.DEPTH
 end
 
 --- Add a piece at the current end; an end further than `tolerance` (default
@@ -514,7 +723,7 @@ function lib.lay(fit, line, ext, tolerance)
     local name = ext.name
     if fit.elevated and name ~= "rail-ramp" then name = "elevated-" .. name end
     fit.pieces[#fit.pieces + 1] = {
-        name = name, ground_name = ext.name, x = loc.x + ext.x, y = loc.y + ext.y, direction = ext.direction,
+        name = name, ground_name = ext.name, x = loc.x + ext.x, y = loc.y + ext.y, direction = ext.direction, hint = fit.hint,
         from = { x = loc.x, y = loc.y, direction = loc.direction }, goal = goal,
     }
     local i, dist = nearest(line, goal.x, goal.y, fit.hint)
@@ -658,54 +867,6 @@ function lib.supports(fit, try)
         end
     end
     return out, missing
-end
-
---- Pieces looked ahead when closing a loop.
-lib.CLOSE_DEPTH = 8
-
---- The pieces (at most `depth`) leading from `loc` exactly to `target` that stay
---- closest to the line, and how far they stray at worst; nil if there are none.
---- @param fit RailFit  # the track so far, for the straight-run rule (too_soon)
---- @return table[]|nil path, number worst
-function lib.close(loc, target, depth, line, hint, fit)
-    local need = fit.need
-    -- (the run the loop starts on goes on from the one it ends on)
-    local head, head_turn = 0, 0
-    if need and target.direction % 4 == 0 then
-        for _, piece in ipairs(fit.pieces) do
-            head_turn = turn_of(piece.from.direction, piece)
-            if head_turn ~= 0 then break end
-            head = head + 1
-        end
-    end
-    local best_path, best_cost, best_worst = nil, math.huge, math.huge
-    local path = {}
-    local function walk(at, left, cost, worst, h, entered, count)
-        if at.x == target.x and at.y == target.y and at.direction == target.direction then
-            if cost < best_cost and not too_soon(need, at.direction, head_turn, entered, count + head) then
-                best_cost, best_worst = cost, worst
-                best_path = {}
-                for i, ext in ipairs(path) do best_path[i] = ext end
-            end
-            return
-        end
-        if left == 0 or cost >= best_cost then return end
-        -- Each piece moves at most ~6 tiles: prune what can't get there.
-        local dx, dy = target.x - at.x, target.y - at.y
-        if dx * dx + dy * dy > (left * 6) ^ 2 then return end
-        for _, ext in ipairs(extensions(at.direction)) do
-            local t = turn_of(at.direction, ext)
-            if not too_soon(need, at.direction, t, entered, count) then
-                local goal = { x = at.x + ext.goal.x, y = at.y + ext.goal.y, direction = ext.goal.direction }
-                local i, dist = nearest(line, goal.x, goal.y, h)
-                path[#path + 1] = ext
-                walk(goal, left - 1, cost + dist * dist, math.max(worst, dist), math.max(h, i), t ~= 0 and t or entered, t ~= 0 and 0 or count + 1)
-                path[#path] = nil
-            end
-        end
-    end
-    walk(loc, depth, 0, 0, hint, fit.entered, fit.count)
-    return best_path, best_worst
 end
 
 --- Straight pieces as long as a ramp (16 tiles).

@@ -299,7 +299,8 @@ local function stray(plan, points, closed)
     return math.sqrt(worst)
 end
 
--- Track that can't get to the end of the curve, or round a loop: nothing goes after it
+-- Bends far too tight for track: everything swings wide with it. Track that can't get round
+-- a loop at all: nothing goes after it.
 do
     local walled = { [-1] = wall(-1), [0] = rail(0, { smoothing = 6 }), [1] = wall(1) }
     local hairpin = { { x = 0, y = 0 }, { x = 80, y = 0 }, { x = 90, y = 8 }, { x = 80, y = 16 }, { x = 0, y = 16 } }
@@ -308,11 +309,14 @@ do
     for name, points in pairs({ hairpin = hairpin, circle = circle }) do
         local plan = helpers.plan(points, walled, nil, name == "circle", 2)
         local away = stray(plan, points, name == "circle")
-        check(away < 5 and #plan.warnings > 0, "track lost on a " .. name .. ": walls stay by the curve (" .. math.floor(away) .. " tiles off), with warnings")
-        walled[0].smoothing = 2
-        check(helpers.canonical(plan) == helpers.canonical(helpers.plan(points, walled, nil, name == "circle")), "... laid out from the curve, with the preset's smoothing")
-        walled[0].smoothing = 6
+        check(away > 5 and away < 20 and #plan.warnings > 0, "a " .. name .. " too tight for rails: walls go along with the track (" .. math.floor(away) .. " tiles off), with warnings")
     end
+    local folded = { { x = 27.26, y = 58.13 }, { x = -30.26, y = -7.28 }, { x = 16.6, y = 33.25 } }
+    local plan = helpers.plan(folded, walled, nil, true, 2)
+    local away = stray(plan, folded, true)
+    check(away < 5 and #plan.warnings > 0, "track lost on a loop: walls stay by the curve (" .. math.floor(away) .. " tiles off), with warnings")
+    walled[0].smoothing = 2
+    check(helpers.canonical(plan) == helpers.canonical(helpers.plan(folded, walled, nil, true)), "... laid out from the curve, with the preset's smoothing")
 end
 
 -- Track that leaves the curve as drawn says so, also where sharp corners were rounded for it

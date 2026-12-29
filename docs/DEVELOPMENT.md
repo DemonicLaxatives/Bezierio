@@ -784,8 +784,19 @@ elevated-rails quality` if the game's rails change.
   stretch is replaced by its average over a window of points, twice, the window
   doubled until the rails can follow; the rest of the line stays as it is. So the
   track turns early and cuts inside the corner, away from the layers on the
-  other side. As a safety net, a fit that is off the line anyway looks
-  `RECOVER_DEPTH` pieces ahead until it's back.
+  other side.
+- **Detours:** a fit that ends up off the line anyway (`fit.lost` tiles: a hairpin, a
+  corner between long legs), or at the end of a loop without having met its start, takes a
+  detour (`step_detour`). The lookahead can't find the way back there: it compares ways of
+  equally many pieces, and as a straight piece is 2 tiles and a curved one 5, going
+  straight on always looks nearer to the line than turning round. So the track is taken up
+  a little (`DETOUR_BACK`, `CLOSE_BACK`) and Dijkstra's search over the rail ends finds the
+  cheapest way back, a tile of track costing 1 + its distance from the line squared. A
+  way that ends up a whole turn more or less round than the line costs `SPIN` more: it's
+  often shorter, but loops over everything. It isn't used at all with room for the tracks
+  beside it (`need`), as a fit without comes next. It gives up after `DETOUR_ENDS` ends, or
+  when nothing is left within `DETOUR_WIDTH` of the line. A U-turn tries about 2,000 ends,
+  two ticks' work.
 - *Smoothing* (0 to 6, default 2, also in the built-in railway preset;
   `rails.smoothing`) trades closeness for calm track. Layers from before the
   setting get the default too (`registry.check_fields`). The
@@ -798,8 +809,9 @@ elevated-rails quality` if the game's rails change.
   calm curves: level 6 changes its turning about a third as often as 0 and strays
   about 2 tiles on average (0.4 at 0); beyond that it got no smoother. Ends are
   reported only beyond `TOLERANCE` plus 1.5 times the free distance.
-- A closed curve closes when a search of up to `CLOSE_DEPTH` pieces reaches the
-  start end within `TOLERANCE`. An open one stops near its end. Ends further than
+- A closed curve ends with a detour from `CLOSE_BACK` points before its end, to meet the
+  start end exactly. An open one stops near its end, or where it leaves the line with less
+  than `DETOUR_LEFT` of it to go, heading back the other way (a hooked end). Ends further than
   `TOLERANCE` from the line, a fit that stops getting along the line (`STALL`),
   an unclosed loop or a missing ramp down become `plan.warnings`.
 - Pieces claim their tiles (`rails.cells`) as `"rail"`, so later layers keep off.
@@ -865,9 +877,9 @@ out from the track. It does nothing without a rail layer. Off, plans are what th
   that strays too far or doesn't get to the end, the curve is fitted again without
   it, and the better one is used. A track that then has no room is fitted alone
   along its own line, all of it, with a warning at each bend that's too tight.
-- **Lost track:** a fit that stalls, or doesn't close a loop, can run off for a hundred
-  tiles. Then everything is laid out from the curve after all (`job.follow` is dropped;
-  `job.smoothing` keeps the preset's Smoothing for the tracks), so only the track goes astray.
+- **Lost track:** a detour can find no way (some loops folded over themselves). Then
+  everything is laid out from the curve after all (`job.follow` is dropped; `job.smoothing`
+  keeps the preset's Smoothing for the tracks), so only the track goes astray.
 - **Warnings:** the guide's track is compared with the curve as drawn, not as rounded by
   `round_line` for the fit: one warning per stretch further away than the fit's tolerance. With
   those for tracks without room, one per bend (`C.warn_bend`).
@@ -1375,8 +1387,8 @@ parallel on 24 threads):
 | `layer_types.lua` | Turret facing (both sides, inward) and non-square footprints (other types too), ammo, lamp colours (RGB; cyclic colormaps with length and phase, seamless; stretched colormaps from the curve's start to its end, on a bend too; the preview matching the planned lamps) and always on, radar and lightning attractor spacing, land mine density, determinism and wires; side wall layers around a circle joined side by side. |
 | `paths.lua` | Belts fed only from behind and lines continuous, undergrounds paired within reach, pipe lines connected and apart, pumps (1x3 ones too); on a gentle curve, a loop and random curves. |
 | `feeds.lua` | Fluid connection targets in every facing (straight and diagonal, against the game), inserters picking from a belt and dropping into their turret (normal and long reach, straight and curved lines; railguns, which don't fill their square, by their turned collision box), smart poles counting inserters of non-square turrets by their own footprint, pipe stubs reaching one network, and a plain pipe where the line has pipes-to-ground. |
-| `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
-| `follow_rails.lua` | Presets that follow the rails: `square_distance` against brute force; parallel tracks joined, on the grid and exactly their distance apart, also round loops and with ramps; no rail tile outside its band; walls between tracks and inside a tight corner unbroken; a bend too tight for the inner track fits that one alone, with one warning however many tracks; track that gets lost takes no walls with it; track far from the drawn curve always warns, calm curves never; random stacks never overlap and plan the same in slices. |
+| `rails.lua` | The rail data; fits stay near calm curves, circles close, elevated track has ramps at both ends and every piece carried by a support or a ramp, supports 20 apart on a straight, slanted ends warn; each smoothing level turns back and forth less and stays within its allowance; a railway with a bend tighter than its inner track can follow has that track cut inside the corner, near the curve and apart from the other track; on hairpins, small circles and random curves the track gets to the end, or closes, within 32 tiles of the curve; `round_line` rounds a right angle to what rails follow and leaves the rest; no signal at a ramp's ends, the rest of an elevated track's elevated; no support shares a tile with anything (two elevated tracks side by side with walls beside them, a figure eight crossing itself), a support whose joint is taken moves to another in reach, and one that fits nowhere is reported; signal counts follow the spacing (doubled both ways); planning progress never goes back. |
+| `follow_rails.lua` | Presets that follow the rails: `square_distance` against brute force; parallel tracks joined, on the grid and exactly their distance apart, also round loops and with ramps; no rail tile outside its band; walls between tracks and inside a tight corner unbroken; a bend too tight for the inner track fits that one alone, with one warning however many tracks; walls go along round a hairpin too tight for rails; track that gets lost takes no walls with it; track far from the drawn curve always warns, calm curves never; random stacks never overlap and plan the same in slices. |
 | `shapes.lua` | What the handles mean; samples exactly on circles, (rotated) ellipses, arcs, rectangles and polygons (corners hit, rounded corners turning smoothly), spirals and waves; snapping of partly used handles; direction; editing shapes and moving curves; spaced entities round a loop keep apart at the seam; the new shapes plan. |
 | `migrations.lua` | The files in `migrations/`, run like the game does: 0.1 data discarded, pre-release dev data reset, the one curve of schema 10 becoming a drawing or the draft, the presets of schema 11 in a tree, the built-in presets given once, current data untouched, newer data reset. |
 
