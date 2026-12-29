@@ -164,6 +164,9 @@ local function report_build(player, controller, job)
     if (plan.unsignalled or 0) > 0 then
         player.print({ "bezierio-message.unsignalled", tostring(plan.unsignalled) })
     end
+    if (plan.unconnected or 0) > 0 then
+        player.print({ "bezierio-message.unconnected", tostring(plan.unconnected) })
+    end
     -- Mark them on the map (fading after the player's highlight setting), unless
     -- the player turned them off.
     local kinds = highlight.wanted(controller, plan)
@@ -306,8 +309,9 @@ local function show_totals(player, controller, plan)
     local unfed = window.find(player, "totals_unfed")
     local broken = window.find(player, "totals_broken")
     local unsignalled = window.find(player, "totals_unsignalled")
+    local unconnected = window.find(player, "totals_unconnected")
     local removed = window.find(player, "totals_removed")
-    if not (length and items and bends and gaps and unpowered and unfed and broken and unsignalled and removed) then return end
+    if not (length and items and bends and gaps and unpowered and unfed and broken and unsignalled and unconnected and removed) then return end
     local pane = window.find(player, "totals")
     if pane then pane.visible = plan ~= nil end
     -- (back from showing progress: the summary's rows, the item list only wide)
@@ -323,7 +327,7 @@ local function show_totals(player, controller, plan)
     if warning_row then warning_row.visible = true end
     if not plan then
         length.caption, items.caption, items.tooltip, length.tooltip = "", "", "", ""
-        for _, label in ipairs({ bends, gaps, unpowered, unfed, broken, unsignalled, removed }) do label.visible = false end
+        for _, label in ipairs({ bends, gaps, unpowered, unfed, broken, unsignalled, unconnected, removed }) do label.visible = false end
         return
     end
     length.caption = { "label.totals", string.format("%.0f", plan.length) }
@@ -342,13 +346,15 @@ local function show_totals(player, controller, plan)
     broken.visible = (plan.broken or 0) > 0
     unsignalled.caption = { "label.totals-unsignalled", tostring(plan.unsignalled or 0) }
     unsignalled.visible = (plan.unsignalled or 0) > 0
+    unconnected.caption = { "label.totals-unconnected", tostring(plan.unconnected or 0) }
+    unconnected.visible = (plan.unconnected or 0) > 0
     removed.caption = { "label.totals-removed", tostring(plan.removed or 0) }
     removed.visible = (plan.removed or 0) > 0
     -- (a line above the warnings, when there are any)
     local line = window.find(player, "totals_line_warnings")
     if line then
         line.visible = false
-        for _, label in ipairs({ bends, gaps, unpowered, unfed, broken, unsignalled, removed }) do
+        for _, label in ipairs({ bends, gaps, unpowered, unfed, broken, unsignalled, unconnected, removed }) do
             if label.visible then line.visible = true end
         end
     end

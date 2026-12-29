@@ -112,6 +112,9 @@ local FITS_COST = 5
 --- @field seen table<integer, true>
 --- @field goals table<integer, LegEnd>
 
+--- Besides track, is there room for a piece of this planned track here.
+--- @alias FitsRail fun(piece: RailPiece, up: boolean|nil, t: integer): boolean
+
 --- @class ConnectionsJob
 --- @field graph RailGraph
 --- @field tracks ConnectTrack[]
@@ -456,9 +459,10 @@ end
 --- @param job ConnectionsJob
 --- @param pieces RailPiece[]
 --- @param up boolean|nil
---- @param fits fun(piece: RailPiece, up: boolean|nil): boolean
+--- @param t integer  # the planned track it's for
+--- @param fits FitsRail
 --- @return RailPiece|nil
-local function misfit(job, pieces, up, fits)
+local function misfit(job, pieces, up, t, fits)
     local g = job.graph
     for _, piece in ipairs(pieces) do
         graph.load(g, piece.x, piece.y)
@@ -466,7 +470,7 @@ local function misfit(job, pieces, up, fits)
         local state = graph.between(g, { x = a.x, y = a.y, direction = a.direction, up = up }, { x = b.x, y = b.y, direction = b.direction, up = up })
         if not (state and g.pieces[(graph.parts(state))].there) then
             g.work = g.work + FITS_COST
-            if not fits(piece, up) then return piece end
+            if not fits(piece, up, t) then return piece end
         end
     end
     return nil
@@ -507,7 +511,7 @@ end
 --- Go on with a meeting's turns: ones that are there, else new ones that fit.
 --- @param job ConnectionsJob
 --- @param now MeetingWork
---- @param fits fun(piece: RailPiece, up: boolean|nil): boolean
+--- @param fits FitsRail
 --- @param budget number
 --- @return boolean done
 local function make_turns(job, now, fits, budget)
@@ -533,7 +537,7 @@ local function make_turns(job, now, fits, budget)
         g.work = g.work + used
         if not done then return false end
         found = now.search.found
-        local bad = found and misfit(job, found.pieces, wish.from[1].up, fits) or nil
+        local bad = found and misfit(job, found.pieces, wish.from[1].up, now.track, fits) or nil
         local touching = found and not bad and now.avoided < AVOID and touches(job, found --[[@as MeetingTurn]], wish.from[1].up)
         if touching then
             now.avoided = now.avoided + 1
@@ -916,7 +920,7 @@ end
 --- Do up to about `budget` units of work.
 --- @param job ConnectionsJob
 --- @param budget number
---- @param fits fun(piece: RailPiece, up: boolean|nil): boolean  # besides track, is there room for a piece here
+--- @param fits FitsRail
 --- @return boolean done, number used
 function lib.step(job, budget, fits)
     local spent = 0

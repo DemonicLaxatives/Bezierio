@@ -44,7 +44,7 @@ function lib.signal(g, state, chain, wired)
 end
 
 -- (what existing_track.lua uses of the game's constants)
-defines = { rail_layer = { ground = 0, elevated = 1 }, build_check_type = { manual_ghost = 0 } }
+defines = { rail_layer = { ground = 0, elevated = 1 }, build_check_type = { manual_ghost = 0, blueprint_ghost = 1 } }
 
 --- A surface with these on it: {type, x, y, direction}.
 function lib.surface(things)
@@ -58,6 +58,7 @@ function lib.surface(things)
     return {
         valid = true,
         can_place_entity = function() return true end,
+        count_entities_filtered = function() return 1 end, -- (a rail by every signal)
         find_entities_filtered = function(filter)
             local out, a, b = {}, filter.area[1], filter.area[2]
             for _, e in ipairs(list) do

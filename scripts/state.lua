@@ -96,6 +96,7 @@ local lib = {}
 --- @field highlight_unfed LuaRenderObject[]|nil
 --- @field highlight_broken LuaRenderObject[]|nil
 --- @field highlight_unsignalled LuaRenderObject[]|nil
+--- @field highlight_unconnected LuaRenderObject[]|nil
 --- @field highlight_removed LuaRenderObject[]|nil
 --- @field trash (LuaRenderObject[]|LuaRenderObject)[]|nil  # retired caches, destroyed a few objects per tick
 

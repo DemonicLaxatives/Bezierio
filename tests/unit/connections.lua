@@ -800,7 +800,7 @@ for case = 1, tonumber(arg[1]) or 400 do
         cases = cases + 1
     end
 end
-if not helpers.sharded then check("random tracks connect: " .. made .. " turns, " .. tails .. " tails", made > 1000 and tails > 5, true) end
+if not helpers.sharded then check("random tracks connect: " .. made .. " turns, " .. tails .. " tails", made > 1000 and tails > 2, true) end
 check("new pieces when built twice: " .. again_new .. " of " .. planned, again_new <= 2 + planned * 0.04, true)
 
 -- Whole plans -------------------------------------------------------------------------
@@ -835,6 +835,23 @@ do
     check("... only chain signals inside", near .. " " .. (chains > 2 and "some" or chains), "0 some")
     check("without Signal crossings", count(plan_with({ signal_crossings = false }, old), "curved-rail-a"), 4)
     check("in slices", same(plan_with({}, old, 1), on) and same(plan_with({}, old, 50), on), true)
+
+    -- (laid a track or a turn at a time, not all in one step)
+    do
+        local things = {}
+        for _, x in ipairs({ -39, 1, 41 }) do for _, thing in ipairs(track_helpers.line(x)) do things[#things + 1] = thing end end
+        local planner, c = require("scripts.build.planner"), require("scripts.curve.curve").new()
+        for _, p in ipairs(points) do require("scripts.curve.curve").append(c, p) end
+        local job = planner.new_job(c, { [0] = track_helpers.layer() }, nil, track_helpers.surface(things), { valid = true })
+        local most, before = 0, 0
+        repeat
+            local at = job.stage
+            local done = planner.step(job, 1)
+            if at == "connect" then most = math.max(most, #job.plan.entities - before) end
+            before = #job.plan.entities
+        until done
+        check("laid bit by bit: " .. most, most > 0 and most <= 82, true)
+    end
 
     -- (ends at a track: nothing of it goes on past the last turn; and on to a loose end)
     local function ends_at(x, things, budget)

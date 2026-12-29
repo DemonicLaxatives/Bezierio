@@ -38,6 +38,8 @@ lib.TRAIN = 6
 --- @field piece integer       # ... and its next piece
 --- @field connections ConnectionsJob|nil
 --- @field turned true|nil      # the turns are among the tracks
+--- @field claimed integer|nil  # tracks whose ground is taken
+--- @field laid integer|nil     # ... and that are laid
 --- @field crossings CrossingsJob|nil
 --- @field foreign PlannedEntity[]  # signals beside track that isn't planned
 
@@ -385,6 +387,9 @@ local function join_tracks(job, work)
     for _, turn in ipairs(found.turns) do
         table.insert(tracks, { layer = tracks[turn.track].layer, elevated = turn.up == true, pieces = turn.pieces, travel = turn.travel, turn = true })
     end
+    local plan = job.plan
+    for _, at in ipairs(found.unconnected) do table.insert(plan.unconnected_at, { x = at.x, y = at.y, size = 2 }) end
+    plan.unconnected = #plan.unconnected_at
     rail_graph.forget_crossings(g)
     work.track, work.piece, work.turned, work.connections = 1, 1, true, nil
 end
@@ -404,7 +409,13 @@ local function stage_connect(job, budget)
             end
             work.connections = connections.new(work.graph, ways)
         end
-        local done, more = connections.step(work.connections, budget - used, function() return true end)
+        local done, more = connections.step(work.connections, budget - used, function(piece, up, t)
+            for _, c in ipairs(up and {} or rails.cells(piece.name, piece.direction)) do
+                local taken = job.occupied[cell_key(math.floor(piece.x + c[1]), math.floor(piece.y + c[2]))]
+                if taken and taken ~= "rail" then return false end
+            end
+            return existing_track.fits_rail(job.world, piece, up, lib.signals_crossings(tracks[t].layer))
+        end)
         used = used + more
         if not done then return used end
         local before = work.graph.work
@@ -413,8 +424,16 @@ local function stage_connect(job, budget)
         return used
     end
     -- (all the ground first, so supports keep off the turns)
-    for _, track in ipairs(tracks) do claim(job, track) end
-    for t, track in ipairs(tracks) do lay_track(job, track, job.fits[t]) end
+    work.claimed, work.laid = work.claimed or 0, work.laid or 0
+    while work.laid < #tracks do
+        if used >= budget then return used end
+        local ahead = work.claimed < #tracks
+        local which = ahead and "claimed" or "laid"
+        work[which] = work[which] + 1
+        local track = tracks[work[which]]
+        if ahead then claim(job, track) else lay_track(job, track, job.fits[work.laid]) end
+        used = used + #track.pieces
+    end
     job.fits = nil
     job.stage, job.cursor = "signals", 1
     return used

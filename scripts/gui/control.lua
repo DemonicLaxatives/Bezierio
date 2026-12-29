@@ -90,7 +90,7 @@ function lib.add(parent, player)
     totals.add { type = "line", name = "totals_line_warnings", visible = false }
     local warnings = totals.add { type = "flow", name = "totals_warnings", direction = narrow and "vertical" or "horizontal" }
     if not narrow then warnings.style.horizontal_spacing = 12 end
-    for _, name in ipairs({ "bends", "gaps", "unpowered", "unfed", "broken", "unsignalled", "removed" }) do
+    for _, name in ipairs({ "bends", "gaps", "unpowered", "unfed", "broken", "unsignalled", "unconnected", "removed" }) do
         -- (all but these two: click to mark them on the map)
         local clickable = name ~= "bends" and name ~= "gaps"
         local label = warnings.add {
@@ -141,6 +141,9 @@ lib["highlight_broken"] = function(e) toggle_highlight(e, "broken") end
 
 --- @param e EventData.on_gui_click
 lib["highlight_unsignalled"] = function(e) toggle_highlight(e, "unsignalled") end
+
+--- @param e EventData.on_gui_click
+lib["highlight_unconnected"] = function(e) toggle_highlight(e, "unconnected") end
 
 --- @param e EventData.on_gui_click
 lib["highlight_removed"] = function(e) toggle_highlight(e, "removed") end

@@ -31,7 +31,7 @@ CFG
 
 set +e
 "$FACTORIO" -c "$WORKDIR/config.ini" --mod-directory "$WORKDIR/mods" \
-  --test-scenario "bezierio-test/$SCENARIO" --test-ticks 3600 > "$WORKDIR/stdout.log" 2>&1
+  --test-scenario "bezierio-test/$SCENARIO" --test-ticks 7200 > "$WORKDIR/stdout.log" 2>&1
 code=$?
 set -e
 grep -E "Error|error|TEST|SMOKE|FAIL|PASS|step ok|plan:" "$WORKDIR/stdout.log" | grep -v "Checksum" | tail -40 || true

@@ -1,6 +1,8 @@
 --- Reading the track that's already on the map, for signalling crossings
 --- (rail_graph.lua, crossings.lua): a map chunk at a time, into plain data. The only
 --- part of that which touches the game.
+local rails = require("scripts.build.rails")
+
 local lib = {}
 
 --- Work units for reading a chunk, besides the rails in it.
@@ -32,6 +34,7 @@ table.sort(TYPES)
 local NUMBER = {}
 for i, name in ipairs(TYPES) do NUMBER[name] = i end
 local SIGNALS = { "rail-signal", "rail-chain-signal" }
+local IS_SIGNAL = { ["rail-signal"] = true, ["rail-chain-signal"] = true }
 
 --- @param surface LuaSurface
 --- @param force LuaForce
@@ -161,18 +164,77 @@ function lib.any(surface, force, area)
         or surface.count_entities_filtered { area = area, ghost_type = TYPES, force = force, limit = 1 } > 0
 end
 
---- Whether the game would take a signal here, beside track that's there already.
+--- Whether the game would take a signal here, by rails or ghosts of them; trees and rocks
+--- don't count.
+--- @param surface LuaSurface
+--- @param force LuaForce
+--- @param name string
+--- @param spot {x: number, y: number, direction: integer|nil, up: boolean|nil}
+--- @return boolean
+function lib.takes_signal(surface, force, name, spot)
+    -- (The check for a player's own building also refuses signals that, with those standing
+    -- so far, lead trains nowhere: halfway through signalling a junction there are such.)
+    if not surface.can_place_entity {
+            name = name, position = { spot.x, spot.y }, direction = spot.direction --[[@as defines.direction]], force = force,
+            rail_layer = spot.up and defines.rail_layer.elevated or defines.rail_layer.ground,
+            build_check_type = defines.build_check_type.blueprint_ghost, forced = true,
+        } then
+        return false
+    end
+    return surface.count_entities_filtered { position = { spot.x, spot.y }, radius = 3, type = TYPES, force = force, limit = 1 } > 0
+        or surface.count_entities_filtered { position = { spot.x, spot.y }, radius = 3, ghost_type = TYPES, force = force, limit = 1 } > 0
+end
+
+--- The same while planning, beside track that's there already.
 --- @param world TrackWorld|nil
 --- @param name string
 --- @param spot GraphSignal
 --- @return boolean
 function lib.fits(world, name, spot)
     if not (world and world.surface.valid and world.force.valid) then return true end
-    return world.surface.can_place_entity {
-        name = name, position = { spot.x, spot.y }, direction = spot.direction --[[@as defines.direction]], force = world.force,
-        rail_layer = spot.up and defines.rail_layer.elevated or defines.rail_layer.ground,
-        build_check_type = defines.build_check_type.manual_ghost, forced = true,
-    }
+    return lib.takes_signal(world.surface, world.force, name, spot)
+end
+
+--- Whether the game would take a piece of rail here. Signals on this force's track don't
+--- count when the build removes those in its way (`signals_go`), nor trees and rocks.
+--- @param world TrackWorld|nil
+--- @param piece RailPiece
+--- @param up boolean|nil
+--- @param signals_go boolean
+--- @return boolean
+function lib.fits_rail(world, piece, up, signals_go)
+    if up or not (world and world.surface.valid and world.force.valid) then return true end
+    local surface, force = world.surface, world.force
+    if surface.can_place_entity {
+            name = piece.name, position = { piece.x, piece.y }, direction = piece.direction --[[@as defines.direction]], force = force,
+            build_check_type = defines.build_check_type.manual_ghost, forced = true,
+        } then
+        return true
+    end
+    if not signals_go then return false end
+    -- (is it only signals? The game doesn't say what's in the way)
+    local layers, only_signals = prototypes.entity[piece.name].collision_mask.layers, false
+    for _, c in ipairs(rails.cells(piece.name, piece.direction)) do
+        local x, y = math.floor(piece.x + c[1]), math.floor(piece.y + c[2])
+        for layer in pairs(surface.get_tile(x, y).prototype.collision_mask.layers) do
+            if layers[layer] then return false end
+        end
+        for _, entity in pairs(surface.find_entities { { x + 0.1, y + 0.1 }, { x + 0.9, y + 0.9 } }) do
+            local ghost = entity.type == "entity-ghost"
+            local kind, collides = ghost and entity.ghost_type or entity.type, false
+            for layer in pairs((ghost and entity.ghost_prototype or entity.prototype).collision_mask.layers) do collides = collides or layers[layer] end
+            if IS_SIGNAL[kind] and entity.force == force then
+                for _, connector in pairs(entity.get_wire_connectors(false)) do
+                    if connector.connection_count > 0 then return false end
+                end
+                only_signals = true
+            elseif collides and not (GROUND[kind] and entity.force == force) and kind ~= "tree"
+                and not (kind == "simple-entity" and entity.prototype.count_as_rock_for_filtered_deconstruction) then
+                return false
+            end
+        end
+    end
+    return only_signals
 end
 
 return lib

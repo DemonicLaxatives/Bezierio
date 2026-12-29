@@ -119,6 +119,8 @@ lib.bands = bands.bands
 --- @field broken_at PlanMark[]     # the loose ends of each (a belt feeding nothing, or one fed by nothing)
 --- @field unsignalled integer     # places where track crosses other track without signals
 --- @field unsignalled_at PlanMark[]
+--- @field unconnected integer     # places where turns to track that's there are left out
+--- @field unconnected_at PlanMark[]
 --- @field removed integer         # signals to remove
 --- @field removed_at RemovedSignal[]
 --- @field foreign_from integer|nil  # entities from here on belong to track that isn't planned (not in blueprints)
@@ -256,7 +258,7 @@ function lib.new_job(curve, layers, follow, surface, force)
         plan = {
             entities = {}, tiles = {}, unsupported = {}, skipped = 0,
             length = 0, counts = {}, extra_counts = {}, chains = {}, links = {}, gaps = 0, unpowered = 0, unfed = 0, broken = 0, warnings = {},
-            unpowered_at = {}, unfed_at = {}, broken_at = {}, unsignalled = 0, unsignalled_at = {}, removed = 0, removed_at = {},
+            unpowered_at = {}, unfed_at = {}, broken_at = {}, unsignalled = 0, unsignalled_at = {}, unconnected = 0, unconnected_at = {}, removed = 0, removed_at = {},
             closed = curve_lib.is_closed(curve),
             done = sampler == nil,
         },
@@ -367,7 +369,7 @@ lib.SHIFT_COST = 0.1
 --- @return boolean done, number used
 function lib.shift(job, move, budget)
     local plan, x, y, used = job.plan, move.x, move.y, 0
-    local lists = { job.points, plan.tiles, plan.entities, plan.warnings, plan.unpowered_at, plan.unfed_at, plan.broken_at, plan.unsignalled_at }
+    local lists = { job.points, plan.tiles, plan.entities, plan.warnings, plan.unpowered_at, plan.unfed_at, plan.broken_at, plan.unsignalled_at, plan.unconnected_at }
     -- (nothing to remove: a plan near existing track is made again instead, jobs.lua)
     move.list, move.at = move.list or 1, move.at or 0
     while lists[move.list] and used < budget do
