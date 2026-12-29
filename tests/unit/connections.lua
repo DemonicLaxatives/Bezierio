@@ -859,7 +859,7 @@ local function changed(g, job, tracks, exactly)
     end
     for _, s in pairs(g.signals) do graph.add_signal(after, s) end
     for t, track in ipairs(tracks) do
-        new[t] = { on = true, travel = track.travel, closed = track.closed, pieces = track.pieces, ids = {} }
+        new[t] = { on = track.on, levels = track.levels, travel = track.travel, closed = track.closed, pieces = track.pieces, ids = {} }
         for k, p in ipairs(track.pieces) do
             local id = graph.add(after, p.ground_name, p.direction, p.x, p.y, p.up) --[[@as integer]]
             local piece = after.pieces[id]
@@ -1135,6 +1135,86 @@ do
         job = solve(g, { connecting(g, new) })
         check("a ramp at the end", #job.turns .. cut(job), "0none")
     end
+end
+
+-- ... at track on the other level
+do
+    --- A new track eastwards along y = 1 that ends at x2 (its ramp's foot, with one), up on
+    --- elevated track or (`up` false) below it, and one southwards at x = 1.
+    local function ending_over(x2, up, opts)
+        opts = opts or {}
+        local g, length = graph.new(), opts.ramp and 16 or 0
+        local new = lay(g, x2 - length - 100, 1, 4, "s50" .. (opts.ramp and "d" or ""), 1, up or nil)
+        local old = through(g, 1, 1, 8, 60, nil, not up or nil)
+        if opts.one_way then signal(g, old[3]) end
+        return g, new, old, { connecting(g, new, each(opts.track)) }
+    end
+    for _, up in ipairs({ true, false }) do
+        local what = up and "elevated track " or "ground track "
+        for _, x2 in ipairs({ -6, 6 }) do
+            local label = what .. (x2 < 0 and "ends before one on the other level" or "ends past it")
+            local g, new, old, tracks = ending_over(x2, up)
+            local job = solve(g, tracks)
+            check(label, joins(g, job, { new = new, old = old }) .. " " .. #job.unconnected, "new>old new>old 0")
+            check("... ramps", ramp_count(job) .. ramp_faults(g, job) .. support_faults(g, job), "2")
+            local k = job.cuts[1] and job.cuts[1].last
+            local leaves = -math.huge
+            for _, turn in ipairs(job.turns) do leaves = math.max(leaves, turn.pieces[1].from.x) end
+            check("... cut where the last one leaves", k and tracks[1].pieces[k].goal.x, leaves)
+            g, new, old, tracks = ending_over(x2, up)
+            check("... in small steps", text((solve(g, tracks, nil, 1))), text(job))
+            again(label, g, solve(g, tracks), tracks)
+        end
+    end
+
+    -- (starts by it)
+    local g = graph.new()
+    local new, old = lay(g, 8, 1, 4, "s50", 1, true), through(g, 1, 1, 8, 60)
+    local tracks = { connecting(g, new, EACH) }
+    local job = solve(g, tracks)
+    check("elevated track starts by one on the ground", joins(g, job, { new = new, old = old }) .. " " .. #job.unconnected, "old>new old>new 0")
+    check("... cut at the start", job.cuts[1] and job.cuts[1].first > 1 and job.cuts[1].last == #new, true)
+    again("elevated track starts by one on the ground", g, job, tracks)
+
+    -- (down its own ramp before it)
+    g, new, old, tracks = ending_over(-6, true, { ramp = true })
+    job = solve(g, tracks)
+    check("down its own ramp before it", joins(g, job, { new = new, old = old }) .. " " .. #job.unconnected, "new>old new>old 0")
+    check("... that isn't needed now", job.cuts[1] and job.cuts[1].last < #new - 1, true)
+    check("... ramps", ramp_count(job), 2)
+    again("down its own ramp before it", g, job, tracks)
+    g, new, old, tracks = ending_over(-6, true, { ramp = true })
+    job = solve(g, tracks, function() return false end)
+    check("... it stays if nothing else fits", #job.turns .. cut(job) .. #job.unconnected, "0none1")
+
+    g, new, old, tracks = ending_over(-14, true)
+    job = solve(g, tracks)
+    check("ends too far from one on the other level", #job.turns .. cut(job) .. #job.unconnected, "0none0")
+
+    -- (one on each level)
+    g = graph.new()
+    new = lay(g, -106, 1, 4, "s50", 1, true)
+    local low, high = through(g, 5, 1, 8, 60), through(g, -1, 1, 8, 60, nil, true)
+    signal(g, low[3])
+    signal(g, high[3])
+    tracks = { connecting(g, new, each({ on = true })) }
+    job = solve(g, tracks)
+    check("ends at track on both levels", joins(g, job, { new = new, low = low, high = high }) .. " " .. #job.unconnected, "new>high new>low 0")
+    local leaves = -math.huge
+    for _, turn in ipairs(job.turns) do leaves = math.max(leaves, turn.pieces[1].from.x) end
+    check("... cut after the last", job.cuts[1] and tracks[1].pieces[job.cuts[1].last].goal.x, leaves)
+    again("ends at track on both levels", g, job, tracks)
+
+    -- (between the tracks of a double line)
+    g = graph.new()
+    new = lay(g, -96, 1, 4, "s50", 1, true)
+    local south, north = through(g, 1, 1, 8, 60), through(g, 9, 1, 0, 60)
+    signal(g, south[3])
+    signal(g, north[3])
+    tracks = { connecting(g, new, EACH) }
+    job = solve(g, tracks)
+    check("ends in a double line on the other level", joins(g, job, { new = new, south = south, north = north }) .. " " .. #job.unconnected, "new>north new>south 0")
+    again("ends in a double line on the other level", g, job, tracks)
 end
 
 -- On random track ---------------------------------------------------------------------

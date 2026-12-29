@@ -159,6 +159,43 @@ if elevated then
     end
   end
 
+  -- T-junctions: where a track ends ----------------------------------------------------------
+
+  for _, case in ipairs({ { "down", true, false }, { "down, not over its own ramp", true, true }, { "up", false, false } }) do
+    local name, up, own_ramp = table.unpack(case)
+    step("ends at track on the other level: " .. name, function(player)
+      player.cheat_mode = false
+      lay(player.surface, not up)
+      dev("set_checked", P, "elevated", up)
+      if up then dev("set_checked", P, "ramps", own_ramp) end
+      plan_anew({ { -89, 1 }, { -26, 1 } })
+      dev("click", P, "normal_build")
+    end, "idle")
+    step("... joined both ways; built again", function(player)
+      local s, plan = player.surface, log_plan("ends " .. name)
+      check(plan.unconnected == 0 and plan.unsignalled == 0 and #plan.warnings == 0, "no marks")
+      -- (its own at the start)
+      check(flow.count_planned(plan)["rail-ramp"] == (own_ramp and 3 or 2), "a ramp per turn: " .. tostring(flow.count_planned(plan)["rail-ramp"]))
+      finish_ghosts(s)
+      check_built(s, plan)
+      local start
+      for _, e in pairs(plan.entities) do if e.track and (not start or e.position.x < start[1]) then start = { e.position.x, e.position.y } end end
+      check(leads(s, start, EAST, { -19, 87 }, SOUTH, 200) and leads(s, start, EAST, { -19, -87 }, NORTH, 200), "both ways")
+      storage.after = state_of(s)
+      dev("click", P, "normal_build")
+    end, "idle")
+    step("... nothing changes; a train", function(player)
+      local s = player.surface
+      check(state_of(s) == storage.after, "the same: " .. difference(storage.after, state_of(s)))
+      -- (no room for one between its own ramp and the turns)
+      storage.train = not own_ramp and train(s, "to the end", { -70, 1 }, { -7, 0 }, EAST, up and { -21, 87 } or { -19, 87 }, up and SOUTH or nil)
+    end, 1200)
+    step("... arrived", function(player)
+      check(own_ramp or storage.train.valid and storage.train.state == defines.train_state.wait_station, "arrived: " .. (storage.train and storage.train.valid and storage.train.state or "gone"))
+      for _, e in pairs(player.surface.find_entities_filtered { type = { "locomotive", "cargo-wagon", "train-stop" } }) do e.destroy() end
+    end)
+  end
+
   -- A main line over a main line ----------------------------------------------------------
 
   local function lay_double(s)

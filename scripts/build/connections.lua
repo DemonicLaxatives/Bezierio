@@ -104,6 +104,7 @@ local TILE_COST = 0.05
 --- @class EndMeeting  # track near the end of a planned one
 --- @field id integer      # its piece
 --- @field at Vector
+--- @field other true|nil  # on the other level
 --- @field far number      # from the end (tiles)
 --- @field k integer|nil   # the planned piece that crosses it (nil: it lies past the end, or beside it)
 --- @field beside boolean|nil
@@ -322,6 +323,20 @@ local function crossed_tracks(job, piece, crossed)
     for _, id in ipairs(crossed) do
         if not g.pieces[id].track and not job.built[id] and not is_ramp(g, id) and not touch(piece, g.pieces[id]) and not skipped(job, id) then out[#out + 1] = id end
     end
+    return out
+end
+
+--- The tracks to connect to that a planned piece crosses, by level.
+--- @param job ConnectionsJob
+--- @param t integer
+--- @param id integer
+--- @return {crossed: integer[], other: true|nil}[]
+local function crossed_by_planned(job, t, id)
+    local g, track, out = job.graph, job.tracks[t], {}
+    local piece = g.pieces[id]
+    if track.on then out[1] = { crossed = crossed_tracks(job, piece, graph.crossings(g, id)) } end
+    local flipped = track.levels and graph.flipped(piece)
+    if flipped then out[#out + 1] = { crossed = crossed_tracks(job, flipped, graph.crossed_by(g, flipped)), other = true } end
     return out
 end
 
@@ -767,11 +782,119 @@ local function make_turns(job, now, fits, stand, budget)
 end
 
 --- @param job ConnectionsJob
---- @param now MeetingWork
+--- @param now {track: integer, found: MeetingTurn[]}
 local function add_turns(job, now)
     for _, turn in ipairs(now.found) do
         table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track, supports = turn.supports })
     end
+end
+
+-- Ramps -------------------------------------------------------------------------
+
+--- Whether a ramp has its strip to itself: nothing else may be there, on either level.
+--- @param job ConnectionsJob
+--- @param ramp RailPiece
+--- @return boolean
+local function strip_free(job, ramp)
+    local g = job.graph
+    for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do
+        local x, y = math.floor(ramp.x + c[1]), math.floor(ramp.y + c[2])
+        g.work = g.work + TILE_COST
+        if job.covered[graph.tile(x, y)] or graph.under_track(g, job.under, x, y) then return false end
+    end
+    return true
+end
+
+--- Whether a curve to or from a ramp fits: on no ramp's strip, nor touching other track,
+--- and carried where it's elevated (by `curve.supports`). It gets its tiles in `here`.
+--- @param job ConnectionsJob
+--- @param curve RampCurve
+--- @param ramp RailPiece
+--- @param leg LegEnd[]  # the track it leaves or joins
+--- @param here table<integer, "ramp"|"rail"|"support">  # what the ramp and its other curves take up
+--- @param t integer
+--- @param fits FitsRail
+--- @param stand FitsSupport|nil
+--- @return boolean
+local function curve_fits(job, curve, ramp, leg, here, t, fits, stand)
+    local g, pieces = job.graph, curve.pieces
+    for i, piece in ipairs(pieces) do
+        local own = i == (curve.source and #pieces or 1) -- (it joins the ramp)
+        for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
+            local x, y = math.floor(piece.x + c[1]), math.floor(piece.y + c[2])
+            g.work = g.work + TILE_COST
+            if not own and here[graph.tile(x, y)] == "ramp" or graph.under_track(g, job.under, x, y) == "ramp" then return false end
+        end
+    end
+    for _, piece in ipairs(pieces) do if not piece_fits(job, piece, t, fits) then return false end end
+    -- (with the ramp: how the curve comes to it matters too)
+    local turn = { pieces = { table.unpack(pieces) }, from = curve.source and curve.leg or {}, to = curve.sink and curve.leg or {}, travel = 1 }
+    table.insert(turn.pieces, curve.source and #pieces + 1 or 1, ramp)
+    if touches(job, turn) then return false end
+    if pieces[1].up then
+        curve.supports = carry(job, turn.pieces, leg, curve.leg, here, t, stand)
+        return curve.supports ~= nil
+    end
+    for _, piece in ipairs(pieces) do
+        for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
+            local tile = graph.tile(piece.x + c[1], piece.y + c[2])
+            here[tile] = here[tile] or "rail"
+        end
+    end
+    return true
+end
+
+--- The turns of a group, with the ramp they go over.
+--- @param job ConnectionsJob
+--- @param one ConnectGroup
+--- @param fits FitsRail
+--- @param stand FitsSupport|nil
+--- @param budget number
+--- @return MeetingTurn[]|nil found, RampWish[] missing  # nil: not done yet
+local function place_ramp(job, one, fits, stand, budget)
+    local g = job.graph
+    job.ramp = job.ramp or ramps.new(one.group)
+    local t = one.wishes[1].track
+    local done, used = ramps.step(job.ramp, budget / RAMPS_COST, function(ramp, curves)
+        local before, out = g.work, nil
+        if strip_free(job, ramp) and piece_fits(job, ramp, t, fits) then
+            out = {}
+            local here = {}
+            for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do here[graph.tile(ramp.x + c[1], ramp.y + c[2])] = "ramp" end
+            -- (on the ground first: supports can stand elsewhere)
+            for _, up in ipairs({ false, true }) do
+                for c, curve in ipairs(curves) do
+                    local leg = curve.source and one.group.sources[curve.source] or one.group.sinks[curve.sink]
+                    if curve.pieces[1].up == up then out[c] = curve_fits(job, curve, ramp, leg, here, t, fits, stand) end
+                end
+            end
+        end
+        local work = g.work - before
+        g.work = before -- (it's in what the step used)
+        return out, work
+    end)
+    g.work = g.work + used * RAMPS_COST
+    if not done then return nil, {} end
+    local from, to, turned, missing = {}, {}, {}, {}
+    for _, curve in ipairs(job.ramp.found and job.ramp.found.curves or {}) do
+        if curve.source then from[curve.source] = curve else to[curve.sink] = curve end
+    end
+    for _, wish in ipairs(one.wishes) do
+        local a, b = from[wish.source], to[wish.sink]
+        if a and b then
+            local pieces = {}
+            for _, piece in ipairs(a.pieces) do pieces[#pieces + 1] = piece end
+            pieces[#pieces + 1] = job.ramp.found.ramp
+            for _, piece in ipairs(b.pieces) do pieces[#pieces + 1] = piece end
+            local supports = a.supports or b.supports
+            turned[#turned + 1] = { pieces = pieces, from = a.leg, to = b.leg, travel = wish.travel, supports = supports }
+            take_place(job, pieces, supports)
+        else
+            missing[#missing + 1] = wish
+        end
+    end
+    job.ramp = nil
+    return turned, missing
 end
 
 -- Ends --------------------------------------------------------------------------
@@ -782,20 +905,26 @@ local function last_joint(g, track, stop)
 end
 
 --- The rail ends of a planned track up to one of its ends, for trains going a way. (One
---- piece of it stays, whatever leaves where.)
+--- piece of it stays, whatever leaves where. If it ends in its own ramp, from its top on.)
 --- @param job ConnectionsJob
 --- @param t integer
 --- @param stop boolean
 --- @param way integer
 --- @param far number  # from the meeting to that end
+--- @param reach number|nil  # see `leg`
 --- @return PlannedEnd[]
-local function end_leg(job, t, stop, way, far)
+local function end_leg(job, t, stop, way, far, reach)
     local g, track = job.graph, job.tracks[t]
-    local stay = job.cuts[t] or { first = 1, last = #track.ids }
-    local e = last_joint(g, track, stop)
+    local stay, k = job.cuts[t] or { first = 1, last = #track.ids }, stop and #track.ids or 1
+    if is_ramp(g, track.ids[k]) then
+        local length = g.pieces[track.ids[k]].length
+        far, reach, k = far + length, reach and reach + length, k + (stop and -1 or 1)
+        if not track.ids[k] then return {} end
+    end
+    local e = graph.joint(g, state_of(g, track, k, stop and 1 or -1))
     if (way > 0) ~= stop then e = graph.turned(e) end
-    local all = { { x = e.x, y = e.y, direction = e.direction, up = e.up, far = far, k = stop and #track.ids or 0 } }
-    for _, other in ipairs(planned_leg(job, t, stop and #track.ids or 1, way, (way > 0) == stop, far)) do all[#all + 1] = other end
+    local all = { { x = e.x, y = e.y, direction = e.direction, up = e.up, far = far, k = stop and k or k - 1 } }
+    for _, other in ipairs(planned_leg(job, t, k, way, (way > 0) == stop, far, reach)) do all[#all + 1] = other end
     local out = {}
     for _, other in ipairs(all) do
         if other.k >= stay.first and stop or other.k < stay.last and not stop then out[#out + 1] = other end
@@ -925,8 +1054,10 @@ local function cut_off(job, t, stop, work)
         if kept and (before >= lib.END or work.list[1].loose) then break end
         if kept then before = before + g.pieces[id].length end
         local piece = g.pieces[id]
-        for _, other in ipairs(crossed_tracks(job, piece, graph.crossings(g, id))) do
-            all[#all + 1] = { id = other, far = far + piece.length / 2, at = { x = (piece.x + g.pieces[other].x) / 2, y = (piece.y + g.pieces[other].y) / 2 }, beside = false, k = k }
+        for _, level in ipairs(crossed_by_planned(job, t, id)) do
+            for _, other in ipairs(level.crossed) do
+                all[#all + 1] = { id = other, other = level.other, far = far + piece.length / 2, at = { x = (piece.x + g.pieces[other].x) / 2, y = (piece.y + g.pieces[other].y) / 2 }, beside = false, k = k }
+            end
         end
         far, k = far + piece.length, k + step
     end
@@ -942,19 +1073,22 @@ end
 --- @param job ConnectionsJob
 --- @param t integer
 --- @param stop boolean
---- @param e GraphEnd
+--- @param e GraphEnd  # its end, on the level to look at
+--- @param level true|nil  # that's the other one
 --- @return EndMeeting[]
-local function tracks_at(job, t, stop, e)
+local function tracks_at(job, t, stop, e, level)
     local g, track, all = job.graph, job.tracks[t], {}
     local function add(id, far, x, y, beside, k)
-        all[#all + 1] = { id = id, far = far, at = { x = x, y = y }, beside = beside, k = k }
+        all[#all + 1] = { id = id, other = level, far = far, at = { x = x, y = y }, beside = beside, k = k }
     end
     local k, far = stop and #track.ids or 1, 0
     while track.ids[k] and far < lib.END do
         local piece = g.pieces[track.ids[k]]
         if is_ramp(g, track.ids[k]) then break end
-        for _, id in ipairs(crossed_tracks(job, piece, graph.crossings(g, track.ids[k]))) do
-            add(id, far + piece.length / 2, (piece.x + g.pieces[id].x) / 2, (piece.y + g.pieces[id].y) / 2, false, k)
+        for _, one in ipairs(crossed_by_planned(job, t, track.ids[k])) do
+            for _, id in ipairs(one.other == level and one.crossed or {}) do
+                add(id, far + piece.length / 2, (piece.x + g.pieces[id].x) / 2, (piece.y + g.pieces[id].y) / 2, false, k)
+            end
         end
         k, far = k + (stop and -1 or 1), far + piece.length
     end
@@ -987,13 +1121,20 @@ end
 local function meets_at(job, t, stop)
     local g, track = job.graph, job.tracks[t]
     local n = #track.ids
-    local e = last_joint(g, track, stop)
-    local loose = loose_end(job, e)
-    if loose then return { loose } end
-    local tail, joins = tail_there(job, t, stop, e)
-    if tail and not joins then return { tail } end
-    local out = tracks_at(job, t, stop, e)
-    if not out[1] and tail then return { tail } end
+    local e, own_ramp, out = last_joint(g, track, stop), is_ramp(g, track.ids[stop and n or 1]), {}
+    if track.on and not own_ramp then
+        local loose = loose_end(job, e)
+        if loose then return { loose } end
+        local tail, joins = tail_there(job, t, stop, e)
+        if tail and not joins then return { tail } end
+        out = tracks_at(job, t, stop, e)
+        if not out[1] and tail then return { tail } end
+    end
+    if track.levels then
+        -- (its own ramp's foot is on the other level already)
+        local there = { x = e.x, y = e.y, direction = e.direction, up = own_ramp == (e.up or false) or nil }
+        for _, one in ipairs(tracks_at(job, t, stop, there, true)) do out[#out + 1] = one end
+    end
     if out[1] then
         local inner, far = job.inner[t] or { first = 1, last = n }, 0
         local k = stop and n or 1
@@ -1021,14 +1162,14 @@ local function plan_end(job, t, stop, one)
         return { track = t, at = one.at, wishes = { { from = stop and own_end or leg_there, to = stop and leg_there or own_end, travel = 1 } },
             next = 1, own = {}, avoided = 0, made = 0, found = {} }
     end
-    local comes, goes = {}, {}
+    local comes, goes, reach = {}, {}, one.other and lib.RAMP_LEG
     local function leg_for(way)
-        if one.k then return planned_leg(job, t, one.k, way, way == outward) end
-        return end_leg(job, t, stop, way, one.far)
+        if one.k then return planned_leg(job, t, one.k, way, way == outward, nil, reach) end
+        return end_leg(job, t, stop, way, one.far, reach)
     end
     if job.tracks[t].travel * outward >= 0 then comes[1] = leg_for(outward) end
     if job.tracks[t].travel * outward <= 0 then goes[1] = leg_for(-outward) end
-    return plan_turns(job, t, one.id, one.at, comes, goes)
+    return plan_turns(job, t, one.id, one.at, comes, goes, one.other)
 end
 
 --- @class ConnectionStages
@@ -1130,10 +1271,10 @@ function STAGES.ends(job, i, fits, stand, budget)
     local g, t, stop = job.graph, math.ceil(i / 2), i % 2 == 0
     local track = job.tracks[t]
     if not track then return "find" end
-    if not track.on or track.closed or not track.ids[1] then return nil end
+    if not (track.on or track.levels) or track.closed or not track.ids[1] then return nil end
     -- (both first: how much of the track stays matters to either)
     if not stop then job.joined = { start = joined_already(job, t, false), stop = joined_already(job, t, true) } end
-    if job.joined[stop and "stop" or "start"] or is_ramp(g, track.ids[stop and #track.ids or 1]) then return nil end
+    if job.joined[stop and "stop" or "start"] or not track.levels and is_ramp(g, track.ids[stop and #track.ids or 1]) then return nil end
     if not job.ending then
         job.ending = { list = meets_at(job, t, stop), next = 1 }
         return "again"
@@ -1163,6 +1304,15 @@ function STAGES.ends(job, i, fits, stand, budget)
     end
     job.now = job.now or plan_end(job, t, stop, one)
     if not job.now or not make_turns(job, job.now, fits, stand, budget) then return "again" end
+    -- (its ramps right away: where they leave says where it's cut)
+    if job.groups[1] then
+        local found, missing = place_ramp(job, job.groups[1], fits, stand, budget)
+        if not found then return "again" end
+        for _, turn in ipairs(found) do table.insert(job.now.found, turn) end
+        for _, wish in ipairs(missing) do graph.mark(job.unconnected, wish.at.x, wish.at.y) end
+        table.remove(job.groups, 1)
+        return "again"
+    end
     for _, found in ipairs(job.now.found) do
         local k = found.from.k or found.to.k --[[@as integer]]
         work.cut = work.cut and (stop and math.max or math.min)(work.cut, k) or k
@@ -1171,7 +1321,7 @@ function STAGES.ends(job, i, fits, stand, budget)
             job.tails[t][stop and "stop" or "start"] = found.pieces
         end
     end
-    one.joined = job.now.made > 0
+    one.joined = job.now.found[1] ~= nil
     if not one.loose then add_turns(job, job.now) end
     job.now, work.next = nil, work.next + 1
     return "again"
@@ -1191,9 +1341,9 @@ function STAGES.find(job, k)
         if k < span.first or k > span.last then return nil end
     end
     if is_ramp(g, id) then return nil end
-    for _, other in ipairs(track.on and crossed_tracks(job, g.pieces[id], graph.crossings(g, id)) or {}) do meet(job, k, other) end
-    local flipped = track.levels and graph.flipped(g.pieces[id])
-    for _, other in ipairs(flipped and crossed_tracks(job, flipped, graph.crossed_by(g, flipped)) or {}) do meet(job, k, other, true) end
+    for _, level in ipairs(crossed_by_planned(job, job.track, id)) do
+        for _, other in ipairs(level.crossed) do meet(job, k, other, level.other) end
+    end
 end
 
 --- Each meeting's turns, one after the other.
@@ -1215,59 +1365,6 @@ function STAGES.turns(job, m, fits, stand, budget)
     if not job.now or not make_turns(job, job.now, fits, stand, budget) then return "again" end
     add_turns(job, job.now)
     job.now = nil
-end
-
---- Whether a ramp has its strip to itself: nothing else may be there, on either level.
---- @param job ConnectionsJob
---- @param ramp RailPiece
---- @return boolean
-local function strip_free(job, ramp)
-    local g = job.graph
-    for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do
-        local x, y = math.floor(ramp.x + c[1]), math.floor(ramp.y + c[2])
-        g.work = g.work + TILE_COST
-        if job.covered[graph.tile(x, y)] or graph.under_track(g, job.under, x, y) then return false end
-    end
-    return true
-end
-
---- Whether a curve to or from a ramp fits: on no ramp's strip, nor touching other track,
---- and carried where it's elevated (by `curve.supports`). It gets its tiles in `here`.
---- @param job ConnectionsJob
---- @param curve RampCurve
---- @param ramp RailPiece
---- @param leg LegEnd[]  # the track it leaves or joins
---- @param here table<integer, "ramp"|"rail"|"support">  # what the ramp and its other curves take up
---- @param t integer
---- @param fits FitsRail
---- @param stand FitsSupport|nil
---- @return boolean
-local function curve_fits(job, curve, ramp, leg, here, t, fits, stand)
-    local g, pieces = job.graph, curve.pieces
-    for i, piece in ipairs(pieces) do
-        local own = i == (curve.source and #pieces or 1) -- (it joins the ramp)
-        for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
-            local x, y = math.floor(piece.x + c[1]), math.floor(piece.y + c[2])
-            g.work = g.work + TILE_COST
-            if not own and here[graph.tile(x, y)] == "ramp" or graph.under_track(g, job.under, x, y) == "ramp" then return false end
-        end
-    end
-    for _, piece in ipairs(pieces) do if not piece_fits(job, piece, t, fits) then return false end end
-    -- (with the ramp: how the curve comes to it matters too)
-    local turn = { pieces = { table.unpack(pieces) }, from = curve.source and curve.leg or {}, to = curve.sink and curve.leg or {}, travel = 1 }
-    table.insert(turn.pieces, curve.source and #pieces + 1 or 1, ramp)
-    if touches(job, turn) then return false end
-    if pieces[1].up then
-        curve.supports = carry(job, turn.pieces, leg, curve.leg, here, t, stand)
-        return curve.supports ~= nil
-    end
-    for _, piece in ipairs(pieces) do
-        for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
-            local tile = graph.tile(piece.x + c[1], piece.y + c[2])
-            here[tile] = here[tile] or "rail"
-        end
-    end
-    return true
 end
 
 --- All the ramps are placed: once more, if some found no place, or settle for the best.
@@ -1298,51 +1395,13 @@ end
 
 --- Each group's ramp, one after the other.
 function STAGES.ramps(job, i, fits, stand, budget)
-    local g, one = job.graph, job.groups[i]
+    local one, round = job.groups[i], job.round --[[@as RampRound]]
     if not one then return next_round(job) end
-    job.ramp = job.ramp or ramps.new(one.group)
-    local t = one.wishes[1].track
-    local done, used = ramps.step(job.ramp, budget / RAMPS_COST, function(ramp, curves)
-        local before, out = g.work, nil
-        if strip_free(job, ramp) and piece_fits(job, ramp, t, fits) then
-            out = {}
-            local here = {}
-            for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do here[graph.tile(ramp.x + c[1], ramp.y + c[2])] = "ramp" end
-            -- (on the ground first: supports can stand elsewhere)
-            for _, up in ipairs({ false, true }) do
-                for c, curve in ipairs(curves) do
-                    local leg = curve.source and one.group.sources[curve.source] or one.group.sinks[curve.sink]
-                    if curve.pieces[1].up == up then out[c] = curve_fits(job, curve, ramp, leg, here, t, fits, stand) end
-                end
-            end
-        end
-        local work = g.work - before
-        g.work = before -- (it's in what the step used)
-        return out, work
-    end)
-    g.work = g.work + used * RAMPS_COST
-    if not done then return "again" end
-    local from, to = {}, {}
-    for _, curve in ipairs(job.ramp.found and job.ramp.found.curves or {}) do
-        if curve.source then from[curve.source] = curve else to[curve.sink] = curve end
-    end
-    for _, wish in ipairs(one.wishes) do
-        local a, b = from[wish.source], to[wish.sink]
-        if a and b then
-            local pieces = {}
-            for _, piece in ipairs(a.pieces) do pieces[#pieces + 1] = piece end
-            pieces[#pieces + 1] = job.ramp.found.ramp
-            for _, piece in ipairs(b.pieces) do pieces[#pieces + 1] = piece end
-            local supports = a.supports or b.supports
-            table.insert(job.turns, { pieces = pieces, travel = wish.travel, track = wish.track, supports = supports })
-            take_place(job, pieces, supports)
-        else
-            local round = job.round --[[@as RampRound]]
-            table.insert(round.missing, wish)
-            if round.again[#round.again] ~= one then table.insert(round.again, one) end
-        end
-    end
-    job.ramp = nil
+    local found, missing = place_ramp(job, one, fits, stand, budget)
+    if not found then return "again" end
+    add_turns(job, { track = one.wishes[1].track, found = found })
+    for _, wish in ipairs(missing) do table.insert(round.missing, wish) end
+    if missing[1] then table.insert(round.again, one) end
 end
 
 --- Do up to about `budget` units of work.

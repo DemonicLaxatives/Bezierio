@@ -16,6 +16,8 @@ function lib.lay(g, x, y, d, moves, track, up)
             local piece
             if move == "u" then
                 piece = data.ramps.up[at.direction]
+            elseif move == "d" then
+                piece, up = data.ramps.down[at.direction], nil
             else
                 local want = (at.direction + ({ s = 0, l = -1, r = 1 })[move]) % 16
                 local _, entry = next(data.ends[at.direction])

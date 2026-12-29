@@ -430,6 +430,8 @@ local function join_tracks(job, work)
                 end
             end
         end
+        -- (its turns lead trains down: it doesn't need its own ramp there)
+        if stay.last < #track.pieces then fit.ramped_down = true end
         track.pieces, track.ids, track.shared = pieces, nil, nil
         if found.supports[t] then
             local joints = {}
