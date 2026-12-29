@@ -1,0 +1,343 @@
+-- Unit tests of signalling crossings (build/crossings.lua) on track laid by hand
+-- (build/rail_graph.lua), without the game: what each kind of crossing gets, and on
+-- random track the rules themselves, checked by walking it.
+-- Usage: lua5.4 tests/unit/crossings.lua
+local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/unit/helpers.lua")
+local graph = require("scripts.build.rail_graph")
+local crossings = require("scripts.build.crossings")
+local data = require("scripts.build.rail_data")
+
+local cases, failures = 0, 0
+local function check(label, got, want)
+    cases = cases + 1
+    if got ~= want then
+        failures = failures + 1
+        print(string.format("FAIL %s: got %s, want %s", label, tostring(got), tostring(want)))
+    end
+end
+
+local TRAIN = 42
+
+--- Lay pieces from a rail end facing `d`: "s" straight on, "l" and "r" a step left and
+--- right, "u" a ramp up; "s10" is ten of them.
+--- @return integer[] states, table goal
+local function lay(g, x, y, d, moves, track, up)
+    local states, at = {}, { x = x, y = y, direction = d }
+    for move, count in moves:gmatch("(%a)(%d*)") do
+        for _ = 1, tonumber(count) or 1 do
+            local piece
+            if move == "u" then
+                piece = data.ramps.up[at.direction]
+            else
+                local want = (at.direction + ({ s = 0, l = -1, r = 1 })[move]) % 16
+                local _, entry = next(data.ends[at.direction])
+                for _, ext in ipairs(entry.extensions) do if ext.goal.direction == want then piece = ext end end
+            end
+            local id = graph.add(g, piece.name, piece.direction, at.x + piece.x, at.y + piece.y, up)
+            local goal = { x = at.x + piece.goal.x, y = at.y + piece.goal.y, direction = piece.goal.direction }
+            local ends = g.pieces[id].ends
+            local side = (ends[1].x == goal.x and ends[1].y == goal.y and ends[1].direction == goal.direction) and 1 or 2
+            assert(ends[side].x == goal.x and ends[side].y == goal.y and ends[side].direction == goal.direction, "piece ends")
+            if track then g.pieces[id].track, g.pieces[id].forward = track, side end
+            states[#states + 1] = graph.state(id, side)
+            at = goal
+            if move == "u" then up = true end
+        end
+    end
+    return states, at
+end
+
+--- A signal at the joint a state leads to.
+local function signal(g, state, chain, wired)
+    local s = graph.spot(graph.joint(g, state))
+    s.chain, s.wired = chain or false, wired or false
+    graph.add_signal(g, s)
+    return s
+end
+
+local function yes() return true end
+
+local function solve(g, tracks, free, budget)
+    for _, t in ipairs(tracks) do
+        t.layer, t.on, t.travel, t.train = t.layer or 0, t.on ~= false, t.travel or 1, t.train or TRAIN
+    end
+    local job = crossings.new(g, tracks)
+    for _ = 1, 1e6 do if crossings.step(job, budget or math.huge, free or yes) then return job end end
+    error("did not finish")
+end
+
+local function at(s) return string.format("%g,%g/%d%s", s.x, s.y, s.direction, s.up and "^" or "") end
+--- The signals as a line of text: C chain, N normal, with their places.
+local function list(signals)
+    local out = {}
+    for _, s in ipairs(signals) do out[#out + 1] = (s.chain and "C" or "N") .. at(s.spot) end
+    table.sort(out)
+    return table.concat(out, " ")
+end
+local function places(removals)
+    local out = {}
+    for _, s in ipairs(removals) do out[#out + 1] = at(s.spot) end
+    table.sort(out)
+    return table.concat(out, " ")
+end
+
+--- Two tracks crossing at (1, 1): the planned one eastwards, one there southwards.
+local function cross(opts)
+    opts = opts or {}
+    local g = graph.new()
+    local new = lay(g, -40, 1, 4, "s60", 1)
+    local old = lay(g, 1, -40, 8, "s60", nil, opts.up)
+    return g, new, old
+end
+
+-- One-way across track with no signals (both ways)
+do
+    local g = cross()
+    local job = solve(g, { {} })
+    -- (the planned: chain before, normal after; the one there: a pair of chains each side)
+    check("one-way over two-way", list(job.signals), "C-0.5,-2.5/0 C-0.5,2.5/12 C-0.5,3.5/0 C2.5,-1.5/8 C2.5,4.5/8 N3.5,2.5/12")
+    check("no removals", places(job.removals), "")
+    check("nothing unsignalled", #job.unsignalled, 0)
+end
+
+-- Nothing crosses, another level, crossings off
+do
+    local g = graph.new()
+    lay(g, -40, 1, 4, "s60", 1)
+    lay(g, -40, 5, 4, "s60")
+    check("beside each other", #solve(g, { {} }).signals, 0)
+    check("under elevated track", #solve((cross({ up = true })), { {} }).signals, 0)
+    check("turned off", #solve((cross()), { { on = false } }).signals, 0)
+end
+
+-- The other's signals make it one-way; those by the crossing are used again
+do
+    local g, _, old = cross()
+    signal(g, old[10])
+    signal(g, old[50])
+    check("one-way over one-way", list(solve(g, { {} }).signals), "C-0.5,-0.5/0 C-0.5,2.5/12 N-0.5,3.5/0 N3.5,2.5/12")
+    signal(g, old[20]) -- (just before the crossing)
+    signal(g, old[22], true) -- (just after it)
+    local job = solve(g, { {} })
+    check("signals there already", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
+    check("... all kept", places(job.removals), "")
+end
+
+-- Travel backwards and both ways
+do
+    local g, _, old = cross()
+    signal(g, old[10])
+    check("backwards", list(solve(g, { { travel = -1 } }).signals), "C-0.5,-0.5/0 C2.5,-0.5/4 N-0.5,3.5/0 N-1.5,-0.5/4")
+    g, _, old = cross()
+    signal(g, old[10])
+    check("both ways", list(solve(g, { { travel = 0 } }).signals):gsub("[^CN]", ""), "CCCCCN")
+end
+
+-- Needless signals go: just before the entry, and within a train's length after the exit
+do
+    local g, _, old = cross()
+    signal(g, old[2])
+    local before = signal(g, old[17])
+    local after = signal(g, old[30])
+    signal(g, old[50])
+    local job = solve(g, { {} })
+    check("needless ones removed", places(job.removals), at(before) .. " " .. at(after))
+    check("... so the exit is a normal signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 N-0.5,3.5/0 N3.5,2.5/12")
+    check("... each says what stands in for it", #job.removals[1].instead + #job.removals[2].instead, 2)
+    after.wired = true
+    job = solve(g, { {} })
+    check("wired: stays", places(job.removals), at(before))
+    check("... and the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
+end
+
+-- One guarding another crossing stays
+do
+    local g, _, old = cross()
+    lay(g, -40, 27, 4, "s60")
+    signal(g, old[2])
+    local guard = signal(g, old[32]) -- (just before the other crossing)
+    local job = solve(g, { {} })
+    check("another crossing's signal stays", places(job.removals), "")
+    check("... the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
+    check("... and it's as it was", guard.chain, false)
+end
+
+-- A pair goes or stays together
+do
+    local g, _, old = cross()
+    local a = signal(g, old[30])
+    local b = signal(g, graph.back(old[31]))
+    check("a pair is at one joint", at(a) .. " " .. at(b), "-0.5,19.5/0 2.5,20.5/8")
+    check("two-way: both go", #solve(g, { {} }).removals, 2)
+    b.wired = true
+    check("... or neither", #solve(g, { {} }).removals, 0)
+end
+
+-- Double track over double track: a chain signal between where one fits
+do
+    local g = graph.new()
+    lay(g, -40, 1, 4, "s60", 1)
+    lay(g, -40, 7, 4, "s60", 2)
+    local down, up = lay(g, 1, -40, 8, "s60"), lay(g, 7, 48, 0, "s60")
+    signal(g, down[5])
+    signal(g, up[5])
+    local job = solve(g, { {}, { travel = -1 } })
+    -- (each of the four tracks: chain, chain between, normal)
+    check("double over double", list(job.signals):gsub("[^CN]", ""), ("C"):rep(8) .. ("N"):rep(4))
+end
+
+-- A track crossing itself: a loop round and over
+do
+    local g = graph.new()
+    lay(g, 1, 40, 0, "s20" .. ("l"):rep(12) .. "s30", 1)
+    local signals = list(solve(g, { {} }).signals)
+    check("over itself", signals:gsub("[^CN]", ""), "CCNN")
+end
+
+-- A switch before the crossing with no room between: chain signals on every way in
+do
+    local g = graph.new()
+    lay(g, -40, 1, 4, "s60", 1)
+    local main = lay(g, 1, -40, 8, "s60")
+    local branch = lay(g, 1, 40, 0, "s16r4")
+    signal(g, main[2])
+    assert(#branch > 0)
+    local job = solve(g, { {} })
+    check("a switch by it: all of it signalled", #job.unsignalled, 0)
+end
+
+-- No room anywhere: marked
+do
+    local g = graph.new()
+    lay(g, -160, 1, 4, "s160", 1)
+    lay(g, 1, -160, 8, "s160")
+    local job = solve(g, { {} }, function() return false end)
+    check("no room: no signals", #job.signals, 0)
+    check("... one mark", #job.unsignalled, 1)
+    g = cross({ up = true })
+    g.legacy[1] = { x = 21, y = 1 }
+    check("old rails: a mark", #solve(g, { {} }).unsignalled, 1)
+end
+
+-- The rules, on random track --------------------------------------------------------
+
+--- What stands after a build: what's there, less the removed, with the new ones.
+local function apply(g, job)
+    for _, r in ipairs(job.removals) do g.signals[graph.key(r.spot)] = nil end
+    for _, s in ipairs(job.signals) do
+        local there = g.signals[graph.key(s.spot)]
+        g.signals[graph.key(s.spot)] = { x = s.spot.x, y = s.spot.y, direction = s.spot.direction, up = s.spot.up, chain = s.chain, wired = there and there.wired or false }
+    end
+    g.signal_tiles = {}
+    for _, s in pairs(g.signals) do graph.add_signal(g, s) end
+    for _, p in ipairs(g.pieces) do p.crosses = nil end
+end
+
+--- Every signal first met from a state, going one way: {signal, distance from the start,
+--- the state before it}.
+local function first_signals(g, runs, state, step)
+    local found, seen, stack = {}, { [state] = true }, { { state, 0 } }
+    while stack[1] do
+        local s, far = table.unpack(table.remove(stack))
+        for _, other in ipairs(step(g, s)) do
+            local lead = step == graph.after and s or other
+            local met = graph.signal(g, graph.joint(g, lead))
+            if runs[other] == false then
+                -- (no train goes there)
+            elseif met then
+                found[#found + 1] = { met, far, lead }
+            elseif not seen[other] then
+                seen[other] = true
+                stack[#stack + 1] = { other, far + g.pieces[(graph.parts(other))].length }
+            end
+        end
+    end
+    return found
+end
+
+local function random_moves(r, n)
+    local out = {}
+    while n > 0 do
+        local k = math.min(n, r.int(1, 8))
+        local move = ({ "s", "s", "l", "r" })[r.int(1, 4)]
+        out[#out + 1] = move .. (move == "s" and k or math.min(k, 4))
+        n = n - k
+    end
+    return table.concat(out)
+end
+
+local r = helpers.rng(20261227)
+local crossed, made, removed = 0, 0, 0
+-- (Far more cases than these find a few where building again changes something: tracks
+-- laid over each other with signals that contradict, till the new ones settle it.)
+for case = 1, 500 do
+    local g = graph.new()
+    local tracks, ways = {}, {}
+    for t = 1, r.int(1, 2) do
+        tracks[t] = { travel = r.int(-1, 1) }
+        lay(g, -60 + r.int(0, 5) * 2, 1 + r.int(-6, 6) * 2, 4, random_moves(r, 60), t)
+    end
+    for _ = 1, r.int(1, 3) do
+        local one_way, gap = r.int(0, 2) > 0, r.int(3, 25)
+        local states = lay(g, 1 + r.int(-15, 15) * 2, -60, 8, random_moves(r, 60))
+        for i, state in ipairs(states) do
+            if not g.pieces[(graph.parts(state))].track then ways[state] = one_way and 1 or 2 end
+            if i % gap == 0 and i < #states and graph.room(g, graph.joint(g, state)) then
+                local wired, chain = r.int(1, 8) == 1, r.int(1, 4) == 1
+                if one_way then
+                    signal(g, state, chain, wired)
+                elseif graph.room(g, graph.turned(graph.joint(g, state))) then
+                    signal(g, state, chain, wired)
+                    signal(g, graph.back(states[i + 1]), chain, false)
+                end
+            end
+        end
+    end
+    if helpers.take() then
+        local faults = {}
+        local function fault(what, ...) faults[#faults + 1] = string.format(what, ...) end
+        local sliced = solve(helpers.deepcopy(g), helpers.deepcopy(tracks), nil, 1)
+        local job = solve(g, tracks)
+        if list(sliced.signals) .. places(sliced.removals) ~= list(job.signals) .. places(job.removals) then fault("not the same in slices") end
+        made, removed = made + #job.signals, removed + #job.removals
+        for _, s in ipairs(job.signals) do
+            local there = g.signals[graph.key(s.spot)]
+            if there and there.chain and not s.chain then fault("chain signal %s made normal", at(s.spot)) end
+        end
+        for _, s in ipairs(job.removals) do
+            if s.spot.wired then fault("wired %s removed", at(s.spot)) end
+        end
+        local runs = job.runs
+        apply(g, job)
+        for _, id in ipairs(#job.unsignalled == 0 and job.list or {}) do
+            crossed = crossed + 1
+            for side = 1, 2 do
+                local state = graph.state(id, side)
+                for _, met in ipairs(runs[state] and first_signals(g, runs, state, graph.before) or {}) do
+                    if not met[1].chain then fault("normal signal %s before a crossing", at(met[1])) end
+                end
+                for _, met in ipairs(runs[state] and first_signals(g, runs, state, graph.after) or {}) do
+                    for _, other in ipairs(not met[1].chain and graph.after(g, met[3]) or {}) do
+                        for _, next_one in ipairs(runs[other] ~= false and first_signals(g, runs, other, graph.after) or {}) do
+                            local far = next_one[2] + g.pieces[(graph.parts(other))].length
+                            if far < TRAIN then fault("no train fits after %s", at(met[1])) end
+                        end
+                    end
+                end
+            end
+        end
+        local again = solve(g, tracks)
+        for _, s in ipairs(again.signals) do
+            local there = g.signals[graph.key(s.spot)]
+            if not there or there.chain ~= s.chain then fault("again: %s changes", at(s.spot)) end
+        end
+        for _, s in ipairs(again.removals) do fault("again: %s goes", at(s.spot)) end
+        check("random track " .. case, table.concat(faults, "; "), "")
+    else
+        cases = cases + 1
+    end
+end
+if not helpers.sharded then check("random track crosses", crossed > 500 and made > 1000 and removed > 50, true) end
+
+print(string.format("%d/%d checks passed", cases - failures, cases))
+os.exit(failures == 0 and 0 or 1)

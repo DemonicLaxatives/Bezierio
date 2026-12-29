@@ -1,0 +1,291 @@
+--- Track as a graph: planned pieces and the ones already there (existing_track.lua),
+--- joined at their ends, with the signals standing beside them. What crosses what and
+--- where signals fit comes from the game (rail_data.lua). Plain data.
+---
+--- A state is a piece and the side it's left by: a train going through it that way.
+--- The joint a state leads to is that end of the piece. It faces the way the train
+--- goes, and the signal for the train there is the one for the joint.
+local data = require("scripts.build.rail_data")
+local existing_track = require("scripts.build.existing_track")
+
+local lib = {}
+
+--- @class GraphEnd: TrackEnd
+--- @field up boolean|nil  # on elevated track
+
+--- @class GraphPiece
+--- @field name string       # its ground rail's name (rail-ramp for ramps)
+--- @field direction integer
+--- @field x number
+--- @field y number
+--- @field up boolean|nil    # elevated (a ramp isn't)
+--- @field ends GraphEnd[]   # both, facing out of it (a ramp: its foot, then its top)
+--- @field length number
+--- @field track integer|nil # the planned track it's part of
+--- @field forward integer|nil  # ... and the side it's left by going along that
+--- @field crosses integer[]|nil  # the pieces crossing it, once asked for
+
+--- @class GraphSignal
+--- @field x number
+--- @field y number
+--- @field direction integer
+--- @field up boolean|nil
+--- @field chain boolean
+--- @field wired boolean  # has circuit wires
+
+--- @class RailGraph
+--- @field world TrackWorld|nil     # where to read existing track from (nil: there's none)
+--- @field pieces GraphPiece[]
+--- @field by_key table<string, integer>
+--- @field by_end table<integer, integer[]>  # end key -> states leaving by it (see `state`)
+--- @field near table<integer, integer[]>    # bucket -> pieces
+--- @field signals table<integer, GraphSignal>  # spot key -> the signal there
+--- @field signal_tiles table<integer, true>
+--- @field legacy {x: number, y: number}[]  # rails from before 2.0: nothing is known about them
+
+--- Bucket size (tiles) for finding pieces near each other.
+local BUCKET = 16
+
+--- A number for a place, facing and level (coordinates within the map's million tiles;
+--- halves count).
+local function pack(x, y, direction, up)
+    return (((x * 2 + 2097152) * 4194304 + y * 2 + 2097152) * 16 + direction) * 2 + (up and 1 or 0)
+end
+
+--- @param at GraphEnd|GraphSignal
+--- @return integer
+function lib.key(at) return pack(at.x, at.y, at.direction, at.up) end
+
+local function tile_key(x, y, up) return pack(math.floor(x), math.floor(y), 0, up) end
+
+local function bucket(x, y) return math.floor(x / BUCKET) * 1048576 + math.floor(y / BUCKET) end
+
+--- Each piece's ends, relative to its position, by name and direction.
+--- @type table<string, GraphEnd[]>
+local shapes = {}
+local function add_shape(d, ext, ramp)
+    shapes[ext.name .. "/" .. ext.direction] = shapes[ext.name .. "/" .. ext.direction] or {
+        { x = -ext.x, y = -ext.y, direction = (d + 8) % 16 },
+        { x = ext.goal.x - ext.x, y = ext.goal.y - ext.y, direction = ext.goal.direction, up = ramp or nil },
+    }
+end
+for d = 0, 15 do
+    for _, entry in pairs(data.ends[d]) do
+        for _, ext in ipairs(entry.extensions) do add_shape(d, ext) end
+    end
+    if data.ramps and data.ramps.up[d] then add_shape(d, data.ramps.up[d], true) end
+end
+
+--- Where a piece of each kind crosses one of another: overlaps[a][b][packed offset].
+--- @type table<string, table<string, table<integer, true>>>
+local crossing = {}
+for a, others in pairs(data.overlaps) do
+    crossing[a] = {}
+    for b, list in pairs(others) do
+        local set = {}
+        for _, offset in ipairs(list) do set[offset] = true end
+        crossing[a][b] = set
+    end
+end
+
+--- @param world TrackWorld|nil
+--- @return RailGraph
+function lib.new(world)
+    return { world = world, pieces = {}, by_key = {}, by_end = {}, near = {}, signals = {}, signal_tiles = {}, legacy = {} }
+end
+
+--- A state as a number: piece `id`, left by side 1 or 2.
+--- @param id integer
+--- @param side integer
+--- @return integer
+function lib.state(id, side) return id * 2 + side - 1 end
+
+--- @param state integer
+--- @return integer id, integer side
+function lib.parts(state) return math.floor(state / 2), state % 2 + 1 end
+
+--- The same piece, the other way.
+--- @param state integer
+--- @return integer
+function lib.back(state) return state % 2 == 0 and state + 1 or state - 1 end
+
+--- Add a piece; one already there (the same ends) stays as it is.
+--- @param g RailGraph
+--- @param name string  # its ground rail's name
+--- @param direction integer
+--- @param x number
+--- @param y number
+--- @param up boolean|nil
+--- @return integer|nil id  # nil: not a piece the game's rail planner lays
+function lib.add(g, name, direction, x, y, up)
+    local key = name .. "/" .. direction
+    if not shapes[key] then
+        direction = (direction + 8) % 16 -- (half a turn round, it's the same piece)
+        key = name .. "/" .. direction
+    end
+    local shape = shapes[key]
+    if not shape then return nil end
+    local ends = {}
+    for i, e in ipairs(shape) do
+        ends[i] = { x = x + e.x, y = y + e.y, direction = e.direction, up = up or e.up or nil }
+    end
+    local a, b = lib.key(ends[1]), lib.key(ends[2])
+    local id_key = string.format("%.0f %.0f", math.min(a, b), math.max(a, b))
+    local id = g.by_key[id_key]
+    if id then return id end
+    id = #g.pieces + 1
+    g.pieces[id] = { name = name, direction = direction, x = x, y = y, up = up or nil, ends = ends,
+        length = math.sqrt((ends[1].x - ends[2].x) ^ 2 + (ends[1].y - ends[2].y) ^ 2) }
+    g.by_key[id_key] = id
+    for side, k in ipairs({ a, b }) do
+        g.by_end[k] = g.by_end[k] or {}
+        table.insert(g.by_end[k], lib.state(id, side))
+    end
+    local at = bucket(x, y)
+    g.near[at] = g.near[at] or {}
+    table.insert(g.near[at], id)
+    return id
+end
+
+--- @param g RailGraph
+--- @param signal GraphSignal
+function lib.add_signal(g, signal)
+    g.signals[lib.key(signal)] = signal
+    g.signal_tiles[tile_key(signal.x, signal.y, signal.up)] = true
+end
+
+--- Know the existing track around a place.
+--- @param g RailGraph
+--- @param x number
+--- @param y number
+--- @return number used  # work units
+function lib.load(g, x, y)
+    local read = existing_track.read(g.world, x, y)
+    if not read then return 0 end
+    for _, rail in ipairs(read.rails) do lib.add(g, rail.name, rail.direction, rail.x, rail.y, rail.up) end
+    for _, signal in ipairs(read.signals) do lib.add_signal(g, signal) end
+    for _, at in ipairs(read.legacy) do g.legacy[#g.legacy + 1] = at end
+    return existing_track.COST + #read.rails
+end
+
+--- The joint a state leads to.
+--- @param g RailGraph
+--- @param state integer
+--- @return GraphEnd
+function lib.joint(g, state)
+    local id, side = lib.parts(state)
+    return g.pieces[id].ends[side]
+end
+
+--- The joint the other way.
+--- @param e GraphEnd
+--- @return GraphEnd
+function lib.turned(e) return { x = e.x, y = e.y, direction = (e.direction + 8) % 16, up = e.up } end
+
+--- Where a train goes from a state: the states after it, one per way at a switch.
+--- @param g RailGraph
+--- @param state integer
+--- @return integer[]
+function lib.after(g, state)
+    local e = lib.joint(g, state)
+    lib.load(g, e.x, e.y)
+    local out = {}
+    for _, other in ipairs(g.by_end[lib.key(lib.turned(e))] or {}) do out[#out + 1] = lib.back(other) end
+    return out
+end
+
+--- Where a train comes from.
+--- @param g RailGraph
+--- @param state integer
+--- @return integer[]
+function lib.before(g, state)
+    local out = lib.after(g, lib.back(state))
+    for i, other in ipairs(out) do out[i] = lib.back(other) end
+    return out
+end
+
+--- The pieces that cross a piece, or go off from the same end (a switch).
+--- @param g RailGraph
+--- @param id integer
+--- @return integer[]
+function lib.crossings(g, id)
+    local piece = g.pieces[id]
+    if piece.crosses then return piece.crosses end
+    lib.load(g, piece.x, piece.y)
+    local out, key = {}, piece.name .. "/" .. piece.direction
+    for bx = -1, 1 do
+        for by = -1, 1 do
+            for _, other_id in ipairs(g.near[bucket(piece.x + bx * BUCKET, piece.y + by * BUCKET)] or {}) do
+                local other = g.pieces[other_id]
+                if other_id ~= id and (other.up or false) == (piece.up or false) then
+                    local other_key = other.name .. "/" .. other.direction
+                    local dx, dy = other.x - piece.x, other.y - piece.y
+                    local set = crossing[key][other_key]
+                    if not (set and set[(dx + 32) * 64 + dy + 32]) then
+                        set = crossing[other_key][key]
+                        dx, dy = -dx, -dy
+                    end
+                    if set and set[(dx + 32) * 64 + dy + 32] then out[#out + 1] = other_id end
+                end
+            end
+        end
+    end
+    table.sort(out)
+    piece.crosses = out
+    return out
+end
+
+--- Where the signal for a train at a joint goes.
+--- @param e GraphEnd
+--- @return GraphSignal
+function lib.spot(e)
+    local _, entry = next(data.ends[e.direction])
+    local loc = entry.signals.out_signal_location
+    return { x = e.x + loc.x, y = e.y + loc.y, direction = loc.direction, up = e.up, chain = false, wired = false }
+end
+
+--- The signal for a train at a joint, if there is one already.
+--- @param g RailGraph
+--- @param e GraphEnd
+--- @return GraphSignal|nil
+function lib.signal(g, e)
+    local _, entry = next(data.ends[e.direction])
+    -- (some joints have two places for it: signals are put in the first, a player's may be in the other)
+    for _, loc in ipairs({ entry.signals.out_signal_location, entry.signals.alternative_out_signal_location }) do
+        local found = g.signals[pack(e.x + loc.x, e.y + loc.y, loc.direction, e.up)]
+        if found then return found end
+    end
+    return nil
+end
+
+--- Whether track leaves room for a signal at a joint. Its own pieces always do, but the
+--- game takes no signal at either end of a ramp.
+--- @param g RailGraph
+--- @param e GraphEnd
+--- @return boolean
+function lib.room(g, e)
+    local spot = lib.spot(e)
+    lib.load(g, spot.x, spot.y)
+    if g.signal_tiles[tile_key(spot.x, spot.y, spot.up)] then return false end
+    local tx, ty = math.floor(spot.x), math.floor(spot.y)
+    for bx = -1, 1 do
+        for by = -1, 1 do
+            for _, id in ipairs(g.near[bucket(spot.x + bx * BUCKET, spot.y + by * BUCKET)] or {}) do
+                local piece, own = g.pieces[id], false
+                for _, other in ipairs(piece.ends) do
+                    if other.x == e.x and other.y == e.y and (other.up or false) == (e.up or false) then own = true end
+                end
+                if own then
+                    if piece.name == "rail-ramp" then return false end
+                elseif (piece.up or false) == (e.up or false) and math.abs(piece.x - tx) < 12 and math.abs(piece.y - ty) < 12 then
+                    for _, c in ipairs(data.signal_blocks[piece.name .. "/" .. piece.direction]) do
+                        if piece.x + c[1] == tx and piece.y + c[2] == ty then return false end
+                    end
+                end
+            end
+        end
+    end
+    return true
+end
+
+return lib
