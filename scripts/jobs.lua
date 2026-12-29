@@ -27,7 +27,7 @@
 --- a drawing is planned again but not redrawn: the plan comes out the same, so its
 --- drawing progress still fits.
 ---
---- Rail layers with signalled crossings make a plan depend on the track on the map
+--- Rail layers that connect or signal crossings make a plan depend on the track on the map
 --- (build/existing_track.lua). Such a plan isn't moved along near other track, and is
 --- made again, once, when that track changed before a build; a drawing selected
 --- again is redrawn if it changed.
@@ -434,9 +434,9 @@ local TRACK_NEAR = 48
 --- @param by Vector
 --- @return boolean
 local function near_track(player, d, by)
-    local signalled = false
-    for _, layer in pairs(d.preset.layers) do signalled = signalled or planner.signals_crossings(layer) end
-    if not signalled then return false end
+    local reads = false
+    for _, layer in pairs(d.preset.layers) do reads = reads or planner.reads_track(layer) end
+    if not reads then return false end
     local job = d.work.plan
     local read = job and job.plan.track_read
     if read and read.found then return true end

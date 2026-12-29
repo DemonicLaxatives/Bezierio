@@ -1,11 +1,13 @@
 --- Planner: the rails stage, rail track fitted along rail layers' bands
---- (build/rails.lua), with supports and gates; and the signals stage, signals along it
+--- (build/rails.lua), with supports and gates; the connect stage, turns to and from the
+--- track that's there (build/connections.lua); and the signals stage, signals along it all
 --- and where it crosses other track (build/crossings.lua).
 local vect = require("scripts.vector_math")
 local registry = require("scripts.layers.registry")
 local rails = require("scripts.build.rails")
 local rail_graph = require("scripts.build.rail_graph")
 local crossings = require("scripts.build.crossings")
+local connections = require("scripts.build.connections")
 local existing_track = require("scripts.build.existing_track")
 local C = require("scripts.build.plan.common")
 local cell_key, count_extra = C.cell_key, C.count_extra
@@ -26,11 +28,16 @@ lib.TRAIN = 6
 --- @field pieces RailPiece[]
 --- @field closed boolean|nil  # its end joins its start
 --- @field ids integer[]|nil   # its pieces in the graph
+--- @field travel integer|nil  # its own direction of travel (nil: the layer's)
+--- @field turn true|nil       # a turn to or from track that's there
+--- @field shared table<integer, true>|nil  # its pieces that an earlier track has too
 
---- @class SignalWork  # the signals stage
+--- @class SignalWork  # the connect and signals stages
 --- @field graph RailGraph
 --- @field track integer       # adding the pieces to the graph: the next track
 --- @field piece integer       # ... and its next piece
+--- @field connections ConnectionsJob|nil
+--- @field turned true|nil      # the turns are among the tracks
 --- @field crossings CrossingsJob|nil
 --- @field foreign PlannedEntity[]  # signals beside track that isn't planned
 
@@ -41,6 +48,18 @@ function lib.signals_crossings(layer)
     return layer.signal_crossings ~= false and layer.signal_name ~= nil and layer.chain_signal_name ~= nil
         and registry.type_of(layer).placement == "rail"
 end
+
+--- Whether a layer's track gets turns to and from the track that's there.
+--- @param layer Layer
+--- @return boolean
+function lib.connects(layer)
+    return layer.connect_track == true and registry.type_of(layer).placement == "rail"
+end
+
+--- Whether a layer's plan depends on the track that's there.
+--- @param layer Layer
+--- @return boolean
+function lib.reads_track(layer) return lib.signals_crossings(layer) or lib.connects(layer) end
 
 --- Whether other entities leave room for a signal. (Signals stand beside rails, on
 --- tiles a rail piece clips. Ones on elevated track are up there too: nothing on the
@@ -109,6 +128,7 @@ end
 --- @param job PlannerJob
 --- @param track LaidTrack
 local function space_signals(job, track)
+    if track.turn then return end
     local layer, pieces = track.layer, track.pieces
     local spacing = (layer.signal_spacing or 0) * lib.WAGON
     if spacing <= 0 or not layer.signal_name then return end
@@ -160,27 +180,33 @@ local function space_signals(job, track)
     end
 end
 
---- Lay the fitted track: entities, the tiles they cover, signals (unless they wait for
---- the signals stage), warnings.
+--- Claim the ground under track: only ground-level pieces (and ramps) take it up.
 --- @param job PlannerJob
---- @param band LayerBand
---- @param fit RailFit
-local function lay_track(job, band, fit)
-    local plan, layer = job.plan, band.layer
-    -- Only ground-level pieces (and ramps) take up ground, claimed first so
-    -- supports keep off ramps.
-    for _, piece in ipairs(fit.pieces) do
-        if not fit.elevated or piece.ground_name == "rail-ramp" then
+--- @param track LaidTrack
+local function claim(job, track)
+    for _, piece in ipairs(track.pieces) do
+        if not track.elevated or piece.ground_name == "rail-ramp" then
             for _, c in ipairs(rails.cells(piece.ground_name or piece.name, piece.direction)) do
                 local key = cell_key(math.floor(piece.x + c[1]), math.floor(piece.y + c[2]))
                 job.occupied[key] = job.occupied[key] or "rail"
             end
         end
     end
+end
+
+--- Lay track: entities, the tiles they cover, signals (unless they wait for the signals
+--- stage), warnings.
+--- @param job PlannerJob
+--- @param track LaidTrack
+--- @param fit RailFit|nil  # what was fitted (nil: a turn)
+local function lay_track(job, track, fit)
+    local plan, layer = job.plan, track.layer
+    -- (first, so supports keep off ramps)
+    claim(job, track)
     -- Elevated track stands on supports, built first. Each takes the tiles its
     -- turned collision box covers (wider than the track), where nothing else
     -- may be: another track, a ramp or an earlier support.
-    if fit.elevated and layer.support_name then
+    if track.elevated and layer.support_name then
         local function try(at)
             local cells = rails.support_cells(at.direction)
             for _, c in ipairs(cells) do
@@ -189,7 +215,7 @@ local function lay_track(job, band, fit)
             for _, c in ipairs(cells) do job.occupied[cell_key(at.x + c[1], at.y + c[2])] = true end
             return true
         end
-        local supports, missing = rails.supports(fit, try)
+        local supports, missing = rails.supports(track, try)
         for _, at in ipairs(supports) do
             table.insert(plan.entities, {
                 name = layer.support_name, quality = "normal", position = { x = at.x, y = at.y }, size = 4,
@@ -199,7 +225,8 @@ local function lay_track(job, band, fit)
         end
         for _, at in ipairs(missing) do table.insert(plan.warnings, { x = at.x, y = at.y }) end
     end
-    for _, piece in ipairs(fit.pieces) do
+    for k, piece in ipairs(track.pieces) do
+        if track.turn and track.shared and track.shared[k] then goto continue end -- (laid already)
         table.insert(plan.entities, {
             name = piece.name, quality = layer.quality, position = { x = piece.x, y = piece.y }, size = 2,
             layer = layer.idx, direction = piece.direction,
@@ -212,10 +239,11 @@ local function lay_track(job, band, fit)
         else
             plan.counts[layer.idx] = (plan.counts[layer.idx] or 0) + ((layer.rail_costs or {})[piece.ground_name or piece.name] or 1)
         end
+        ::continue::
     end
     -- (signals at crossings: once all the tracks are laid)
-    local track = { layer = layer, elevated = fit.elevated, pieces = fit.pieces, closed = fit.closed }
-    if job.tracks then table.insert(job.tracks, track) else space_signals(job, track) end
+    if not job.tracks then space_signals(job, track) end
+    if not fit then return end
     for _, off in ipairs(fit.off) do
         if job.follow then C.warn_bend(plan, off) else table.insert(plan.warnings, { x = off.x, y = off.y }) end
     end
@@ -234,7 +262,8 @@ local function stage_rails(job, budget)
         job.rail_queue = {}
         for b, band in ipairs(job.bands) do
             if registry.type_of(band.layer).placement == "rail" then table.insert(job.rail_queue, b) end
-            if lib.signals_crossings(band.layer) then job.tracks = {} end
+            if lib.signals_crossings(band.layer) then job.tracks = job.tracks or {} end
+            if lib.connects(band.layer) and job.world then job.tracks, job.fits = job.tracks or {}, {} end
         end
     end
     while used < budget do
@@ -263,15 +292,94 @@ local function stage_rails(job, budget)
         end
         if job.rail_line then used = used + rails.step(job.rail_fit, job.rail_line, job.closed) end
         if job.rail_fit.done then
-            lay_track(job, band, job.rail_fit)
+            local fit = job.rail_fit
+            local track = { layer = band.layer, elevated = fit.elevated, pieces = fit.pieces, closed = fit.closed }
+            if job.tracks then table.insert(job.tracks, track) end
+            -- (connecting: once the turns are known)
+            if job.fits then table.insert(job.fits, fit) else lay_track(job, track, fit) end
             job.rail_fit, job.rail_line = nil, nil
             job.cursor = job.cursor + 1
         end
     end
     if not job.rail_queue[job.cursor] then
         job.rail_queue = nil
-        job.stage, job.cursor = job.tracks and "signals" or "rasterize", 1
+        job.stage, job.cursor = job.fits and "connect" or job.tracks and "signals" or "rasterize", 1
     end
+    return used
+end
+
+--- Put the tracks' pieces in the graph: a piece at a time.
+--- @param job PlannerJob
+--- @param work SignalWork
+--- @param budget number
+--- @return number used, boolean done
+local function add_tracks(job, work, budget)
+    local tracks, g, used = job.tracks --[[@as LaidTrack[] ]], work.graph, 0
+    while tracks[work.track] and used < budget do
+        local track = tracks[work.track]
+        local piece = track.pieces[work.piece]
+        track.ids = track.ids or {}
+        if piece then
+            local name, up = piece.ground_name or piece.name, track.elevated and piece.ground_name ~= "rail-ramp"
+            local before = g.work
+            rail_graph.load(g, piece.x, piece.y)
+            used = used + 2 + g.work - before
+            local id = rail_graph.add(g, name, piece.direction, piece.x, piece.y, up) --[[@as integer]]
+            local known = g.pieces[id]
+            track.ids[work.piece] = id
+            -- (where tracks share a piece, the first one's)
+            if known.track then
+                track.shared = track.shared or {}
+                track.shared[work.piece] = true
+            else
+                local e = known.ends[1]
+                known.track, known.forward = work.track, (e.x == piece.goal.x and e.y == piece.goal.y) and 1 or 2
+            end
+            work.piece = work.piece + 1
+        else
+            work.track, work.piece = work.track + 1, 1
+        end
+    end
+    return used, tracks[work.track] == nil
+end
+
+--- @param job PlannerJob
+--- @return SignalWork
+local function signal_work(job)
+    job.signal_work = job.signal_work or { graph = rail_graph.new(job.world), track = 1, piece = 1, foreign = {} }
+    return job.signal_work
+end
+
+--- Find the turns to and from the track that's there, then lay it all.
+--- @param job PlannerJob
+--- @param budget number
+local function stage_connect(job, budget)
+    local tracks, work = job.tracks --[[@as LaidTrack[] ]], signal_work(job)
+    local used, added = add_tracks(job, work, budget)
+    if not added then return used end
+    if not work.turned then
+        if not work.connections then
+            local ways = {}
+            for t, track in ipairs(tracks) do
+                ways[t] = { on = lib.connects(track.layer), travel = track.layer.direction_of_travel or 1, ids = track.ids, pieces = track.pieces, closed = track.closed }
+            end
+            work.connections = connections.new(work.graph, ways)
+        end
+        local done, more = connections.step(work.connections, budget - used, function() return true end)
+        used = used + more
+        if not done then return used end
+        for _, turn in ipairs(work.connections.turns) do
+            table.insert(tracks, { layer = tracks[turn.track].layer, elevated = turn.up == true, pieces = turn.pieces, travel = turn.travel, turn = true })
+        end
+        rail_graph.forget_crossings(work.graph)
+        work.turned, work.connections = true, nil
+        return used
+    end
+    -- (all the ground first, so supports keep off the turns)
+    for _, track in ipairs(tracks) do claim(job, track) end
+    for t, track in ipairs(tracks) do lay_track(job, track, job.fits[t]) end
+    job.fits = nil
+    job.stage, job.cursor = "signals", 1
     return used
 end
 
@@ -307,42 +415,16 @@ end
 --- @param job PlannerJob
 --- @param budget number
 local function stage_signals(job, budget)
-    local tracks, used = job.tracks --[[@as LaidTrack[] ]], 0
-    local work = job.signal_work
-    if not work then
-        work = { graph = rail_graph.new(job.world), track = 1, piece = 1, foreign = {} }
-        job.signal_work = work
-    end
+    local tracks, work = job.tracks --[[@as LaidTrack[] ]], signal_work(job)
     local g = work.graph
-    while tracks[work.track] and used < budget do
-        local track = tracks[work.track]
-        local piece = track.pieces[work.piece]
-        track.ids = track.ids or {}
-        if piece then
-            local name, up = piece.ground_name or piece.name, track.elevated and piece.ground_name ~= "rail-ramp"
-            local before = g.work
-            rail_graph.load(g, piece.x, piece.y)
-            used = used + 2 + g.work - before
-            local id = rail_graph.add(g, name, piece.direction, piece.x, piece.y, up) --[[@as integer]]
-            local known = g.pieces[id]
-            track.ids[work.piece] = id
-            -- (where tracks share a piece, the first one's)
-            if not known.track then
-                local e = known.ends[1]
-                known.track, known.forward = work.track, (e.x == piece.goal.x and e.y == piece.goal.y) and 1 or 2
-            end
-            work.piece = work.piece + 1
-        else
-            work.track, work.piece = work.track + 1, 1
-        end
-    end
-    if tracks[work.track] then return used end
+    local used, added = add_tracks(job, work, budget)
+    if not added then return used end
     if not work.crossings then
         local ways = {}
         for t, track in ipairs(tracks) do
             local layer = track.layer
             ways[t] = {
-                layer = layer.idx, on = lib.signals_crossings(layer), travel = layer.direction_of_travel or 1,
+                layer = layer.idx, on = lib.signals_crossings(layer), travel = track.travel or layer.direction_of_travel or 1,
                 train = math.max(layer.signal_spacing or 0, lib.TRAIN) * lib.WAGON,
             }
         end
@@ -369,6 +451,7 @@ local function stage_signals(job, budget)
 end
 
 lib.stage_rails = stage_rails
+lib.stage_connect = stage_connect
 lib.stage_signals = stage_signals
 
 return lib

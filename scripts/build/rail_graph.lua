@@ -120,6 +120,19 @@ function lib.parts(state) return math.floor(state / 2), state % 2 + 1 end
 --- @return integer
 function lib.back(state) return state % 2 == 0 and state + 1 or state - 1 end
 
+--- The state of the piece between two ends, if there is one.
+--- @param g RailGraph
+--- @param from GraphEnd  # where a train comes onto it, facing the way it goes
+--- @param to GraphEnd    # ... and leaves it
+--- @return integer|nil
+function lib.between(g, from, to)
+    local a = lib.key(lib.turned(from))
+    for _, state in ipairs(g.by_end[lib.key(to)] or {}) do
+        if lib.key(lib.joint(g, lib.back(state))) == a then return state end
+    end
+    return nil
+end
+
 --- Add a piece; one already there (the same ends) stays as it is.
 --- @param g RailGraph
 --- @param name string  # its ground rail's name
@@ -140,14 +153,13 @@ function lib.add(g, name, direction, x, y, up)
     for i, e in ipairs(shape) do
         ends[i] = { x = x + e.x, y = y + e.y, direction = e.direction, up = up or e.up or nil }
     end
-    local a, b = lib.key(ends[1]), lib.key(ends[2])
-    for _, state in ipairs(g.by_end[a] or {}) do
-        if lib.key(lib.joint(g, lib.back(state))) == b then return (lib.parts(state)) end
-    end
+    local there = lib.between(g, lib.turned(ends[1]), ends[2])
+    if there then return (lib.parts(there)) end
     local id = #g.pieces + 1
     g.pieces[id] = { name = name, direction = direction, shape = key, x = x, y = y, up = up or nil, ends = ends,
         length = math.sqrt((ends[1].x - ends[2].x) ^ 2 + (ends[1].y - ends[2].y) ^ 2) }
-    for side, k in ipairs({ a, b }) do
+    for side, e in ipairs(ends) do
+        local k = lib.key(e)
         g.by_end[k] = g.by_end[k] or {}
         table.insert(g.by_end[k], lib.state(id, side))
     end
@@ -246,18 +258,23 @@ end
 --- @return GraphEnd
 function lib.turned(e) return { x = e.x, y = e.y, direction = (e.direction + 8) % 16, up = e.up } end
 
---- Where a train goes from a state: the states after it, one per way at a switch.
+--- Where a train goes from a joint, one state per way at a switch.
 --- @param g RailGraph
---- @param state integer
+--- @param e GraphEnd
 --- @return integer[]
-function lib.after(g, state)
-    local e = lib.joint(g, state)
+function lib.onward(g, e)
     g.work = g.work + 2
     lib.load(g, e.x, e.y)
     local out = {}
     for _, other in ipairs(g.by_end[lib.key(lib.turned(e))] or {}) do out[#out + 1] = lib.back(other) end
     return out
 end
+
+--- Where a train goes from a state.
+--- @param g RailGraph
+--- @param state integer
+--- @return integer[]
+function lib.after(g, state) return lib.onward(g, lib.joint(g, state)) end
 
 --- Where a train comes from.
 --- @param g RailGraph
@@ -458,6 +475,20 @@ function lib.room(g, e, spot)
         end
     end
     return true
+end
+
+--- Marks closer than this (tiles) are one.
+local MARK_APART = 10
+
+--- Mark a place on the map, unless there's a mark near it.
+--- @param marks {x: number, y: number}[]
+--- @param x number
+--- @param y number
+function lib.mark(marks, x, y)
+    for _, at in ipairs(marks) do
+        if (at.x - x) ^ 2 + (at.y - y) ^ 2 < MARK_APART ^ 2 then return end
+    end
+    table.insert(marks, { x = x, y = y })
 end
 
 return lib

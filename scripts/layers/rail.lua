@@ -3,7 +3,8 @@ local rails = require("scripts.build.rails")
 
 --- Rails: track fitted to the middle of the band from the game's rail pieces
 --- (build/rails.lua), with signals every so many wagons on the side trains travel
---- (both sides for track used both ways), and signals where it crosses other track.
+--- (both sides for track used both ways), signals where it crosses
+--- other track, and turns to and from the track that's there.
 --- @type LayerType
 return {
     name = "straight-rail",
@@ -25,6 +26,7 @@ return {
             name = "signal_crossings", widget = "checkbox", default = true,
             visible_if = function(layer) return layer.chain_signal_name ~= nil end,
         },
+        { name = "connect_track", widget = "checkbox", default = false },
         -- 0: as close to the curve as rails go; higher: longer straights and
         -- steadier bends, straying further (build/rails.lua, `smoothing`); 2
         -- calms the back and forth of the tightest fit, staying close. A preset that

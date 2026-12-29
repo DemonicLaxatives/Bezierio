@@ -39,7 +39,7 @@ lib.SAMPLE_STEP = C.SAMPLE_STEP
 lib.END_PROBE_STEP = C.END_PROBE_STEP
 lib.COST = C.COST
 lib.WAGON = track.WAGON
-lib.signals_crossings = track.signals_crossings
+lib.reads_track = track.reads_track
 lib.LINK_WINDOW = raster.LINK_WINDOW
 lib.MAX_REROUTES = lines.MAX_REROUTES
 lib.MIN_SCRAP = lines.MIN_SCRAP
@@ -134,7 +134,7 @@ lib.bands = bands.bands
 --- @field hi number
 --- @field under boolean   # underlay tile band: shares its cells with the other bands
 
---- @alias PlannerStage "sample"|"tangents"|"fill"|"normals"|"bands"|"bends"|"guide"|"rails"|"signals"|"rasterize"|"paths"|"joins"|"spaced"|"done"
+--- @alias PlannerStage "sample"|"tangents"|"fill"|"normals"|"bands"|"bends"|"guide"|"rails"|"connect"|"signals"|"rasterize"|"paths"|"joins"|"spaced"|"done"
 
 --- @class SpacedWalk
 --- @field i integer              # next frame
@@ -188,8 +188,9 @@ lib.bands = bands.bands
 --- @field rail_queue integer[]|nil             # rails: bands left to lay track in (plan/track.lua)
 --- @field rail_line RailLine|nil               # rails: the band being fitted
 --- @field rail_fit RailFit|nil
---- @field world TrackWorld|nil                 # signals: where to read existing track (nil: there's none)
---- @field tracks LaidTrack[]|nil               # signals: the tracks laid, when any has its crossings signalled
+--- @field fits RailFit[]|nil                  # connect: the tracks fitted, not laid yet, when any connects
+--- @field world TrackWorld|nil                 # connect, signals: where to read existing track (nil: there's none)
+--- @field tracks LaidTrack[]|nil               # connect, signals: the tracks, when any connects or has its crossings signalled
 --- @field signal_work SignalWork|nil
 --- @field foreign PlannedEntity[]|nil          # signals beside existing track, added to the plan last
 --- @field path_setup {lines: {line: string, cells: PathCell[], belts: boolean}[], li: integer, ci: integer}|nil  # paths: filing the lines' cells (plan/lines.lua)
@@ -213,14 +214,14 @@ lib.bands = bands.bands
 --- @param curve Curve
 --- @param layers table<integer, Layer>
 --- @param follow integer|nil  # follow the rails, with this Smoothing (does nothing without a rail layer)
---- @param surface LuaSurface|nil  # where it will be built, for signalling crossings with the track there
+--- @param surface LuaSurface|nil  # where it will be built, for connecting to the track there and signalling crossings with it
 --- @param force LuaForce|nil      # ... by whom
 --- @return PlannerJob
 function lib.new_job(curve, layers, follow, surface, force)
-    local copy, has_rails, crosses = {}, false, false
+    local copy, has_rails, reads = {}, false, false
     for k, layer in pairs(layers) do
         has_rails = has_rails or registry.type_of(layer).placement == "rail"
-        crosses = crosses or lib.signals_crossings(layer)
+        reads = reads or lib.reads_track(layer)
         local c = {}
         for field, value in pairs(layer) do c[field] = value end
         copy[k] = c
@@ -231,7 +232,7 @@ function lib.new_job(curve, layers, follow, surface, force)
         layers = copy,
         follow = has_rails and follow or nil,
         smoothing = has_rails and follow or nil,
-        world = crosses and surface and force and existing_track.new(surface, force) or nil,
+        world = reads and surface and force and existing_track.new(surface, force) or nil,
         closed = curve_lib.is_closed(curve),
         sampler = sampler,
         points = {},
@@ -271,6 +272,7 @@ local STAGES = {
     bends = bands.stage_bends,
     guide = guide.stage_guide,
     rails = track.stage_rails,
+    connect = track.stage_connect,
     signals = track.stage_signals,
     rasterize = raster.stage_rasterize,
     paths = lines.stage_paths,
@@ -316,7 +318,7 @@ function lib.progress(job)
     local n = math.max(1, #job.frames)
     if stage == "tangents" or stage == "fill" or stage == "normals" or stage == "bands" or stage == "guide" then return 0.05 end
     if stage == "bends" then return 0.05 + 0.05 * job.cursor / n end
-    if stage == "rails" or stage == "signals" then return 0.1 end
+    if stage == "rails" or stage == "connect" or stage == "signals" then return 0.1 end
     if stage == "rasterize" then return 0.1 + 0.7 * job.cursor / n end
     if stage == "paths" or stage == "joins" then return 0.8 end
     local spaced = math.max(1, #job.spaced)

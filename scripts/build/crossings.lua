@@ -15,8 +15,6 @@ local lib = {}
 lib.REACH = 60
 --- A signal up to this far (tiles) before the one at a crossing is needless.
 lib.NEAR = 12
---- Crossings without signals closer than this (tiles) are one mark.
-local MARK_APART = 10
 --- Rails from before 2.0 nearer than this (tiles) to a planned one may cross it.
 local LEGACY_NEAR = 5
 
@@ -84,16 +82,6 @@ function lib.new(g, tracks)
         spots = {}, taken = {}, removed = {}, inside = {}, signals = {}, removals = {}, unsignalled = {} }
 end
 
---- @param job CrossingsJob
---- @param x number
---- @param y number
-local function mark(job, x, y)
-    for _, at in ipairs(job.unsignalled) do
-        if (at.x - x) ^ 2 + (at.y - y) ^ 2 < MARK_APART ^ 2 then return end
-    end
-    table.insert(job.unsignalled, { x = x, y = y })
-end
-
 local function is_foreign(job, state) return job.graph.pieces[(graph.parts(state))].track == nil end
 
 local function tile(spot) return graph.key({ x = math.floor(spot.x), y = math.floor(spot.y), direction = 0, up = spot.up }) end
@@ -153,7 +141,7 @@ local function look(job, one, free)
     local g, seen, stack = job.graph, one.seen, one.stack
     local from, kind, track = one.from, one.kind, one.track
     local step = kind == "entry" and graph.before or graph.after
-    local function give_up() mark(job, g.pieces[(graph.parts(from))].x, g.pieces[(graph.parts(from))].y) end
+    local function give_up() graph.mark(job.unsignalled, g.pieces[(graph.parts(from))].x, g.pieces[(graph.parts(from))].y) end
     local state, depth, far = table.unpack(stack[#stack])
     local others = step(g, state)
     for _, other in ipairs(others) do if not directions.known(job.travel, other) then return end end
@@ -365,7 +353,7 @@ function STAGES.find(job, i)
         end
     end
     if job.tracks[piece.track].on and not piece.up then
-        if graph.legacy_near(g, piece.x, piece.y, LEGACY_NEAR) then mark(job, piece.x, piece.y) end
+        if graph.legacy_near(g, piece.x, piece.y, LEGACY_NEAR) then graph.mark(job.unsignalled, piece.x, piece.y) end
     end
 end
 

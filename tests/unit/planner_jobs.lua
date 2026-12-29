@@ -50,6 +50,24 @@ for i = 1, 8 do
 end
 cases = cases + extra / #budgets
 
+-- A rail layer that connects to track on the map.
+local track_helpers = dofile(helpers.repo .. "/tests/unit/track_helpers.lua")
+for i, smoothing in ipairs({ 0, 2 }) do
+    local points, things = helpers.random_points(r), track_helpers.line(1, i == 1)
+    for _, rail in ipairs(track_helpers.line(31)) do things[#things + 1] = rail end
+    cases = cases + 1
+    if helpers.take() then
+        local layers, surface = { [0] = track_helpers.layer({ smoothing = smoothing }) }, track_helpers.surface(things)
+        local expected = helpers.canonical(helpers.plan(points, layers, nil, nil, nil, surface))
+        for _, budget in ipairs(budgets) do
+            if helpers.canonical(helpers.plan(points, layers, budget, nil, nil, surface)) ~= expected then
+                failures = failures + 1
+                print(string.format("FAIL connecting case %d: budget %d gives a different plan", i, budget))
+            end
+        end
+    end
+end
+
 -- A long belt and pipe line is split over many steps, not routed or built in one
 -- (corners are joined a segment, and pieces made a part, at a time: up to about
 -- twice the budget here).

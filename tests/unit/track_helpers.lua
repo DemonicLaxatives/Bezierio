@@ -43,7 +43,7 @@ function lib.signal(g, state, chain, wired)
 end
 
 -- (what existing_track.lua uses of the game's constants)
-defines = { rail_layer = { ground = 0, elevated = 1 } }
+defines = { rail_layer = { ground = 0, elevated = 1 }, build_check_type = { manual_ghost = 0 } }
 
 --- A surface with these on it: {type, x, y, direction}.
 function lib.surface(things)
@@ -56,6 +56,7 @@ function lib.surface(things)
     end
     return {
         valid = true,
+        can_place_entity = function() return true end,
         find_entities_filtered = function(filter)
             local out, a, b = {}, filter.area[1], filter.area[2]
             for _, e in ipairs(list) do
@@ -67,6 +68,27 @@ function lib.surface(things)
             return out
         end,
     }
+end
+
+--- A rail layer that connects, with these fields too.
+function lib.layer(fields)
+    local layer = {
+        idx = 0, type = "straight-rail", name = "rail", quality = "normal", size = 2, offset = 0, priority = 1, direction_of_travel = 1,
+        signal_spacing = 1, signal_name = "rail-signal", signal_item = "rail-signal", chain_signal_name = "rail-chain-signal", chain_signal_item = "rail-chain-signal",
+        connect_track = true,
+    }
+    for k, v in pairs(fields or {}) do layer[k] = v end
+    return layer
+end
+
+--- A straight track from north to south on the map at x, one way (or both).
+function lib.line(x, both)
+    local things = {}
+    for y = -99, 99, 2 do things[#things + 1] = { "straight-rail", x, y } end
+    if not both then
+        for _, y in ipairs({ -60.5, 61.5 }) do things[#things + 1] = { "rail-signal", x - 1.5, y } end
+    end
+    return things
 end
 
 return lib

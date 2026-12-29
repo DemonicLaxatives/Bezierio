@@ -759,7 +759,7 @@ local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) en
 --- stands in its tiles), the next nearer joint is tried, then earlier ones that
 --- still carry the piece, nearest first. A piece nothing can carry has its far
 --- end returned in `missing`.
---- @param fit RailFit
+--- @param fit RailFit|LaidTrack
 --- @param try (fun(at: TrackEnd): boolean)|nil  # place a support at `at` if it fits (default: it always does)
 --- @return TrackEnd[] supports, TrackEnd[] missing
 function lib.supports(fit, try)
