@@ -66,7 +66,8 @@ needs a design of its own first:
   end where the track is cut before it. Rails from before 2.0 aren't connected, nor are
   loops' ends or, without *Other level*, an elevated track's ramp at its end. Turns you deleted come back when that
   drawing is built again. A track that starts at the new one's rail end and joins others
-  within 60 tiles is taken for a turn of an earlier build, and isn't connected to.
+  within 60 tiles is taken for a turn of an earlier build, and isn't connected to. So is a
+  line between two others with one ramp in it and at most 70 tiles on each side of that.
 - Connections between levels need a lot of room: about 95 x 95 tiles for a double line over
   a double line at a right angle, 60 x 80 with shared ramps. Where there's less, turns are
   left out and marked. A train waiting at a shared ramp can hold up the track it came from.

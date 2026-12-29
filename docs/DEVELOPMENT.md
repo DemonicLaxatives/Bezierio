@@ -1011,6 +1011,7 @@ surface, or a layer that connects, the stage doesn't run.
   there.
 - **Left out:** the junctions already there. Track that ends in a switch on both sides and
   turns 45° or more between them is a junction's own turn, not a track to connect to.
+  So is one with a single ramp, up to `BUILT` tiles on each side of it (`branches`).
 - **Ends.** Within `END` (12) tiles of a track, the new one is cut at the last turn (a
   T-junction). A line that ends before a double line reaches the second track up to `END`
   tiles behind the first. Tracks crossed on the pieces cut off, or up to `END` tiles before

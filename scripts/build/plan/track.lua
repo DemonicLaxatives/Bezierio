@@ -210,6 +210,13 @@ local function space_signals(job, track)
     end
 end
 
+--- @param job PlannerJob
+--- @return SignalWork
+local function signal_work(job)
+    job.signal_work = job.signal_work or { graph = rail_graph.new(job.world), track = 1, piece = 1, foreign = {}, below = {} }
+    return job.signal_work
+end
+
 --- Claim the ground under track: only ground-level pieces (and ramps) take it up, and the
 --- supports that are known already.
 --- @param job PlannerJob
@@ -271,7 +278,7 @@ local function lay_track(job, track, fit)
             local laid = track.turn and job.signal_work.stood
             if laid and laid[cell_key(at.x, at.y)] then goto continue end -- (by a turn that shares the ramp)
             if laid then laid[cell_key(at.x, at.y)] = true end
-            for _, c in ipairs(lib.joins(layer) and rails.support_cells(at.direction) or {}) do job.signal_work.below[cell_key(at.x + c[1], at.y + c[2])] = true end
+            for _, c in ipairs(lib.joins(layer) and rails.support_cells(at.direction) or {}) do signal_work(job).below[cell_key(at.x + c[1], at.y + c[2])] = true end
             table.insert(plan.entities, {
                 name = layer.support_name, quality = "normal", position = { x = at.x, y = at.y }, size = 4,
                 layer = layer.idx, direction = at.direction % 8, arrow = false,
@@ -399,13 +406,6 @@ local function add_tracks(job, work, budget)
     return used, tracks[work.track] == nil
 end
 
---- @param job PlannerJob
---- @return SignalWork
-local function signal_work(job)
-    job.signal_work = job.signal_work or { graph = rail_graph.new(job.world), track = 1, piece = 1, foreign = {} }
-    return job.signal_work
-end
-
 --- Cut the fitted tracks at their ends, put the tails on, and add the turns. The graph
 --- gets it all anew (`add_tracks`), so tracks that share pieces are told apart again.
 --- @param job PlannerJob
@@ -499,7 +499,7 @@ local function stage_connect(job, budget)
         return used
     end
     -- (all the ground first, so supports keep off the turns)
-    work.claimed, work.laid, work.standing, work.stood, work.below = work.claimed or 0, work.laid or 0, work.standing or {}, work.stood or {}, work.below or {}
+    work.claimed, work.laid, work.standing, work.stood = work.claimed or 0, work.laid or 0, work.standing or {}, work.stood or {}
     while work.laid < #tracks do
         if used >= budget then return used end
         local ahead = work.claimed < #tracks

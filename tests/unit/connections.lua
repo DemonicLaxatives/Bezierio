@@ -935,6 +935,25 @@ do
     check("... ramps", ramp_faults(g, job), "")
 end
 
+-- A line between two others with ramps in it is track to connect to, unless it's as short as
+-- a turn between levels: one ramp, up to 70 tiles on each side
+for _, t in ipairs({ { 40, "u", "2 0" }, { 30, "us20d", "2 0" }, { 10, "us20d", "1 1" }, { 10, "u", "0 0" }, { 40, "s20", "2 0" } }) do
+    local g, half, middle, want = graph.new(), table.unpack(t)
+    local up = middle == "u" or nil
+    local link, on = lay(g, 1, 0, 8, "l4s" .. half)
+    local at = graph.joint(g, link[4 + half // 2])
+    _, on = lay(g, on.x, on.y, on.direction, middle)
+    _, on = lay(g, on.x, on.y, on.direction, "s" .. half .. "r4", nil, up)
+    local one, other = lay(g, 1, -160, 8, "s160"), lay(g, on.x, on.y - 160, 8, "s160", nil, up)
+    for _, states in ipairs({ one, other }) do
+        signal(g, states[5])
+        signal(g, states[#states - 5])
+    end
+    local x = math.floor(at.x) + (at.x + 1) % 2
+    local job = solve(g, { connecting(g, lay(g, x, math.floor(at.y / 2) * 2 - 100, 8, "s100", 1), {}) })
+    check(string.format("over a line with %s in it, %d tiles before and after: turns, marks", middle, 2 * half), #job.turns .. " " .. #job.unconnected, want)
+end
+
 -- Track that ends as far away as turns would join it: none goes to its last rail end
 for _, d in ipairs({ 4, 6 }) do
     for _, levels in ipairs({ "each", "shared" }) do
@@ -1718,6 +1737,48 @@ do
     local at, n = graph.onward(g, { x = -24, y = 41, direction = 4, up = true })[1], 0
     while at do at, n = graph.after(g, at)[1], n + 1 end
     check("... one track in the graph", n, 17)
+end
+
+-- Without a map (exports): elevated track that connects is planned as on an empty one, also
+-- where it crosses itself
+for _, points in ipairs({
+    { { x = -80, y = 1 }, { x = 80, y = 1 } },
+    { { x = -100, y = 1 }, { x = 60, y = 1 }, { x = 100, y = -50 }, { x = 40, y = -90 }, { x = 1, y = -40 }, { x = 1, y = 100 } },
+}) do
+    local function plan_with(fields, surface)
+        local layer = track_helpers.layer({ connect_track = false, elevated = true, ramps = false, can_elevate = true, support_name = "rail-support",
+            support_item = "rail-support", ramp_item = "rail-ramp" })
+        for k, v in pairs(fields) do layer[k] = v end
+        return helpers.plan(points, { [0] = layer }, nil, nil, nil, surface)
+    end
+    for _, fields in ipairs({ { connect_track = true }, { connect_levels = "each" }, { connect_levels = "shared" } }) do
+        local fine, plan = pcall(plan_with, fields)
+        check(#points .. " points without a map, " .. next(fields), fine and #plan.entities or plan, #plan_with(fields, track_helpers.surface({})).entities)
+    end
+end
+
+-- Connected on both levels: the supports of turns up there get their room before any ramp
+do
+    local warned = 0
+    for dx = 6, 60, 6 do
+        for phase = 0, 18, 6 do
+            if helpers.take() then
+                local things = track_helpers.line(1, true)
+                for _, s in ipairs(track_helpers.line(1 + dx, true)) do
+                    s[1] = "elevated-" .. s[1]
+                    things[#things + 1] = s
+                end
+                for y = -90 + phase, 90, 20 do things[#things + 1] = { "rail-support", 1 + dx, y, 0 } end
+                for _, levels in ipairs({ "each", "shared" }) do
+                    local plan = helpers.plan({ { x = -120, y = 1 }, { x = 160, y = 1 } }, { [0] = track_helpers.layer({ elevated = true, ramps = false, can_elevate = true,
+                        support_name = "rail-support", support_item = "rail-support", ramp_item = "rail-ramp", connect_levels = levels }) },
+                        nil, nil, nil, track_helpers.surface(things))
+                    warned = warned + #plan.warnings
+                end
+            end
+        end
+    end
+    check("on both levels: warnings of track that nothing carries", warned, 0)
 end
 
 -- Over track on the ground, up on elevated track: a ramp for each turn

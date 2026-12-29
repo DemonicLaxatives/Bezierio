@@ -281,33 +281,37 @@ local function followed(job, from)
     return out
 end
 
---- Whether track that's there goes off from other track on from a state, and whether it
---- does so past a ramp. (Into planned track: that's other track too.)
+--- How far it is on from a state along track that's there to where that goes off from other
+--- track, and to a ramp past which it does. (Into planned track: that's other track too.
+--- A turn is up to BUILT tiles on each side of its one ramp.)
 --- @param job ConnectionsJob
 --- @param from integer
---- @return boolean branch, boolean past_ramp
+--- @return number branch, number ramp  # (math.huge: there's none)
 local function branches(job, from)
-    local g, seen, stack, branch, past = job.graph, {}, { { from, 0, false } }, false, false
-    while stack[1] and not past do
-        local state, far, ramp = table.unpack(table.remove(stack))
-        local states = far < (ramp and lib.RAMP_ROUTE or BUILT) and after(job, state) or {}
+    local g, seen, stack, branch, ramp = job.graph, {}, { { from, 0 } }, math.huge, math.huge
+    while stack[1] do
+        local state, far, over = table.unpack(table.remove(stack))
+        local states = far < BUILT and after(job, state) or {}
         local best = straightest(g, states)
         for _, on in ipairs(states) do
             local id = graph.parts(on)
-            if math.abs(bend(g, on)) == math.abs(bend(g, best)) and not seen[on] then
+            local up = is_ramp(g, id)
+            if math.abs(bend(g, on)) == math.abs(bend(g, best)) and not seen[on] and not (over and up) then
                 seen[on] = true
-                if g.pieces[id].track or straightest(g, before(job, on)) ~= state then branch, past = true, past or ramp end
-                if not g.pieces[id].track then stack[#stack + 1] = { on, far + g.pieces[id].length, ramp or is_ramp(g, id) } end
+                if g.pieces[id].track or straightest(g, before(job, on)) ~= state then
+                    if over then ramp = math.min(ramp, over) else branch = math.min(branch, far) end
+                end
+                if not g.pieces[id].track then stack[#stack + 1] = { on, up and 0 or far + g.pieces[id].length, up and far or over } end
             end
         end
     end
-    return branch, past
+    return branch, ramp
 end
 
 --- Whether a piece that's there belongs to a turn of a junction, not to a track to connect
 --- to: followed for LEG tiles each way, it goes off from other track both ways and turns 45
---- degrees or more in all. Or it goes off both ways with a ramp in between. Or it runs into
---- planned track: it's joined already.
+--- degrees or more in all. Or it goes off both ways with one ramp in between, near enough.
+--- Or it runs into planned track: it's joined already.
 --- @param job ConnectionsJob
 --- @param id integer
 --- @return boolean
@@ -322,11 +326,9 @@ local function skipped(job, id)
             end
         end
         if not turn then
-            local one_way, over = branches(job, graph.state(id, 1))
-            if one_way then
-                local other_way, back_over = branches(job, graph.state(id, 2))
-                turn = other_way and (over or back_over)
-            end
+            local branch, ramp = branches(job, graph.state(id, 1))
+            local back_branch, back_ramp = branches(job, graph.state(id, 2))
+            turn = math.min(branch + back_ramp, ramp + back_branch) + job.graph.pieces[id].length <= BUILT
         end
         job.skips[id] = turn
     end
@@ -998,8 +1000,9 @@ local function make_turns(job, now, fits, stand, budget)
     if found then
         now.made = now.made + 1
         local supports
-        if now.other then
-            local up = wish.from[1].up
+        local up = wish.from[1].up
+        -- (up there with ramps to come: before they take the room)
+        if now.other or up and job.tracks[now.track].levels then
             supports = carry(job, raised(found.pieces), up and wish.from or wish.to, up and found.from or found.to, {}, now.track, stand)
         end
         table.insert(now.found, { pieces = found.pieces, from = found.from, to = found.to, travel = wish.travel, supports = supports })

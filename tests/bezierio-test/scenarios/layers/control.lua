@@ -309,6 +309,18 @@ step("built-in presets, as players get them", function(player)
   for i = 2, #list do check(list[i].description and #list[i].description > 20, "described: " .. list[i].name) end
   dev("select", P, "preset_select", 3)
   check(el(player, "preset_select").tooltip[2] == list[3].description, "in the drop-down's tooltip")
+  -- (each planned without a map)
+  dev("click", P, "preset_manager_button")
+  dev("click", P, "preset_manager_label_1")
+  dev("click", P, "preset_book_export")
+end, "idle")
+
+step("... in a blueprint book", function(player)
+  local list, folder = controller().presets, controller().preset_nodes[controller().builtin_folder]
+  local book = player.cursor_stack
+  check(book and book.valid_for_read and book.is_blueprint_book, "all of them exported")
+  player.clear_cursor()
+  dev("click", P, "preset_manager_button")
   for _ = 2, #list do
     dev("select", P, "preset_select", 2)
     dev("click", P, "preset_delete")
