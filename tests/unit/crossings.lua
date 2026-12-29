@@ -6,7 +6,8 @@ local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/uni
 local graph = require("scripts.build.rail_graph")
 local crossings = require("scripts.build.crossings")
 local track_helpers = dofile(helpers.repo .. "/tests/unit/track_helpers.lua")
-local lay, signal = track_helpers.lay, track_helpers.signal
+local lay, signal, solve = track_helpers.lay, track_helpers.signal, track_helpers.solve_crossings
+local at, list, places, TRAIN = track_helpers.at, track_helpers.list, track_helpers.places, track_helpers.TRAIN
 
 local cases, failures = 0, 0
 local function check(label, got, want)
@@ -17,33 +18,9 @@ local function check(label, got, want)
     end
 end
 
-local TRAIN = 42
+
 
 local function yes() return true end
-
-local function solve(g, tracks, free, budget)
-    for _, t in ipairs(tracks) do
-        t.layer, t.on, t.travel, t.train = t.layer or 0, t.on ~= false, t.travel or 1, t.train or TRAIN
-    end
-    local job = crossings.new(g, tracks)
-    for _ = 1, 1e6 do if crossings.step(job, budget or math.huge, free or yes) then return job end end
-    error("did not finish")
-end
-
-local function at(s) return string.format("%g,%g/%d%s", s.x, s.y, s.direction, s.up and "^" or "") end
---- The signals as a line of text: C chain, N normal, with their places.
-local function list(signals)
-    local out = {}
-    for _, s in ipairs(signals) do out[#out + 1] = (s.chain and "C" or "N") .. at(s.spot) end
-    table.sort(out)
-    return table.concat(out, " ")
-end
-local function places(removals)
-    local out = {}
-    for _, s in ipairs(removals) do out[#out + 1] = at(s.spot) end
-    table.sort(out)
-    return table.concat(out, " ")
-end
 
 --- Two tracks crossing at (1, 1): the planned one eastwards, one there southwards.
 local function cross(opts)
@@ -367,163 +344,27 @@ end
 
 -- The rules, on random track --------------------------------------------------------
 
---- What stands after a build: what's there, less the removed, with the new ones.
-local function apply(g, job)
-    for _, r in ipairs(job.removals) do g.signals[graph.key(r.spot)] = nil end
-    for _, s in ipairs(job.signals) do
-        local there = g.signals[graph.key(s.spot)]
-        g.signals[graph.key(s.spot)] = { x = s.spot.x, y = s.spot.y, direction = s.spot.direction, up = s.spot.up, chain = s.chain, wired = there and there.wired or false }
-    end
-    local signals = g.signals
-    g.signals, g.signal_tiles = {}, {}
-    for _, s in pairs(signals) do graph.add_signal(g, s) end
-    for _, p in ipairs(g.pieces) do p.crosses = nil end
-end
-
---- Every signal first met from a state, going one way: {signal, distance from the start,
---- the state before it}.
-local function first_signals(g, runs, state, step)
-    local found, seen, stack = {}, { [state] = true }, { { state, 0 } }
-    while stack[1] do
-        local s, far = table.unpack(table.remove(stack))
-        for _, other in ipairs(step(g, s)) do
-            local lead = step == graph.after and s or other
-            local met = graph.signal(g, graph.joint(g, lead))
-            if runs[other] == false then
-                -- (no train goes there)
-            elseif met then
-                found[#found + 1] = { met, far, lead }
-            elseif not seen[other] then
-                seen[other] = true
-                stack[#stack + 1] = { other, far + g.pieces[(graph.parts(other))].length }
-            end
-        end
-    end
-    return found
-end
-
---- What stands in for a removed signal, each once.
-local function spots_of(removal)
-    local out, seen = {}, {}
-    for _, spot in ipairs(removal.instead) do
-        if not seen[spot] then out[#out + 1] = { spot = spot } end
-        seen[spot] = true
-    end
-    return out
-end
-
-local function random_moves(r, n)
-    local out = {}
-    while n > 0 do
-        local k = math.min(n, r.int(1, 8))
-        local move = ({ "s", "s", "l", "r" })[r.int(1, 4)]
-        out[#out + 1] = move .. (move == "s" and k or math.min(k, 4))
-        n = n - k
-    end
-    return table.concat(out)
-end
-
 local r = helpers.rng(20261227)
 local crossed, made, removed, unsettled = 0, 0, 0, 0
 for case = 1, 500 do
     local g = graph.new()
     local tracks = {}
     -- (what's there first: signals of it can be where the planned track goes)
-    for _ = 1, r.int(1, 3) do
-        local one_way, gap = r.int(0, 2) > 0, r.int(3, 25)
-        local states = lay(g, 1 + r.int(-15, 15) * 2, -60, 8, random_moves(r, 60))
-        for i, state in ipairs(states) do
-            if i % gap == 0 and i < #states and graph.place(g, graph.joint(g, state), false, yes) then
-                local wired, chain = r.int(1, 8) == 1, r.int(1, 4) == 1
-                if one_way then
-                    signal(g, state, chain, wired)
-                else
-                    local one, other = graph.place(g, graph.joint(g, state), true, yes)
-                    if one and other then
-                        one.chain, one.wired, other.chain = chain, wired, chain
-                        graph.add_signal(g, one)
-                        graph.add_signal(g, other)
-                    end
-                end
-            end
-        end
-    end
+    track_helpers.random_existing(g, r)
     for t = 1, r.int(1, 2) do
         tracks[t] = { travel = r.int(-1, 1) }
-        lay(g, -60 + r.int(0, 5) * 2, 1 + r.int(-6, 6) * 2, 4, random_moves(r, 60), t)
+        lay(g, -60 + r.int(0, 5) * 2, 1 + r.int(-6, 6) * 2, 4, track_helpers.random_moves(r, 60), t)
     end
     if helpers.take() then
         local faults = {}
         local function fault(what, ...) faults[#faults + 1] = string.format(what, ...) end
         local sliced = solve(helpers.deepcopy(g), helpers.deepcopy(tracks), nil, 1)
-        local before = {}
-        for key in pairs(g.signals) do before[key] = true end
         local job = solve(g, tracks)
         if list(sliced.signals) .. places(sliced.removals) ~= list(job.signals) .. places(job.removals) then fault("not the same in slices") end
         made, removed = made + #job.signals, removed + #job.removals
-        for _, s in ipairs(job.signals) do
-            local there = g.signals[graph.key(s.spot)]
-            if there and there.chain and not s.chain then fault("chain signal %s made normal", at(s.spot)) end
-        end
-        for _, s in ipairs(job.removals) do
-            if s.spot.wired then fault("wired %s removed", at(s.spot)) end
-            -- (both of a pair wait for the same new ones)
-            local twin = graph.twin(g, s.spot)
-            for _, other in ipairs(job.removals) do
-                if other.spot == twin and places(spots_of(s)) ~= places(spots_of(other)) then fault("%s and its twin removed for different ones", at(s.spot)) end
-            end
-        end
-        local runs = job.runs
-        apply(g, job)
-        for _, c in ipairs(job.chosen) do
-            local id, side = graph.parts(c.state)
-            -- (one there before, with no room beside it, has none)
-            if c.paired and not c.dropped and not graph.signal(g, graph.turned(c.at)) and runs[graph.state(id, 3 - side)]
-                and #job.unsignalled == 0 and not before[graph.key(job.spots[graph.key(c.at)])] then
-                fault("half a pair at %s", at(job.spots[graph.key(c.at)]))
-            end
-        end
-        for i, p in ipairs(g.pieces) do
-            for _, under in ipairs(p.track and graph.under(g, i) or {}) do
-                if not under.wired and not (graph.twin(g, under) or {}).wired then fault("%s stands in the way", at(under)) end
-            end
-        end
-        for _, id in ipairs(#job.unsignalled == 0 and job.list or {}) do
-            crossed = crossed + 1
-            for side = 1, 2 do
-                local state = graph.state(id, side)
-                for _, met in ipairs(runs[state] and first_signals(g, runs, state, graph.before) or {}) do
-                    if not met[1].chain then fault("normal signal %s before a crossing", at(met[1])) end
-                end
-                for _, met in ipairs(runs[state] and first_signals(g, runs, state, graph.after) or {}) do
-                    for _, other in ipairs(not met[1].chain and graph.after(g, met[3]) or {}) do
-                        for _, next_one in ipairs(runs[other] ~= false and first_signals(g, runs, other, graph.after) or {}) do
-                            local far = next_one[2] + g.pieces[(graph.parts(other))].length
-                            if far < TRAIN then fault("no train fits after %s", at(met[1])) end
-                        end
-                    end
-                end
-            end
-        end
-        local again = solve(g, tracks)
-        -- (a signal that goes last, once its stand-ins are up, can leave a better place
-        -- free for the next build: not checked either)
-        local freed, better, changes = {}, false, {}
-        for _, s in ipairs(job.removals) do freed[math.floor(s.spot.x) .. "," .. math.floor(s.spot.y)] = true end
-        for _, s in ipairs(again.signals) do
-            local there = g.signals[graph.key(s.spot)]
-            if not there or there.chain ~= s.chain then
-                changes[#changes + 1] = at(s.spot)
-                if freed[math.floor(s.spot.x) .. "," .. math.floor(s.spot.y)] then better = true end
-            end
-        end
-        for _, s in ipairs(again.removals) do changes[#changes + 1] = at(s.spot) .. " goes" end
-        -- (nor where tracks that join have signals that contradict, till the new ones
-        -- settle which way trains go)
-        local settled = false
-        for state, way in pairs(again.runs) do if runs[state] ~= nil and runs[state] ~= way then settled = true end end
-        if settled then unsettled = unsettled + 1 end
-        if changes[1] and not better and not settled then fault("again: %s", table.concat(changes, ", ")) end
+        local counts
+        faults[#faults + 1], counts = track_helpers.check_rules(g, job, tracks)
+        crossed, unsettled = crossed + counts.crossed, unsettled + counts.unsettled
         check("random track " .. case, table.concat(faults, "; "), "")
     else
         cases = cases + 1

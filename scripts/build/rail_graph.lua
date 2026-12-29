@@ -133,15 +133,14 @@ function lib.between(g, from, to)
     return nil
 end
 
---- Add a piece; one already there (the same ends) stays as it is.
---- @param g RailGraph
+--- A piece, not in any graph yet.
 --- @param name string  # its ground rail's name
 --- @param direction integer
 --- @param x number
 --- @param y number
 --- @param up boolean|nil
---- @return integer|nil id  # nil: not a piece the game's rail planner lays
-function lib.add(g, name, direction, x, y, up)
+--- @return GraphPiece|nil  # nil: not one the game's rail planner lays
+function lib.piece(name, direction, x, y, up)
     local key = name .. "/" .. direction
     if not shapes[key] then
         direction = (direction + 8) % 16 -- (half a turn round, it's the same piece)
@@ -153,11 +152,26 @@ function lib.add(g, name, direction, x, y, up)
     for i, e in ipairs(shape) do
         ends[i] = { x = x + e.x, y = y + e.y, direction = e.direction, up = up or e.up or nil }
     end
+    return { name = name, direction = direction, shape = key, x = x, y = y, up = up or nil, ends = ends,
+        length = math.sqrt((ends[1].x - ends[2].x) ^ 2 + (ends[1].y - ends[2].y) ^ 2) }
+end
+
+--- Add a piece; one already there (the same ends) stays as it is.
+--- @param g RailGraph
+--- @param name string  # its ground rail's name
+--- @param direction integer
+--- @param x number
+--- @param y number
+--- @param up boolean|nil
+--- @return integer|nil id  # nil: not a piece the game's rail planner lays
+function lib.add(g, name, direction, x, y, up)
+    local piece = lib.piece(name, direction, x, y, up)
+    if not piece then return nil end
+    local ends = piece.ends
     local there = lib.between(g, lib.turned(ends[1]), ends[2])
     if there then return (lib.parts(there)) end
     local id = #g.pieces + 1
-    g.pieces[id] = { name = name, direction = direction, shape = key, x = x, y = y, up = up or nil, ends = ends,
-        length = math.sqrt((ends[1].x - ends[2].x) ^ 2 + (ends[1].y - ends[2].y) ^ 2) }
+    g.pieces[id] = piece
     for side, e in ipairs(ends) do
         local k = lib.key(e)
         g.by_end[k] = g.by_end[k] or {}
@@ -286,13 +300,12 @@ function lib.before(g, state)
     return out
 end
 
---- The pieces that cross a piece, or go off from the same end (a switch).
+--- The pieces that cross one, in the graph or not.
 --- @param g RailGraph
---- @param id integer
+--- @param piece GraphPiece
+--- @param id integer|nil  # its own
 --- @return integer[]
-function lib.crossings(g, id)
-    local piece = g.pieces[id]
-    if piece.crosses then return piece.crosses end
+function lib.crossed_by(g, piece, id)
     g.work = g.work + 10
     lib.load(g, piece.x, piece.y)
     local out = {}
@@ -315,7 +328,38 @@ function lib.crossings(g, id)
         end
     end
     table.sort(out)
-    piece.crosses = out
+    return out
+end
+
+--- The pieces that cross a piece, or go off from the same end (a switch).
+--- @param g RailGraph
+--- @param id integer
+--- @return integer[]
+function lib.crossings(g, id)
+    local piece = g.pieces[id]
+    piece.crosses = piece.crosses or lib.crossed_by(g, piece, id)
+    return piece.crosses
+end
+
+--- The states whose joint is near a place (at most a bucket away), on the same level.
+--- @param g RailGraph
+--- @param at GraphEnd
+--- @param reach number
+--- @return integer[]
+function lib.joints_near(g, at, reach)
+    lib.load(g, at.x, at.y)
+    local out = {}
+    for bx = -1, 1 do
+        for by = -1, 1 do
+            local near = g.near[bucket(at.x + bx * BUCKET, at.y + by * BUCKET)] or {}
+            g.work = g.work + #near * NEAR_COST
+            for _, id in ipairs(near) do
+                for side, e in ipairs(g.pieces[id].ends) do
+                    if (e.x - at.x) ^ 2 + (e.y - at.y) ^ 2 <= reach ^ 2 and (e.up or false) == (at.up or false) then out[#out + 1] = lib.state(id, side) end
+                end
+            end
+        end
+    end
     return out
 end
 

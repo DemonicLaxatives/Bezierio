@@ -350,6 +350,45 @@ local function signal_work(job)
     return job.signal_work
 end
 
+--- Cut the fitted tracks at their ends, put the tails on, and add the turns. The graph
+--- gets it all anew (`add_tracks`), so tracks that share pieces are told apart again.
+--- @param job PlannerJob
+--- @param work SignalWork
+local function join_tracks(job, work)
+    local tracks, g, found = job.tracks --[[@as LaidTrack[] ]], work.graph, work.connections --[[@as ConnectionsJob]]
+    for t, track in ipairs(tracks) do
+        local stay, tail = found.cuts[t] or { first = 1, last = #track.pieces }, found.tails[t] or {}
+        local fit, pieces, gone = job.fits[t], {}, {}
+        for _, piece in ipairs(tail.start or {}) do pieces[#pieces + 1] = piece end
+        for k, piece in ipairs(track.pieces) do
+            local id = track.ids[k]
+            g.pieces[id].track, g.pieces[id].forward = nil, nil
+            if k >= stay.first and k <= stay.last then
+                pieces[#pieces + 1] = piece
+            else
+                gone[#gone + 1] = piece.goal
+                if not g.pieces[id].there and not g.pieces[id].gone then rail_graph.remove(g, id) end
+            end
+        end
+        for _, piece in ipairs(tail.stop or {}) do pieces[#pieces + 1] = piece end
+        for i = #fit.off, 1, -1 do
+            for _, goal in ipairs(gone) do
+                if fit.off[i].x == goal.x and fit.off[i].y == goal.y then
+                    table.remove(fit.off, i)
+                    break
+                end
+            end
+        end
+        track.pieces, track.ids, track.shared = pieces, nil, nil
+        fit.pieces = pieces
+    end
+    for _, turn in ipairs(found.turns) do
+        table.insert(tracks, { layer = tracks[turn.track].layer, elevated = turn.up == true, pieces = turn.pieces, travel = turn.travel, turn = true })
+    end
+    rail_graph.forget_crossings(g)
+    work.track, work.piece, work.turned, work.connections = 1, 1, true, nil
+end
+
 --- Find the turns to and from the track that's there, then lay it all.
 --- @param job PlannerJob
 --- @param budget number
@@ -368,11 +407,9 @@ local function stage_connect(job, budget)
         local done, more = connections.step(work.connections, budget - used, function() return true end)
         used = used + more
         if not done then return used end
-        for _, turn in ipairs(work.connections.turns) do
-            table.insert(tracks, { layer = tracks[turn.track].layer, elevated = turn.up == true, pieces = turn.pieces, travel = turn.travel, turn = true })
-        end
-        rail_graph.forget_crossings(work.graph)
-        work.turned, work.connections = true, nil
+        local before = work.graph.work
+        join_tracks(job, work)
+        used = used + work.graph.work - before
         return used
     end
     -- (all the ground first, so supports keep off the turns)

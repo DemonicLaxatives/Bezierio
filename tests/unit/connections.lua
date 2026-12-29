@@ -7,6 +7,7 @@ local track_helpers = dofile(helpers.repo .. "/tests/unit/track_helpers.lua")
 local existing_track = require("scripts.build.existing_track")
 local graph = require("scripts.build.rail_graph")
 local rails = require("scripts.build.rails")
+local data = require("scripts.build.rail_data")
 local turns = require("scripts.build.turns")
 local connections = require("scripts.build.connections")
 local crossings = require("scripts.build.crossings")
@@ -417,6 +418,391 @@ do
     check("... short ones: " .. longest, longest <= 1000, true)
 end
 
+-- Where a track ends ------------------------------------------------------------------
+
+--- A new track eastwards along y = 1 from x1 to x2 (even), and one southwards at x = 1.
+local function ending(x1, x2, one_way)
+    local g = graph.new()
+    local new, old = lay(g, x1, 1, 4, "s" .. (x2 - x1) / 2, 1), through(g, 1, 1, 8, 40)
+    if one_way then signal(g, old[3]) end
+    return g, new, old
+end
+local function cut(job, t)
+    local c = job.cuts[t or 1]
+    return c and c.first .. "-" .. c.last or "none"
+end
+--- Lay what's left of the tracks, and the turns: the graph as the signals stage gets it.
+--- @return table tracks  # for crossings
+local function join(g, job, tracks)
+    local ways = {}
+    local function add(pieces, t, up)
+        for _, p in ipairs(pieces) do
+            local piece = g.pieces[graph.add(g, p.ground_name, p.direction, p.x, p.y, up)]
+            if not piece.track then
+                piece.track, piece.forward = t, piece.ends[1].x == p.goal.x and piece.ends[1].y == p.goal.y and piece.ends[1].direction == p.goal.direction and 1 or 2
+            end
+        end
+    end
+    for _, track in ipairs(tracks) do
+        for _, id in ipairs(track.ids) do
+            g.pieces[id].track = nil
+            if not g.pieces[id].there and not g.pieces[id].gone then graph.remove(g, id) end
+        end
+    end
+    for t, track in ipairs(tracks) do
+        local c, tail, kept = job.cuts[t] or { first = 1, last = #track.ids }, job.tails[t] or {}, {}
+        for k = c.first, c.last do kept[#kept + 1] = track.pieces[k] end
+        for _, pieces in ipairs({ tail.start or {}, kept, tail.stop or {} }) do add(pieces, t) end
+        ways[t] = { travel = track.travel }
+    end
+    for _, turn in ipairs(job.turns) do
+        ways[#ways + 1] = { travel = turn.travel }
+        add(turn.pieces, #ways, turn.up)
+    end
+    graph.forget_crossings(g)
+    return ways
+end
+
+--- What's wrong when the tracks are planned again over what stands after the build: a piece
+--- that isn't there. (Not a turn more that's all there: it may only exist with the others.)
+--- `exactly`: the turns have to be the same too.
+local function changed(g, job, tracks, exactly)
+    local after, new, faults = graph.new(), {}, {}
+    for _, p in ipairs(g.pieces) do
+        if not p.gone then after.pieces[graph.add(after, p.name, p.direction, p.x, p.y, p.up)].there = true end
+    end
+    for _, s in pairs(g.signals) do graph.add_signal(after, s) end
+    for t, track in ipairs(tracks) do
+        new[t] = { on = true, travel = track.travel, closed = track.closed, pieces = track.pieces, ids = {} }
+        for k, p in ipairs(track.pieces) do
+            local id = graph.add(after, p.ground_name, p.direction, p.x, p.y) --[[@as integer]]
+            local piece = after.pieces[id]
+            new[t].ids[k] = id
+            if not piece.track then
+                piece.track, piece.forward = t, piece.ends[1].x == p.goal.x and piece.ends[1].y == p.goal.y and piece.ends[1].direction == p.goal.direction and 1 or 2
+            end
+        end
+    end
+    local second = solve(after, new)
+    --- Pieces the second build would add.
+    local function added(pieces, up)
+        local n = 0
+        for _, p in ipairs(pieces) do
+            local a, b = p.from, p.goal
+            local state = graph.between(after, { x = a.x, y = a.y, direction = a.direction, up = up }, { x = b.x, y = b.y, direction = b.direction, up = up })
+            if not (state and after.pieces[(graph.parts(state))].there) then n = n + 1 end
+        end
+        return n
+    end
+    for t, track in ipairs(tracks) do
+        local c, kept = second.cuts[t] or { first = 1, last = #track.ids }, {}
+        for k = c.first, c.last do kept[#kept + 1] = track.pieces[k] end
+        local n = added(kept)
+        if n > 0 then faults[#faults + 1] = string.format("%d new pieces of track %d (cut %s for %s)", n, t, cut(second, t), cut(job, t)) end
+        for _, tail in pairs(second.tails[t] or {}) do
+            if added(tail) > 0 then faults[#faults + 1] = "a new tail" end
+        end
+    end
+    for i, turn in ipairs(second.turns) do
+        local n = added(turn.pieces, turn.up)
+        if n > 0 then faults[#faults + 1] = string.format("turn %d has %d new pieces", i, n) end
+    end
+    if exactly and text(second) ~= text(job) then faults[#faults + 1] = "other turns" end
+    if #second.unconnected > #job.unconnected then faults[#faults + 1] = #second.unconnected .. " marks for " .. #job.unconnected end
+    return table.concat(faults, "; ")
+end
+local function again(label, g, job, tracks)
+    track_helpers.apply(g, track_helpers.solve_crossings(g, join(g, job, tracks)))
+    check(label .. ", built twice", changed(g, job, tracks, true), "")
+end
+
+-- Across several straight tracks: built twice, nothing is new
+for _, n in ipairs({ 1, 2, 3, 5 }) do
+    for _, gap in ipairs({ 4, 6, 10, 28 }) do
+        for _, d in ipairs({ 8, 6 }) do
+            for travel = 0, 1 do
+                local g = graph.new()
+                for i = 1, n do
+                    local old = through(g, 1 + (i - 1) * gap, 1, i % 2 == 0 and (d + 8) % 16 or d, 40)
+                    if travel == 1 then signal(g, old[3]) end
+                end
+                for _, piece in ipairs(g.pieces) do piece.there = true end
+                local tracks = { connecting(g, lay(g, -100, 1, 4, "s140", 1), { travel = travel }), connecting(g, lay(g, 180, 7, 12, "s140", 2), { travel = travel }) }
+                local label = string.format("%d tracks, %d apart, facing %d, travel %d", n, gap, d, travel)
+                local job = solve(g, tracks)
+                check(label .. ": all turns", #job.unconnected, 0)
+                track_helpers.apply(g, track_helpers.solve_crossings(g, join(g, job, tracks)))
+                check(label .. ", built twice", changed(g, job, tracks), "")
+            end
+        end
+    end
+end
+
+do
+    local g, new, old = ending(-80, -6)
+    local tracks = { connecting(g, new) }
+    local job = solve(g, tracks)
+    check("ends before a track", joins(g, job, { new = new, old = old }), "new>old new>old")
+    -- (90 degrees takes 14 tiles: at x = -13 the nearest rail ends are -14 and -12)
+    local last = job.cuts[1] and g.pieces[tracks[1].ids[job.cuts[1].last]]
+    check("... cut where the last one leaves", last and last.x <= -13 and last.x >= -15, true)
+    local before = text(job)
+    again("ends before a track", g, job, tracks)
+
+    g, new, old = ending(-80, 8)
+    tracks = { connecting(g, new) }
+    job = solve(g, tracks)
+    check("ends past a track", text(job), before)
+    last = job.cuts[1] and g.pieces[tracks[1].ids[job.cuts[1].last]]
+    check("... cut at the same place", last and last.x <= -13 and last.x >= -15, true)
+    again("ends past a track", g, job, tracks)
+
+    g, new, old = ending(8, 80)
+    tracks = { connecting(g, new) }
+    job = solve(g, tracks)
+    check("starts by a track", joins(g, job, { new = new, old = old }), "old>new old>new")
+    check("... cut at the start", job.cuts[1] and job.cuts[1].first > 1 and job.cuts[1].last == #new, true)
+    again("starts by a track", g, job, tracks)
+
+    g, new, old = ending(-80, -6)
+    tracks = { connecting(g, new, { travel = 0 }) }
+    job = solve(g, tracks)
+    check("used both ways", joins(g, job, { new = new, old = old }), "new>old new>old")
+    check("... so are the turns", travels(job), "00")
+    again("used both ways", g, job, tracks)
+
+    g, new, old = ending(-80, -6, true)
+    tracks = { connecting(g, new) }
+    job = solve(g, tracks)
+    check("ends at one-way track", joins(g, job, { new = new, old = old }), "new>old")
+    again("ends at one-way track", g, job, tracks)
+
+    g, new, old = ending(-80, -6, true)
+    job = solve(g, { connecting(g, new, { travel = -1 }) })
+    check("... going back", joins(g, job, { new = new, old = old }), "old>new")
+
+    g, new, old = ending(-80, -14)
+    job = solve(g, { connecting(g, new) })
+    check("ends too far away", #job.turns .. cut(job) .. #job.unconnected, "0none0")
+    g, new, old = ending(-80, 16)
+    job = solve(g, { connecting(g, new) })
+    check("ends well past it: a crossing", joins(g, job, { new = new, old = old }):find("old>new") ~= nil and cut(job), "none")
+
+    g, new, old = ending(-80, -6)
+    job = solve(g, { connecting(g, new) }, function() return false end)
+    check("nothing fits at the end", #job.turns .. cut(job) .. #job.unconnected, "0none1")
+end
+do
+    -- between the tracks of a double line
+    local g = graph.new()
+    local new, south, north = lay(g, -80, 1, 4, "s42", 1), through(g, 1, 1, 8, 40), through(g, 9, 1, 0, 40)
+    signal(g, south[3])
+    signal(g, north[3])
+    local tracks = { connecting(g, new) }
+    local job = solve(g, tracks)
+    check("ends in a double line", joins(g, job, { new = new, south = south, north = north }), "new>north new>south")
+    again("ends in a double line", g, job, tracks)
+end
+do
+    -- a siding: beside a track, joined at both ends
+    local g = graph.new()
+    local new, old = lay(g, -40, 5, 4, "s40", 1), through(g, 1, 1, 4, 80)
+    signal(g, old[3])
+    local tracks = { connecting(g, new) }
+    local job = solve(g, tracks)
+    check("a siding", joins(g, job, { new = new, old = old }), "new>old old>new")
+    local ways = {}
+    for i, turn in ipairs(job.turns) do ways[i] = way(turn.pieces) end
+    table.sort(ways)
+    check("... the short way", table.concat(ways, " "), "lsr rsl")
+    again("a siding", g, job, tracks)
+end
+do
+    -- its last pieces on the other track's own
+    local g = graph.new()
+    local old = through(g, 1, 1, 4, 40)
+    for _, piece in ipairs(g.pieces) do piece.there = true end
+    local new, goal = lay(g, -40, 5, 4, "s10lsrs3", 1)
+    check("onto a track", goal.y, 1)
+    local tracks = { connecting(g, new) }
+    local job = solve(g, tracks)
+    check("ends along a track", #job.turns + #job.unconnected, 0)
+    check("... cut where they join", cut(job), "1-13")
+    again("ends along a track", g, job, tracks)
+    check("... nothing of the other's", #old, 80)
+end
+do
+    -- a loose end 3 tiles away
+    local function loose(x, y, d)
+        local g = graph.new()
+        local new, old = lay(g, -60, 1, 4, "s30", 1), lay(g, x, y, d, "s40")
+        return g, new, old
+    end
+    local g, new, old = loose(2, 3, 4)
+    local tracks = { connecting(g, new) }
+    local job = solve(g, tracks)
+    local tail = job.tails[1] and job.tails[1].stop
+    check("a loose end: no turns", #job.turns + #job.unconnected, 0)
+    check("... joined", tail and #tail > 0 and place_key(tail[#tail].goal), "2,3/4")
+    check("... from where it's cut", tail and tail[1] and place_key(tail[1].from), job.cuts[1] and place_key(tracks[1].pieces[job.cuts[1].last].goal))
+    again("a loose end", g, job, tracks)
+
+    -- (at the start: in the order trains go)
+    g = graph.new()
+    new, old = lay(g, 0, 1, 4, "s30", 1), lay(g, -82, 3, 4, "s40")
+    tracks = { connecting(g, new) }
+    job = solve(g, tracks)
+    tail = job.tails[1] and job.tails[1].start
+    check("a loose end at the start", tail and #tail > 0 and place_key(tail[1].from), "-2,3/4")
+    check("... on to the track", tail and tail[1] and place_key(tail[#tail].goal), job.cuts[1] and place_key(tracks[1].pieces[job.cuts[1].first].from))
+    again("a loose end at the start", g, job, tracks)
+
+    g, new, old = loose(0, 1, 4)
+    job = solve(g, { connecting(g, new) })
+    check("right on a loose end", #job.turns .. cut(job) .. #job.unconnected, "0none0")
+    g, new, old = loose(8, 1, 4)
+    job = solve(g, { connecting(g, new) })
+    check("a loose end too far away", #job.turns .. cut(job) .. #job.unconnected, "0none0")
+end
+do
+    -- no ends: a loop, and elevated track down a ramp
+    local g = graph.new()
+    local new = lay(g, 0, 1, 4, "s10rrrrs20rrrrs20rrrrs20rrrrs10", 1)
+    lay(g, 1, -5, 0, "s20")
+    local job = solve(g, { connecting(g, new, { closed = true }) })
+    check("a closed loop has no ends", #job.turns .. cut(job), "0none")
+    if data.ramps then
+        g = graph.new()
+        new = lay(g, 60, 1, 12, "s20u", 1)
+        lay(g, 1, -39, 8, "s40")
+        job = solve(g, { connecting(g, new) })
+        check("a ramp at the end", #job.turns .. cut(job), "0none")
+    end
+end
+
+-- On random track ---------------------------------------------------------------------
+
+--- What's missing: crossings of what's left of the tracks where trains can't turn, with
+--- no mark near.
+local function missing(g, job, tracks)
+    local faults = {}
+    local function marked(x, y)
+        for _, m in ipairs(job.unconnected) do if (m.x - x) ^ 2 + (m.y - y) ^ 2 < 24 ^ 2 then return true end end
+        return false
+    end
+    --- The joints trains get to (or come from) in 45 tiles of track that isn't a turn.
+    local function reach(state, step)
+        local out, stack = {}, { { state, 0 } }
+        while stack[1] do
+            local at, far = table.unpack(table.remove(stack))
+            local e = graph.joint(g, step == graph.after and at or graph.back(at))
+            if not out[place_key(e)] then
+                out[place_key(e)] = true
+                for _, other in ipairs(far < 45 and step(g, at) or {}) do stack[#stack + 1] = { other, far + g.pieces[(graph.parts(other))].length } end
+            end
+        end
+        return out
+    end
+    -- (every crossing is part of a meeting, unless it's a turn's, or belongs to an end)
+    local met = {}
+    for _, meeting in ipairs(job.meetings) do
+        for _, pair in ipairs(meeting.pairs) do met[meeting.track .. "/" .. pair.k .. "/" .. pair.id] = true end
+    end
+    for t, track in ipairs(tracks) do
+        local c = job.cuts[t] or { first = 1, last = #track.ids }
+        local inner = job.inner[t] or c
+        for k = math.max(c.first, inner.first), math.min(c.last, inner.last) do
+            local piece = g.pieces[track.ids[k]]
+            for _, other in ipairs(graph.crossings(g, track.ids[k])) do
+                local shares = false
+                for _, e in ipairs(piece.ends) do
+                    for _, f in ipairs(g.pieces[other].ends) do shares = shares or place_key(e) == place_key(f) end
+                end
+                if not g.pieces[other].track and not shares and not job.skips[other] and not job.built[other] and not met[t .. "/" .. k .. "/" .. other] then
+                    faults[#faults + 1] = string.format("crossing at %g,%g left out", piece.x, piece.y)
+                end
+            end
+        end
+    end
+    for _, meeting in ipairs(job.meetings) do
+        local t, pair = meeting.track, meeting.pairs[math.ceil(#meeting.pairs / 2)]
+        local track = tracks[t]
+        local piece, goal = g.pieces[track.ids[pair.k]], track.pieces[pair.k].goal
+        local e = piece.ends[1]
+        local forward = e.x == goal.x and e.y == goal.y and e.direction == goal.direction and 1 or 2
+        for side = 1, marked(piece.x, piece.y) and 0 or 2 do
+            local old = graph.state(pair.id, side)
+            for _, way in ipairs(job.travel.runs[old] and { 1, -1 } or {}) do
+                local new = graph.state(track.ids[pair.k], way > 0 and forward or 3 - forward)
+                for _, states in ipairs(track.travel * way >= 0 and { { new, old }, { old, new } } or {}) do
+                    local angle = math.abs(step_of(graph.joint(g, states[1]).direction, graph.joint(g, states[2]).direction))
+                    local from, to, found = reach(states[1], graph.before), reach(states[2], graph.after), false
+                    for _, turn in ipairs(job.turns) do
+                        local a, b = place_key(turn.pieces[1].from), place_key(turn.pieces[#turn.pieces].goal)
+                        found = found or turn.track == t and (from[a] and to[b] or turn.travel == 0 and from[b] and to[a])
+                    end
+                    -- (bends on the legs can make it too sharp, or not)
+                    if not found and angle <= 5 then
+                        faults[#faults + 1] = string.format("no turn at %g,%g from %d to %d", piece.x, piece.y, graph.joint(g, states[1]).direction, graph.joint(g, states[2]).direction)
+                    end
+                end
+            end
+        end
+    end
+    return faults
+end
+
+local r, made, tails, planned, again_new = helpers.rng(20261230), 0, 0, 0, 0
+for case = 1, tonumber(arg[1]) or 400 do
+    local g, tracks = graph.new(), {}
+    track_helpers.random_existing(g, r)
+    for _, piece in ipairs(g.pieces) do piece.there = true end
+    for t = 1, r.int(1, 2) do
+        local states = lay(g, -60 + r.int(0, 5) * 2, 1 + r.int(-6, 6) * 2, 4, track_helpers.random_moves(r, r.int(25, 60)), t)
+        tracks[t] = connecting(g, states, { travel = r.int(-1, 1) })
+    end
+    -- (track that begins on the one before it: the pieces they share are the first one's)
+    if helpers.take() then
+        local faults = {}
+        local function fault(...) faults[#faults + 1] = string.format(...) end
+        local other_g, other_tracks = table.unpack(helpers.deepcopy({ g, tracks }))
+        local sliced, longest = solve(other_g, other_tracks, nil, 1)
+        planned = planned + 1
+        local job = solve(g, tracks)
+        if text(sliced) ~= text(job) then fault("other turns in slices") end
+        for t in ipairs(tracks) do if cut(sliced, t) ~= cut(job, t) then fault("cut elsewhere in slices") end end
+        if longest > 3000 then fault("a step of %d units", longest) end
+        made = made + #job.turns
+        for _ in pairs(job.tails) do tails = tails + 1 end
+        local on_new = {}
+        for t, track in ipairs(tracks) do
+            on_new[t] = {}
+            for _, id in ipairs(track.ids) do for _, e in ipairs(g.pieces[id].ends) do on_new[t][place_key(e)] = true end end
+        end
+        for i, turn in ipairs(job.turns) do
+            local first, last = turn.pieces[1], turn.pieces[#turn.pieces]
+            local net = 0
+            for _, p in ipairs(turn.pieces) do net = net + step_of(p.from.direction, p.goal.direction) end
+            if not joined({ pieces = turn.pieces, from = first.from, to = last.goal }) then fault("turn %d is broken", i) end
+            if math.abs(net) > 6 then fault("turn %d turns %d", i, net) end
+            local mine = on_new[turn.track]
+            if not mine[place_key(first.from)] and not mine[place_key(last.goal)] then fault("turn %d isn't on its track", i) end
+        end
+        for _, what in ipairs(missing(g, job, tracks)) do faults[#faults + 1] = what end
+        local ways = join(g, job, tracks)
+        local wrong = track_helpers.check_rules(g, track_helpers.solve_crossings(g, ways), ways)
+        if wrong ~= "" then fault("signals: %s", wrong) end
+        -- (where bending tracks run over each other's rails close together, a turn that was
+        -- built can't always be told from track: few, and only here)
+        if changed(g, job, tracks) ~= "" then again_new = again_new + 1 end
+        check("random track " .. case, table.concat(faults, "; "), "")
+    else
+        cases = cases + 1
+    end
+end
+if not helpers.sharded then check("random tracks connect: " .. made .. " turns, " .. tails .. " tails", made > 1000 and tails > 5, true) end
+check("new pieces when built twice: " .. again_new .. " of " .. planned, again_new <= 2 + planned * 0.04, true)
+
 -- Whole plans -------------------------------------------------------------------------
 
 do
@@ -449,6 +835,39 @@ do
     check("... only chain signals inside", near .. " " .. (chains > 2 and "some" or chains), "0 some")
     check("without Signal crossings", count(plan_with({ signal_crossings = false }, old), "curved-rail-a"), 4)
     check("in slices", same(plan_with({}, old, 1), on) and same(plan_with({}, old, 50), on), true)
+
+    -- (ends at a track: nothing of it goes on past the last turn; and on to a loose end)
+    local function ends_at(x, things, budget)
+        return helpers.plan({ { x = -80, y = 1 }, { x = x, y = 1 } }, { [0] = track_helpers.layer() }, budget, nil, nil, track_helpers.surface(things))
+    end
+    local function rail_ends(plan)
+        local at = {}
+        for _, e in ipairs(plan.entities) do
+            for _, p in ipairs(e.track and { e.track.from, e.track.to } or {}) do
+                local key = string.format("%g,%g", p.x, p.y)
+                at[key] = (at[key] or 0) + 1
+            end
+        end
+        return at
+    end
+    local ended = ends_at(-6, track_helpers.line(1, true))
+    check("ends at a track: two turns", count(ended, "curved-rail-a") + count(ended, "curved-rail-b"), 8)
+    local past = 0
+    for _, e in ipairs(ended.entities) do
+        if e.name == "straight-rail" and e.position.x > -13 then past = past + 1 end
+    end
+    check("... and nothing past them", past, 0)
+    check("... no warnings", #ended.warnings, 0)
+    check("... all signalled", ended.unsignalled, 0)
+    check("... in slices", same(ends_at(-6, track_helpers.line(1, true), 1), ended), true)
+    local loose = {}
+    for x = 3, 61, 2 do loose[#loose + 1] = { "straight-rail", x, 3, 4 } end
+    local led = ends_at(0, loose)
+    local at = rail_ends(led)
+    check("led to a loose end", at["2,3"], 1)
+    local dangling = 0
+    for _, n in pairs(at) do if n == 1 then dangling = dangling + 1 end end
+    check("... one track", dangling, 2)
 
     -- (no track: as if it was off)
     check("without a surface", same(plan_with({}), plan_with({ connect_track = false })), true)
