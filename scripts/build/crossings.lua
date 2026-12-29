@@ -36,6 +36,7 @@ local LEGACY_NEAR = 5
 --- @class SignalRemoval
 --- @field spot GraphSignal
 --- @field layer integer
+--- @field first boolean|nil     # it stands where planned track goes: before that's built
 --- @field instead GraphSignal[]  # the signals that make it needless: without them it stays (none: no train comes that way)
 
 --- @class ChosenJoint
@@ -107,8 +108,8 @@ local function open_way(job, from, step)
         local others = step(g, state)
         -- (the joint between: where the earlier of the two leads)
         local joint = step == graph.after and graph.joint(g, state) or graph.turned(graph.joint(g, graph.back(state)))
-        if graph.signal(g, joint) or far > lib.DIRECTION_REACH or not others[1] then return true end
-        if not graph.signal(g, graph.turned(joint)) then
+        if graph.signal(g, joint, true) or far > lib.DIRECTION_REACH or not others[1] then return true end
+        if not graph.signal(g, graph.turned(joint), true) then
             for _, other in ipairs(others) do
                 local id, side = graph.parts(other)
                 local piece = g.pieces[id]
@@ -239,7 +240,8 @@ local function look(job, from, kind, track, free)
                         stack[#stack + 1] = { other, depth + 1 }
                     end
                 elseif fits(job, at, is_foreign(job, lead), free)
-                    and (not paired or fits(job, graph.turned(at), is_foreign(job, lead), free)) then
+                    and (not paired or signal or fits(job, graph.turned(at), is_foreign(job, lead), free)) then
+                    -- (a signal there with no room for its twin would stop trains anyway)
                     choose(job, lead, kind, track, paired)
                 elseif depth >= lib.REACH then
                     mark(job, g.pieces[(graph.parts(from))].x, g.pieces[(graph.parts(from))].y)
@@ -391,6 +393,19 @@ function STAGES.find(job, i)
                 if not job.at[id] then
                     job.at[id] = g.pieces[id].track and job.tracks[g.pieces[id].track].on and g.pieces[id].track or track
                     job.list[#job.list + 1] = id
+                end
+            end
+        end
+    end
+    if job.tracks[piece.track].on then
+        for _, signal in ipairs(graph.under(g, i)) do
+            -- (both of a pair, or trains would only go one way)
+            local pair = { signal, graph.twin(g, signal) }
+            if not signal.in_way and not signal.wired and not (pair[2] and pair[2].wired) then
+                for _, s in ipairs(pair) do
+                    s.in_way = true
+                    job.removed[graph.key(s)] = piece.track
+                    table.insert(job.removals, { spot = s, layer = job.tracks[piece.track].layer, instead = {}, first = true })
                 end
             end
         end

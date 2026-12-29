@@ -32,6 +32,7 @@ local lib = {}
 --- @field up boolean|nil
 --- @field chain boolean
 --- @field wired boolean  # has circuit wires
+--- @field in_way boolean|nil  # stands where planned track goes: it won't stay
 
 --- @class RailGraph
 --- @field world TrackWorld|nil     # where to read existing track from (nil: there's none)
@@ -40,7 +41,7 @@ local lib = {}
 --- @field by_end table<integer, integer[]>  # end key -> states leaving by it (see `state`)
 --- @field near table<integer, integer[]>    # bucket -> pieces
 --- @field signals table<integer, GraphSignal>  # spot key -> the signal there
---- @field signal_tiles table<integer, true>
+--- @field signal_tiles table<integer, integer>  # tile -> the spot key of the signal on it
 --- @field legacy {x: number, y: number}[]  # rails from before 2.0: nothing is known about them
 
 --- Bucket size (tiles) for finding pieces near each other.
@@ -150,8 +151,10 @@ end
 --- @param g RailGraph
 --- @param signal GraphSignal
 function lib.add_signal(g, signal)
-    g.signals[lib.key(signal)] = signal
-    g.signal_tiles[tile_key(signal.x, signal.y, signal.up)] = true
+    local key = lib.key(signal)
+    if g.signals[key] then return end -- (chunks are read with a margin: read before)
+    g.signals[key] = signal
+    g.signal_tiles[tile_key(signal.x, signal.y, signal.up)] = key
 end
 
 --- Know the existing track around a place.
@@ -247,13 +250,50 @@ end
 --- The signal for a train at a joint, if there is one already.
 --- @param g RailGraph
 --- @param e GraphEnd
+--- @param any boolean|nil  # also one that won't stay (in_way)
 --- @return GraphSignal|nil
-function lib.signal(g, e)
+function lib.signal(g, e, any)
     local _, entry = next(data.ends[e.direction])
     -- (some joints have two places for it: signals are put in the first, a player's may be in the other)
     for _, loc in ipairs({ entry.signals.out_signal_location, entry.signals.alternative_out_signal_location }) do
         local found = g.signals[pack(e.x + loc.x, e.y + loc.y, loc.direction, e.up)]
-        if found then return found end
+        if found and (any or not found.in_way) then return found end
+    end
+    return nil
+end
+
+--- The signals standing where a piece goes. (Not the ones at its own ends: they fit.)
+--- @param g RailGraph
+--- @param id integer
+--- @return GraphSignal[]
+function lib.under(g, id)
+    local piece, out, own = g.pieces[id], {}, {}
+    lib.load(g, piece.x, piece.y)
+    for _, e in ipairs(piece.ends) do
+        for _, at in ipairs({ e, lib.turned(e) }) do
+            local signal = lib.signal(g, at, true)
+            if signal then own[signal] = true end
+        end
+    end
+    for _, c in ipairs(data.signal_blocks[piece.name .. "/" .. piece.direction]) do
+        local key = g.signal_tiles[tile_key(piece.x + c[1], piece.y + c[2], piece.up)]
+        local signal = key and g.signals[key]
+        if signal and not own[signal] then out[#out + 1] = signal end
+    end
+    return out
+end
+
+--- The signal for trains the other way at the same joint.
+--- @param g RailGraph
+--- @param signal GraphSignal
+--- @return GraphSignal|nil
+function lib.twin(g, signal)
+    -- (the joint is where the signal's own place is relative to it)
+    local direction = (signal.direction + 8) % 16
+    local _, entry = next(data.ends[direction])
+    for _, loc in ipairs({ entry.signals.out_signal_location, entry.signals.alternative_out_signal_location }) do
+        local e = { x = signal.x - loc.x, y = signal.y - loc.y, direction = direction, up = signal.up }
+        if loc.direction == signal.direction and g.by_end[lib.key(e)] then return lib.signal(g, lib.turned(e), true) end
     end
     return nil
 end
@@ -266,14 +306,17 @@ end
 function lib.room(g, e)
     local spot = lib.spot(e)
     lib.load(g, spot.x, spot.y)
-    if g.signal_tiles[tile_key(spot.x, spot.y, spot.up)] then return false end
+    local there = g.signal_tiles[tile_key(spot.x, spot.y, spot.up)]
+    if there and not g.signals[there].in_way then return false end
     local tx, ty = math.floor(spot.x), math.floor(spot.y)
     for bx = -1, 1 do
         for by = -1, 1 do
             for _, id in ipairs(g.near[bucket(spot.x + bx * BUCKET, spot.y + by * BUCKET)] or {}) do
                 local piece, own = g.pieces[id], false
                 for _, other in ipairs(piece.ends) do
-                    if other.x == e.x and other.y == e.y and (other.up or false) == (e.up or false) then own = true end
+                    if other.x == e.x and other.y == e.y and other.direction % 8 == e.direction % 8 and (other.up or false) == (e.up or false) then
+                        own = true
+                    end
                 end
                 if own then
                     if piece.name == "rail-ramp" then return false end

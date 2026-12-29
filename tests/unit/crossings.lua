@@ -150,6 +150,19 @@ do
     check("... and the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
 end
 
+-- One standing where the new track goes: it goes first, its twin too
+do
+    local g = graph.new()
+    local old = lay(g, 1, -40, 8, "s60")
+    signal(g, old[20])
+    signal(g, graph.back(old[21]))
+    lay(g, -40, 1, 4, "s60", 1)
+    local job = solve(g, { {} })
+    check("in the way: both of the pair", #job.removals, 2)
+    check("... before the track", job.removals[1].first and job.removals[2].first, true)
+    check("... and the track stays two-way", list(job.signals), "C-0.5,-2.5/0 C-0.5,2.5/12 C-0.5,3.5/0 C2.5,-1.5/8 C2.5,4.5/8 N3.5,2.5/12")
+end
+
 -- One guarding another crossing stays
 do
     local g, _, old = cross()
@@ -228,8 +241,9 @@ local function apply(g, job)
         local there = g.signals[graph.key(s.spot)]
         g.signals[graph.key(s.spot)] = { x = s.spot.x, y = s.spot.y, direction = s.spot.direction, up = s.spot.up, chain = s.chain, wired = there and there.wired or false }
     end
-    g.signal_tiles = {}
-    for _, s in pairs(g.signals) do graph.add_signal(g, s) end
+    local signals = g.signals
+    g.signals, g.signal_tiles = {}, {}
+    for _, s in pairs(signals) do graph.add_signal(g, s) end
     for _, p in ipairs(g.pieces) do p.crosses = nil end
 end
 
@@ -267,21 +281,15 @@ local function random_moves(r, n)
 end
 
 local r = helpers.rng(20261227)
-local crossed, made, removed = 0, 0, 0
--- (Far more cases than these find a few where building again changes something: tracks
--- laid over each other with signals that contradict, till the new ones settle it.)
+local crossed, made, removed, unsettled = 0, 0, 0, 0
 for case = 1, 500 do
     local g = graph.new()
-    local tracks, ways = {}, {}
-    for t = 1, r.int(1, 2) do
-        tracks[t] = { travel = r.int(-1, 1) }
-        lay(g, -60 + r.int(0, 5) * 2, 1 + r.int(-6, 6) * 2, 4, random_moves(r, 60), t)
-    end
+    local tracks = {}
+    -- (what's there first: signals of it can be where the planned track goes)
     for _ = 1, r.int(1, 3) do
         local one_way, gap = r.int(0, 2) > 0, r.int(3, 25)
         local states = lay(g, 1 + r.int(-15, 15) * 2, -60, 8, random_moves(r, 60))
         for i, state in ipairs(states) do
-            if not g.pieces[(graph.parts(state))].track then ways[state] = one_way and 1 or 2 end
             if i % gap == 0 and i < #states and graph.room(g, graph.joint(g, state)) then
                 local wired, chain = r.int(1, 8) == 1, r.int(1, 4) == 1
                 if one_way then
@@ -292,6 +300,10 @@ for case = 1, 500 do
                 end
             end
         end
+    end
+    for t = 1, r.int(1, 2) do
+        tracks[t] = { travel = r.int(-1, 1) }
+        lay(g, -60 + r.int(0, 5) * 2, 1 + r.int(-6, 6) * 2, 4, random_moves(r, 60), t)
     end
     if helpers.take() then
         local faults = {}
@@ -309,6 +321,11 @@ for case = 1, 500 do
         end
         local runs = job.runs
         apply(g, job)
+        for i, p in ipairs(g.pieces) do
+            for _, under in ipairs(p.track and graph.under(g, i) or {}) do
+                if not under.wired and not (graph.twin(g, under) or {}).wired then fault("%s stands in the way", at(under)) end
+            end
+        end
         for _, id in ipairs(#job.unsignalled == 0 and job.list or {}) do
             crossed = crossed + 1
             for side = 1, 2 do
@@ -327,17 +344,30 @@ for case = 1, 500 do
             end
         end
         local again = solve(g, tracks)
+        -- (a signal that goes last, once its stand-ins are up, can leave a better place
+        -- free for the next build: not checked either)
+        local freed, better, changes = {}, false, {}
+        for _, s in ipairs(job.removals) do freed[math.floor(s.spot.x) .. "," .. math.floor(s.spot.y)] = true end
         for _, s in ipairs(again.signals) do
             local there = g.signals[graph.key(s.spot)]
-            if not there or there.chain ~= s.chain then fault("again: %s changes", at(s.spot)) end
+            if not there or there.chain ~= s.chain then
+                changes[#changes + 1] = at(s.spot)
+                if freed[math.floor(s.spot.x) .. "," .. math.floor(s.spot.y)] then better = true end
+            end
         end
-        for _, s in ipairs(again.removals) do fault("again: %s goes", at(s.spot)) end
+        for _, s in ipairs(again.removals) do changes[#changes + 1] = at(s.spot) .. " goes" end
+        -- (nor where tracks that join have signals that contradict, till the new ones
+        -- settle which way trains go)
+        local settled = false
+        for state, way in pairs(again.runs) do if runs[state] ~= nil and runs[state] ~= way then settled = true end end
+        if settled then unsettled = unsettled + 1 end
+        if changes[1] and not better and not settled then fault("again: %s", table.concat(changes, ", ")) end
         check("random track " .. case, table.concat(faults, "; "), "")
     else
         cases = cases + 1
     end
 end
-if not helpers.sharded then check("random track crosses", crossed > 500 and made > 1000 and removed > 50, true) end
+if not helpers.sharded then check("random track crosses", crossed > 500 and made > 1000 and removed > 50 and unsettled < 50, true) end
 
 print(string.format("%d/%d checks passed", cases - failures, cases))
 os.exit(failures == 0 and 0 or 1)
