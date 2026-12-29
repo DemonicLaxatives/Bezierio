@@ -49,7 +49,6 @@ local FITS_COST = 5
 --- @field pieces RailPiece[]
 --- @field travel 0|1        # 0: used both ways
 --- @field track integer     # the planned track it's for
---- @field up boolean|nil
 
 --- @class PlannedEnd: LegEnd  # on a planned track
 --- @field k integer|nil  # its pieces before this rail end, going forwards
@@ -83,7 +82,6 @@ local FITS_COST = 5
 --- @field from PlannedEnd
 --- @field to PlannedEnd
 --- @field travel 0|1
---- @field up boolean|nil
 
 --- @class MeetingWork  # the meeting whose turns are being found
 --- @field track integer
@@ -113,7 +111,7 @@ local FITS_COST = 5
 --- @field goals table<integer, LegEnd>
 
 --- Besides track, is there room for a piece of this planned track here.
---- @alias FitsRail fun(piece: RailPiece, up: boolean|nil, t: integer): boolean
+--- @alias FitsRail fun(piece: RailPiece, t: integer): boolean
 
 --- @class ConnectionsJob
 --- @field graph RailGraph
@@ -431,7 +429,7 @@ local function step_route(job, route, own)
         while at.state do
             local piece, from = g.pieces[(graph.parts(at.state))], at.from --[[@as RouteEnd]]
             table.insert(pieces, 1, {
-                name = piece.up and "elevated-" .. piece.name or piece.name, ground_name = piece.name, x = piece.x, y = piece.y, direction = piece.direction,
+                name = piece.up and "elevated-" .. piece.name or piece.name, ground_name = piece.name, x = piece.x, y = piece.y, direction = piece.direction, up = piece.up == true,
                 from = { x = from.at.x, y = from.at.y, direction = from.at.direction }, goal = { x = at.at.x, y = at.at.y, direction = at.at.direction },
             })
             at = from
@@ -458,32 +456,30 @@ end
 --- Whether a turn's piece fits, or is there already.
 --- @param job ConnectionsJob
 --- @param piece RailPiece
---- @param up boolean|nil
 --- @param t integer  # the planned track it's for
 --- @param fits FitsRail
 --- @return boolean
-local function piece_fits(job, piece, up, t, fits)
-    local g, a, b = job.graph, piece.from, piece.goal
+local function piece_fits(job, piece, t, fits)
+    local g = job.graph
     graph.load(g, piece.x, piece.y)
-    local state = graph.between(g, { x = a.x, y = a.y, direction = a.direction, up = up }, { x = b.x, y = b.y, direction = b.direction, up = up })
+    local state = graph.between(g, graph.ends_of(piece))
     if state and g.pieces[(graph.parts(state))].there then return true end
     g.work = g.work + FITS_COST
-    return fits(piece, up, t)
+    return fits(piece, t)
 end
 
 --- The keys of a piece's two ends, facing out of it: where trains come onto it, and leave.
-local function end_keys(piece, up)
-    local a, b = piece.from, piece.goal
-    return graph.key({ x = a.x, y = a.y, direction = (a.direction + 8) % 16, up = up }), graph.key({ x = b.x, y = b.y, direction = b.direction, up = up })
+local function end_keys(piece)
+    local from, goal = graph.ends_of(piece)
+    return graph.key(graph.turned(from)), graph.key(goal)
 end
 
 --- A piece of a turn at a place where other track passes, or another turn: trains could
 --- change over there, and it couldn't be told from track the next time (`derive`).
 --- @param job ConnectionsJob
 --- @param found MeetingTurn
---- @param up boolean|nil
 --- @return RailPiece|nil
-local function touches(job, found, up)
+local function touches(job, found)
     local g, pieces = job.graph, found.pieces
     --- Whether a piece that isn't planned, or this one, has an end there.
     local function other(key, mine)
@@ -494,10 +490,10 @@ local function touches(job, found, up)
         return false
     end
     for i, piece in ipairs(pieces) do
-        local before, joint = end_keys(piece, up)
+        local before, joint = end_keys(piece)
         if i == 1 and found.from.k and other(graph.key(found.from)) then return piece end
         if not pieces[i + 1] then return found.to.k and other(graph.key(graph.turned(found.to))) and piece or nil end
-        local on, after = end_keys(pieces[i + 1], up)
+        local on, after = end_keys(pieces[i + 1])
         if other(joint, before) and other(on, after) then return piece end
     end
     return nil
@@ -528,10 +524,9 @@ local function make_turns(job, now, fits, budget)
             if now.search then return false end
         end
     else
-        local up = wish.from[1].up
         local done, used = turns.step(now.search, budget, function(piece)
             local before = g.work
-            local fit = piece_fits(job, piece, up, now.track, fits)
+            local fit = piece_fits(job, piece, now.track, fits)
             local work = g.work - before
             g.work = before -- (it's in what the step used)
             return fit, work
@@ -540,12 +535,12 @@ local function make_turns(job, now, fits, budget)
         if not done then return false end
         found = now.search.found
         for _, piece in ipairs(found and not now.search.fit and found.pieces or {}) do
-            if not piece_fits(job, piece, up, now.track, fits) then
+            if not piece_fits(job, piece, now.track, fits) then
                 turns.be_careful(now.search)
                 return false
             end
         end
-        local touching = found and now.avoided < AVOID and touches(job, found --[[@as MeetingTurn]], wish.from[1].up)
+        local touching = found and now.avoided < AVOID and touches(job, found --[[@as MeetingTurn]])
         if touching then
             now.avoided = now.avoided + 1
             turns.ban(now.search, touching)
@@ -555,9 +550,9 @@ local function make_turns(job, now, fits, budget)
     end
     if found then
         now.made = now.made + 1
-        table.insert(now.found, { pieces = found.pieces, from = found.from, to = found.to, travel = wish.travel, up = wish.from[1].up })
+        table.insert(now.found, { pieces = found.pieces, from = found.from, to = found.to, travel = wish.travel })
         for _, piece in ipairs(found.pieces) do
-            local one, other = end_keys(piece, wish.from[1].up)
+            local one, other = end_keys(piece)
             for from, to in pairs({ [one] = other, [other] = one }) do
                 job.turn_ends[from] = job.turn_ends[from] or {}
                 job.turn_ends[from][to] = true
@@ -574,7 +569,7 @@ end
 --- @param now MeetingWork
 local function add_turns(job, now)
     for _, turn in ipairs(now.found) do
-        table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track, up = turn.up })
+        table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track })
     end
 end
 

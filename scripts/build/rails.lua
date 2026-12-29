@@ -56,6 +56,7 @@ lib.WIDEN = 0.5
 --- @field from TrackEnd   # the end it attaches to
 --- @field goal TrackEnd   # its other end
 --- @field ground_name string|nil  # elevated: the piece's ground rail name (rail-ramp for ramps)
+--- @field up boolean|nil  # a turn's: whether it's elevated (nil: a ramp)
 --- @field hint integer|nil  # the fit's `hint` before it
 
 --- The extensions at an end facing `direction` (relative to the end).
@@ -759,7 +760,7 @@ local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) en
 --- stands in its tiles), the next nearer joint is tried, then earlier ones that
 --- still carry the piece, nearest first. A piece nothing can carry has its far
 --- end returned in `missing`.
---- @param fit RailFit|LaidTrack
+--- @param fit {pieces: RailPiece[], closed: boolean|nil}
 --- @param try (fun(at: TrackEnd): boolean)|nil  # place a support at `at` if it fits (default: it always does)
 --- @return TrackEnd[] supports, TrackEnd[] missing
 function lib.supports(fit, try)

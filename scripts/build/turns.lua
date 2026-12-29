@@ -133,7 +133,7 @@ end
 local function piece_to(node)
     local from, ext = node.from --[[@as TurnEnd]], node.ext --[[@as table]]
     return {
-        name = node.up and "elevated-" .. ext.name or ext.name, ground_name = ext.name, x = from.x + ext.x, y = from.y + ext.y, direction = ext.direction,
+        name = node.up and "elevated-" .. ext.name or ext.name, ground_name = ext.name, x = from.x + ext.x, y = from.y + ext.y, direction = ext.direction, up = node.up == true,
         from = { x = from.x, y = from.y, direction = from.direction }, goal = { x = node.x, y = node.y, direction = node.direction },
     }
 end

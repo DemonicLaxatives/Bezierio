@@ -46,12 +46,12 @@ end
 -- (what existing_track.lua uses of the game's constants)
 defines = { rail_layer = { ground = 0, elevated = 1 }, build_check_type = { manual_ghost = 0, blueprint_ghost = 1 } }
 
---- A surface with these on it: {type, x, y, direction}.
+--- A surface with these on it: {type, x, y, direction, elevated (signals)}.
 function lib.surface(things)
     local list = {}
     for i, s in ipairs(things) do
         list[i] = {
-            type = s[1], position = { x = s[2], y = s[3] }, direction = s[4] or 0, rail_layer = 0,
+            type = s[1], position = { x = s[2], y = s[3] }, direction = s[4] or 0, rail_layer = s[5] and 1 or 0,
             to_be_upgraded = function() return false end, get_wire_connectors = function() return {} end,
         }
     end
@@ -59,10 +59,11 @@ function lib.surface(things)
         valid = true,
         can_place_entity = function() return true end,
         find_entities_filtered = function(filter)
-            local out, a, b = {}, filter.area[1], filter.area[2]
-            for _, e in ipairs(list) do
+            local out, at, r = {}, filter.position, filter.radius
+            local a, b = (filter.area or { { at[1] - r, at[2] - r } })[1], (filter.area or { [2] = { at[1] + r, at[2] + r } })[2]
+            for _, e in ipairs(filter.ghost_name and {} or list) do
                 local p = e.position
-                for _, kind in ipairs(p.x >= a[1] and p.x <= b[1] and p.y >= a[2] and p.y <= b[2] and filter.type or {}) do
+                for _, kind in ipairs(p.x >= a[1] and p.x <= b[1] and p.y >= a[2] and p.y <= b[2] and (filter.type or { filter.name }) or {}) do
                     if e.type == kind then out[#out + 1] = e end
                 end
             end

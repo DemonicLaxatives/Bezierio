@@ -191,14 +191,13 @@ function lib.fits(world, name, spot)
     return lib.takes_signal(world.surface, world.force, name, spot)
 end
 
---- Whether the game would take a piece of rail here. This force's signals don't count (see
---- plan/track.lua for those), nor trees and rocks.
+--- Whether the game would take a piece of rail here (whatever carries it). This force's
+--- signals don't count (see plan/track.lua for those), nor trees and rocks.
 --- @param world TrackWorld|nil
---- @param piece RailPiece
---- @param up boolean|nil
+--- @param piece RailPiece  # a turn's
 --- @return boolean
-function lib.fits_rail(world, piece, up)
-    if up or not (world and world.surface.valid and world.force.valid) then return true end
+function lib.fits_rail(world, piece)
+    if not (world and world.surface.valid and world.force.valid) then return true end
     local surface, force = world.surface, world.force
     if surface.can_place_entity {
             name = piece.name, position = { piece.x, piece.y }, direction = piece.direction --[[@as defines.direction]], force = force,
@@ -207,8 +206,9 @@ function lib.fits_rail(world, piece, up)
         return true
     end
     -- (is it only signals? The game doesn't say what's in the way)
+    local name = piece.ground_name or piece.name
     local layers, only_signals = prototypes.entity[piece.name].collision_mask.layers, false
-    for _, c in ipairs(rails.cells(piece.name, piece.direction)) do
+    for _, c in ipairs(rails.cells(name, piece.direction)) do
         local x, y = math.floor(piece.x + c[1]), math.floor(piece.y + c[2])
         for layer in pairs(surface.get_tile(x, y).prototype.collision_mask.layers) do
             if layers[layer] then return false end
@@ -217,9 +217,11 @@ function lib.fits_rail(world, piece, up)
             local ghost = entity.type == "entity-ghost"
             local kind, collides = ghost and entity.ghost_type or entity.type, false
             for layer in pairs((ghost and entity.ghost_prototype or entity.prototype).collision_mask.layers) do collides = collides or layers[layer] end
-            if IS_SIGNAL[kind] and entity.force == force then
-                only_signals = true
-            elseif collides and not (GROUND[kind] and entity.force == force) and kind ~= "tree"
+            local own = entity.force == force
+            if IS_SIGNAL[kind] and own then
+                -- (one on the other level isn't in the way, but for a ramp, on both)
+                if lib.is_up(entity) == (piece.up == true) then only_signals = true elseif name == "rail-ramp" then return false end
+            elseif collides and not (GROUND[kind] and own and kind ~= "rail-ramp" and name ~= "rail-ramp") and kind ~= "tree"
                 and not (kind == "simple-entity" and entity.prototype.count_as_rock_for_filtered_deconstruction) then
                 return false
             end

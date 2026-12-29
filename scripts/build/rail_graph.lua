@@ -157,6 +157,24 @@ function lib.piece(name, direction, x, y, up)
         length = math.sqrt((ends[1].x - ends[2].x) ^ 2 + (ends[1].y - ends[2].y) ^ 2) }
 end
 
+--- The same piece on the other level, not in any graph.
+--- @param piece GraphPiece
+--- @return GraphPiece|nil  # nil: a ramp
+function lib.flipped(piece)
+    if piece.name == "rail-ramp" then return nil end
+    return lib.piece(piece.name, piece.direction, piece.x, piece.y, not piece.up)
+end
+
+--- A turn's piece's ends, facing the way trains go: where they come onto it, and leave it.
+--- @param piece RailPiece
+--- @return GraphEnd from, GraphEnd goal
+function lib.ends_of(piece)
+    local from, goal, ramp = piece.from, piece.goal, piece.ground_name == "rail-ramp"
+    local climbs = ramp and goal.direction == piece.direction
+    return { x = from.x, y = from.y, direction = from.direction, up = piece.up or ramp and not climbs or nil },
+        { x = goal.x, y = goal.y, direction = goal.direction, up = piece.up or climbs or nil }
+end
+
 --- Add a piece; one already there (the same ends) stays as it is.
 --- @param g RailGraph
 --- @param name string  # its ground rail's name

@@ -155,6 +155,21 @@ do
     check("one that's there can't be taken out", pcall(graph.remove, g, (graph.parts(new[1]))), false)
 end
 
+-- The same piece up on elevated track, and a planned piece's ends
+do
+    local ground = graph.piece("curved-rail-a", 2, 10, 20) --[[@as GraphPiece]]
+    local up = graph.flipped(ground) --[[@as GraphPiece]]
+    check("on the other level", up.up and up.ends[1].up and up.ends[2].up and up.x == 10 and up.shape == ground.shape, true)
+    check("... and back", helpers.canonical_table(graph.flipped(up)), helpers.canonical_table(ground))
+    check("... a ramp has none", graph.flipped(graph.piece("rail-ramp", 4, 8, 1) --[[@as GraphPiece]]), nil)
+    for _, way in ipairs({ "up", "down" }) do
+        local kind = data.ramps[way][4]
+        local from, goal = graph.ends_of({ name = "rail-ramp", ground_name = "rail-ramp", x = kind.x, y = 1, direction = kind.direction,
+            from = { x = 0, y = 1, direction = 4 }, goal = { x = 16, y = 1, direction = 4 } })
+        check("a ramp " .. way, tostring(from.up or false) .. " " .. tostring(goal.up or false), way == "up" and "false true" or "true false")
+    end
+end
+
 -- Which way long track runs: worked out bit by bit as the map is read, it's followed once
 do
     local directions = require("scripts.build.travel")
@@ -196,7 +211,7 @@ local function connecting(g, states, opts)
     for k, state in ipairs(states) do
         local piece, from, goal = g.pieces[(graph.parts(state))], graph.turned(graph.joint(g, graph.back(state))), graph.joint(g, state)
         track.ids[k] = (graph.parts(state))
-        track.pieces[k] = { name = piece.name, ground_name = piece.name, x = piece.x, y = piece.y, direction = piece.direction, from = from, goal = goal }
+        track.pieces[k] = { name = piece.name, ground_name = piece.name, x = piece.x, y = piece.y, direction = piece.direction, up = piece.up, from = from, goal = goal }
     end
     return track
 end
@@ -252,7 +267,7 @@ local function built(g, job, tracks)
     for _, turn in ipairs(job.turns) do
         ways[#ways + 1] = { layer = 0, on = true, travel = turn.travel, train = 42 }
         for _, p in ipairs(turn.pieces) do
-            local id = graph.add(g, p.ground_name, p.direction, p.x, p.y, turn.up) --[[@as integer]]
+            local id = graph.add(g, p.ground_name, p.direction, p.x, p.y, p.up) --[[@as integer]]
             local piece = g.pieces[id]
             if not piece.track then
                 local e = piece.ends[1]
@@ -357,7 +372,7 @@ do
     check("elevated over elevated", joins(g, job, { new = new, old = old }), "new>old old>new")
     local up = 0
     for _, turn in ipairs(job.turns) do
-        for _, p in ipairs(turn.pieces) do up = up + (turn.up and p.name == "elevated-" .. p.ground_name and 0 or 1) end
+        for _, p in ipairs(turn.pieces) do up = up + (p.up and p.name == "elevated-" .. p.ground_name and 0 or 1) end
     end
     check("... all of it up there", up, 0)
 end
@@ -508,9 +523,9 @@ end
 --- @return table tracks  # for crossings
 local function join(g, job, tracks)
     local ways = {}
-    local function add(pieces, t, up)
+    local function add(pieces, t)
         for _, p in ipairs(pieces) do
-            local piece = g.pieces[graph.add(g, p.ground_name, p.direction, p.x, p.y, up)]
+            local piece = g.pieces[graph.add(g, p.ground_name, p.direction, p.x, p.y, p.up)]
             if not piece.track then
                 piece.track, piece.forward = t, piece.ends[1].x == p.goal.x and piece.ends[1].y == p.goal.y and piece.ends[1].direction == p.goal.direction and 1 or 2
             end
@@ -530,7 +545,7 @@ local function join(g, job, tracks)
     end
     for _, turn in ipairs(job.turns) do
         ways[#ways + 1] = { travel = turn.travel }
-        add(turn.pieces, #ways, turn.up)
+        add(turn.pieces, #ways)
     end
     graph.forget_crossings(g)
     return ways
@@ -548,7 +563,7 @@ local function changed(g, job, tracks, exactly)
     for t, track in ipairs(tracks) do
         new[t] = { on = true, travel = track.travel, closed = track.closed, pieces = track.pieces, ids = {} }
         for k, p in ipairs(track.pieces) do
-            local id = graph.add(after, p.ground_name, p.direction, p.x, p.y) --[[@as integer]]
+            local id = graph.add(after, p.ground_name, p.direction, p.x, p.y, p.up) --[[@as integer]]
             local piece = after.pieces[id]
             new[t].ids[k] = id
             if not piece.track then
@@ -558,11 +573,10 @@ local function changed(g, job, tracks, exactly)
     end
     local second = solve(after, new)
     --- Pieces the second build would add.
-    local function added(pieces, up)
+    local function added(pieces)
         local n = 0
         for _, p in ipairs(pieces) do
-            local a, b = p.from, p.goal
-            local state = graph.between(after, { x = a.x, y = a.y, direction = a.direction, up = up }, { x = b.x, y = b.y, direction = b.direction, up = up })
+            local state = graph.between(after, graph.ends_of(p))
             if not (state and after.pieces[(graph.parts(state))].there) then n = n + 1 end
         end
         return n
@@ -577,7 +591,7 @@ local function changed(g, job, tracks, exactly)
         end
     end
     for i, turn in ipairs(second.turns) do
-        local n = added(turn.pieces, turn.up)
+        local n = added(turn.pieces)
         if n > 0 then faults[#faults + 1] = string.format("turn %d has %d new pieces", i, n) end
     end
     if exactly and text(second) ~= text(job) then faults[#faults + 1] = "other turns" end
@@ -1068,6 +1082,53 @@ do
         seen[key] = true
     end
     check("each piece once", twice, 0)
+end
+
+-- A turn that changes level: 14 pieces up on supports, a ramp down, two on the ground
+do
+    local step, planner, cell_key = connections.step, require("scripts.build.planner"), require("scripts.build.plan.common").cell_key
+    local down, pieces = data.ramps.down[4], {}
+    local function straight(x, up)
+        pieces[#pieces + 1] = { name = up and "elevated-straight-rail" or "straight-rail", ground_name = "straight-rail", x = x + 1, y = 41, direction = 4, up = up,
+            from = { x = x, y = 41, direction = 4 }, goal = { x = x + 2, y = 41, direction = 4 } }
+    end
+    for x = -24, 2, 2 do straight(x, true) end
+    pieces[#pieces + 1] = { name = "rail-ramp", ground_name = "rail-ramp", x = 4 + down.x, y = 41, direction = down.direction,
+        from = { x = 4, y = 41, direction = 4 }, goal = { x = 20, y = 41, direction = 4 } }
+    for x = 20, 22, 2 do straight(x, false) end
+    connections.step = function(work)
+        work.turns = { { pieces = helpers.deepcopy(pieces), travel = 1, track = 1 } }
+        return true, 1
+    end
+    local c = require("scripts.curve.curve").new()
+    for _, x in ipairs({ -80, 80 }) do require("scripts.curve.curve").append(c, { x = x, y = 1 }) end
+    local layer = track_helpers.layer({ can_elevate = true, support_name = "rail-support", support_item = "rail-support", ramp_item = "rail-ramp" })
+    local job = planner.new_job(c, { [0] = layer }, nil, track_helpers.surface(track_helpers.line(1)), { valid = true })
+    local taken, tracks
+    while not planner.step(job, 1) do
+        if job.stage == "signals" and not taken then taken, tracks = helpers.deepcopy(job.occupied), job.tracks end
+    end
+    connections.step = step
+    local names, supports, off = {}, 0, 0
+    for _, e in ipairs(job.plan.entities) do
+        if e.track and e.position.y > 30 then names[e.name] = (names[e.name] or 0) + 1 end
+        if e.name == "rail-support" then
+            supports = supports + 1
+            if e.position.y ~= 41 or e.position.x < -24 or e.position.x > 4 then off = off + 1 end
+        end
+    end
+    check("changes level: its pieces", helpers.canonical_table(names), "{elevated-straight-rail=14,rail-ramp=1,straight-rail=2}")
+    check("... supports, under what's up there", supports > 0 and off, 0)
+    check("... no warnings", #job.plan.warnings, 0)
+    check("... one ramp to pay for", job.plan.extra_counts[0]["rail-ramp"], 1)
+    local ground = {}
+    for _, x in ipairs({ -23, 12, 22 }) do ground[#ground + 1] = tostring(taken[cell_key(x, 41)]) end
+    check("... the ground it takes", table.concat(ground, " "), "nil rail rail")
+    local g = graph.new()
+    for _, p in ipairs(tracks[2].pieces) do graph.add(g, p.ground_name, p.direction, p.x, p.y, p.up) end
+    local at, n = graph.onward(g, { x = -24, y = 41, direction = 4, up = true })[1], 0
+    while at do at, n = graph.after(g, at)[1], n + 1 end
+    check("... one track in the graph", n, 17)
 end
 
 -- Poles along the track keep off what's there ------------------------------------------

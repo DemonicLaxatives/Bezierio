@@ -160,7 +160,7 @@ local function match(s, e, source)
             d = (d + 8) % 16
             x = x + (d == 12 and RAMP or d == 4 and -RAMP or 0)
             y = y + (d == 0 and RAMP or d == 8 and -RAMP or 0)
-            net = want and want + net
+            if want then net = want + net end
         end
         local key = ((x + 1048576) * 2097152 + y + 1048576) * 4 + d / 4
         if want then key = key * 32 + net + 16 end
@@ -241,8 +241,8 @@ end
 --- @param ask fun(ramp: RailPiece, curves: RampCurve[]): boolean[]|nil, number
 --- @return number used
 local function try(s, ask)
-    local place = s.asked < lib.ASK and heaps.pop(s.heap)
-    if not place or place.turns < s.found_turns then
+    local place = heaps.pop(s.heap)
+    if not place or s.asked >= lib.ASK or place.turns < s.found_turns then
         s.done = true
         return 1
     end
