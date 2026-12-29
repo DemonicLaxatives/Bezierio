@@ -1,5 +1,5 @@
 --- The preset bar above the layer list (group = "preset"), and the preset's own
---- settings below it (gui/layer_view.lua builds that row): switch, rename, copy,
+--- settings below it (gui/layer_view.lua builds that row): switch, rename, describe, copy,
 --- delete, export and import layer stacks, and the preset manager window's
 --- actions (gui/preset_manager.lua builds it), on its marked row: a preset, or a
 --- folder with everything in it. The drop-down lists the shown presets (and the selected one). A
@@ -72,7 +72,7 @@ local function fill_bar(frame, player)
             items = names,
             selected_index = selected,
             tags = { group = "preset", action = "switch" },
-            tooltip = { "tooltip.preset-select" },
+            tooltip = preset_manager.describe(presets.selected(controller), { "tooltip.preset-select" }),
         }
         -- A drop-down is as wide as its text: squashable, so a long preset name
         -- is cut off rather than pushing the buttons out of the window.
@@ -82,6 +82,21 @@ local function fill_bar(frame, player)
     end
     -- (narrow window: switching only)
     if ui.narrow then return end
+    if mode == "rename" then
+        local box = frame.add {
+            type = "text-box",
+            name = "preset_description",
+            text = presets.selected(controller).description or "",
+            tags = { group = "preset", action = "describe" },
+            tooltip = { "tooltip.preset-description" },
+        }
+        box.word_wrap = true
+        box.style.horizontally_stretchable = true
+        box.style.minimal_width = 0
+        box.style.maximal_width = 1000
+        box.style.height = 80
+        box.style.top_margin = 4
+    end
     tool_button(bar, "preset_new", "utility/add", "preset-new", "new")
     tool_button(bar, "preset_rename", "utility/rename_icon", "preset-rename", "toggle_rename",
         { auto_toggle = true, toggled = mode == "rename" })
@@ -173,18 +188,22 @@ lib["follow_smoothing"] = function(e)
     state.layers_changed(e.player_index)
 end
 
---- @param player LuaPlayer
---- @param mode "rename"
-local function toggle_mode(player, mode)
-    local ui = state.ui(player.index)
-    ui.preset_mode = ui.preset_mode ~= mode and mode or nil
-    lib.refresh(player)
-end
-
+--- The name and description fields, or back to the drop-down, keeping the name typed.
 --- @param e EventData.on_gui_click
 lib["toggle_rename"] = function(e)
     local player = game.get_player(e.player_index)
-    if player then toggle_mode(player, "rename") end
+    if not player then return end
+    local controller = state.get(e.player_index)
+    local ui, field = controller.ui, window.find(player, "preset_name")
+    if ui.preset_mode and field then presets.rename(controller, presets.selected(controller).id, field.text) end
+    ui.preset_mode = not ui.preset_mode and "rename" or nil
+    lib.refresh(player)
+end
+
+--- The description, as it's typed.
+--- @param e EventData.on_gui_text_changed
+lib["describe"] = function(e)
+    presets.selected(state.get(e.player_index)).description = presets.clean_description(e.element.text)
 end
 
 --- @param e EventData.on_gui_click

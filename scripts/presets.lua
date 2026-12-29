@@ -17,6 +17,9 @@
 --- layers are laid out from one track (build/plan/guide.lua). Presets from before
 --- that, and their export strings, have neither field: they don't.
 ---
+--- A preset can have a `description`, shown in its tooltips. nil: it never had one;
+--- "": the player cleared it, so describe_builtin leaves it alone.
+---
 --- Export strings hold the layers as plain data: per layer the item, quality,
 --- offset and the type's own settings (not derived values like size or wire reach,
 --- which come from the prototypes when importing). Import rebuilds every layer the
@@ -40,6 +43,8 @@ lib.MAX_DEPTH = 100
 lib.MAX_PRESETS = 200
 --- Layers further out than this are dropped on import.
 lib.MAX_LAYER = 50
+--- A description's length, in bytes.
+lib.MAX_DESCRIPTION = 500
 
 --- The Smoothing of presets that follow the rails: the rail layer's own setting's range.
 lib.SMOOTHING = { min = 0, max = 6, default = 2 }
@@ -61,6 +66,18 @@ local function deep_copy(value)
     local out = {}
     for k, v in pairs(value) do out[k] = deep_copy(v) end
     return out
+end
+
+--- @param text any
+--- @return string|nil  # nil: not a text
+function lib.clean_description(text)
+    if type(text) ~= "string" then return nil end
+    text = text:gsub("^%s+", ""):gsub("%s+$", "")
+    if #text <= lib.MAX_DESCRIPTION then return text end
+    local cut = lib.MAX_DESCRIPTION
+    -- (not in the middle of a UTF-8 character)
+    while cut > 0 and text:byte(cut + 1) >= 128 and text:byte(cut + 1) < 192 do cut = cut - 1 end
+    return text:sub(1, cut)
 end
 
 --- @param layers table<integer, Layer>
@@ -247,7 +264,7 @@ end
 function lib.copy(controller, id)
     if tree.count(controller, id) > lib.room(controller) then return nil end
     local copy = tree.copy(controller, id, function(preset)
-        return { name = lib.unique_name(controller.presets, preset.name), layers = copy_layers(preset.layers),
+        return { name = lib.unique_name(controller.presets, preset.name), description = preset.description, layers = copy_layers(preset.layers),
             follow_rails = preset.follow_rails, smoothing = preset.smoothing }
     end)
     if not copy then return nil end
@@ -329,7 +346,7 @@ function lib.to_data(preset)
         table.insert(layers, entry)
     end
     table.sort(layers, function(a, b) return a.idx < b.idx end)
-    return { format = lib.FORMAT, version = lib.VERSION, name = preset.name, layers = layers,
+    return { format = lib.FORMAT, version = lib.VERSION, name = preset.name, description = preset.description, layers = layers,
         follow_rails = preset.follow_rails, smoothing = preset.smoothing }
 end
 
@@ -379,7 +396,8 @@ function lib.from_data(data, make_layer)
     end
     local name = tree_lib.clean_name(type(data.name) == "string" and data.name or "")
     local smoothing = int(data.smoothing)
-    return { name = name ~= "" and name or "Imported", layers = layers, follow_rails = data.follow_rails == true or nil,
+    return { name = name ~= "" and name or "Imported", description = lib.clean_description(data.description), layers = layers,
+        follow_rails = data.follow_rails == true or nil,
         smoothing = smoothing and math.max(lib.SMOOTHING.min, math.min(lib.SMOOTHING.max, smoothing)) }, missing
 end
 
@@ -549,6 +567,25 @@ function lib.give_showcase(controller)
             end
         end
     end
+end
+
+--- Give the built-in presets a player got before there were descriptions theirs: those
+--- still in the built-in folder under their name (or numbered, as add_builtin does).
+--- @param controller Controller
+function lib.describe_builtin(controller)
+    local folder = controller.builtin_folder
+    if not controller.preset_nodes[folder] then return end
+    local descriptions = {}
+    local function read(strings)
+        for _, preset in ipairs(lib.builtin(strings)) do descriptions[preset.name] = preset.description end
+    end
+    read()
+    for _, release in ipairs(builtin_strings.showcase) do read(release.presets) end
+    tree.each(controller, function(preset)
+        if preset.description == nil then
+            preset.description = descriptions[preset.name] or descriptions[preset.name:gsub(" %d+$", "")]
+        end
+    end, folder)
 end
 
 --- Add the presets of an export string (encoded, or plain JSON).

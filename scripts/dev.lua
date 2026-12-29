@@ -115,6 +115,12 @@ remote.add_interface("bezierio-dev", {
         element.text = text
         interactions.handle_event(event("on_gui_confirmed", player_index, element, { text = text }))
     end,
+    --- Text typed in a text box, which has no Enter.
+    type_text = function(player_index, path, text)
+        local element = as_player(player_index, find(player_index, path))
+        element.text = text
+        interactions.handle_event(event("on_gui_text_changed", player_index, element, { text = text }))
+    end,
     set_elem = function(player_index, path, value)
         local element = as_player(player_index, find(player_index, path))
         element.elem_value = value

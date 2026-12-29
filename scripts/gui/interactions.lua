@@ -24,6 +24,7 @@ lib.routed_types = {
     [defines.events.on_gui_click] = {["button"] = true, ["sprite-button"] = true, ["label"] = true, ["empty-widget"] = true}, -- (empty: row grips)
     [defines.events.on_gui_elem_changed] = {["choose-elem-button"] = true},
     [defines.events.on_gui_confirmed] = {["textfield"] = true},
+    [defines.events.on_gui_text_changed] = {["text-box"] = true}, -- (they have no on_gui_confirmed)
     [defines.events.on_gui_value_changed] = {["slider"] = true},
     [defines.events.on_gui_checked_state_changed] = {["checkbox"] = true},
     [defines.events.on_gui_selection_state_changed] = {["drop-down"] = true},
@@ -103,6 +104,7 @@ script.on_event(defines.events.on_gui_leave, lib.handle_hover)
 script.on_event(defines.events.on_gui_click, lib.handle_event)
 script.on_event(defines.events.on_gui_elem_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_confirmed, lib.handle_event)
+script.on_event(defines.events.on_gui_text_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_value_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_checked_state_changed, lib.handle_event)
 script.on_event(defines.events.on_gui_selection_state_changed, lib.handle_event)

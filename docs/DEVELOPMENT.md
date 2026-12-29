@@ -234,7 +234,7 @@ storage.controllers[player_index]
                         work = {revision, plan (PlannerJob), draw (progress)}}
     draft     a drawing not in nodes yet: what the pointer starts while none is selected
     queue     ids of unselected drawings with something left to plan or draw
-    presets   {{id, parent, name, layers = {[k] = Layer}, hidden, follow_rails, smoothing}}     (layer k: … -1, 0, 1 …):
+    presets   {{id, parent, name, description, layers = {[k] = Layer}, hidden, follow_rails, smoothing}}     (layer k: … -1, 0, 1 …):
               the presets of preset_nodes, in the tree's order (presets.lua: sync);
               follow_rails and its smoothing: see Follow the rails (nil: off, as in every preset from before it)
     preset_nodes  {[id] = Folder | Preset} (1: the root folder), next_preset_node
@@ -1198,6 +1198,12 @@ unique across all of them):
   a preset's data or `{name, children}`. `presets.import_data` takes either: what
   can't be read, or doesn't fit under `MAX_PRESETS`, is left out.
 
+  A preset's `description` (`MAX_DESCRIPTION` bytes at most) is shown in the tooltip of its
+  row and of the preset bar's drop-down, and edited with the name (the bar's pencil).
+  It's kept as it's typed: a text box has no `on_gui_confirmed`. nil means it never had
+  one, `""` that the player cleared it: `presets.describe_builtin` fills in only the
+  first, for built-in presets given before there were descriptions.
+
   **Built-in presets** (`scripts/builtin_presets.lua`, export strings) are in a
   folder, `Built-in` (`presets.add_builtin`). It's all a new player has: there's a
   `Default` only if none can be read. Players from before it get it beside their own
@@ -1381,7 +1387,7 @@ parallel on 24 threads):
 | `preview.lua` | The preview covers each planned cell as often as before the runs were joined into blocks, in the world and on the map, and stops at the limit. |
 | `curve_edit.lua` | Inserting (including where a shift-click goes); reversing keeps the points and samples the curve backwards. |
 | `layers.lua` | Which layer settings survive picking another item (`registry.carry_over`). |
-| `presets.lua` | The presets' tree and flat list: folders, moving, copying, deleting, hiding, one always shown; export data round trip, folders too, and import validation. |
+| `presets.lua` | The presets' tree and flat list: folders, moving, copying, deleting, hiding, one always shown; export data round trip, folders too, and import validation; descriptions, and filling in the built-in presets'. |
 | `drawings.lua` | The tree: moving in and out of folders, copying, deleting, names; visibility through folders; presets in use; which drawing a click is on, for every curve kind; export data round trip, broken data refused with nothing added, presets reused, the preset limit. |
 | `export_string.lua` | Plain JSON indented to read, values kept as written; what isn't JSON comes back unchanged. |
 | `layer_types.lua` | Turret facing (both sides, inward) and non-square footprints (other types too), ammo, lamp colours (RGB; cyclic colormaps with length and phase, seamless; stretched colormaps from the curve's start to its end, on a bend too; the preview matching the planned lamps) and always on, radar and lightning attractor spacing, land mine density, determinism and wires; side wall layers around a circle joined side by side. |

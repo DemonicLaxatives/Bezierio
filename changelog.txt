@@ -4,6 +4,7 @@ Date: 00.00.0000
   Features:
     - Follow the rails, a setting of the whole preset, above the layer list of presets with a rail layer: all layers are laid out from one smoothed track, so nothing runs into the rails, and tracks beside each other stay evenly spaced. It has one Smoothing for all layers. On for new presets; the ones you have keep it off until you switch it on.
     - Built-in presets showing what a release brings, in Built-in / release showcase. The first two follow the rails: a double track between walls, and four tracks.
+    - Presets can have a description, shown in their tooltips in the main window and the preset manager, and kept in export strings and blueprints. The preset bar's pencil button edits it with the name. The built-in presets have one, also those you got before.
   Changes:
     - New players' built-in railway preset follows the rails.
   Bugfixes:

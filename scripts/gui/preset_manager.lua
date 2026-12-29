@@ -13,6 +13,16 @@ local drawings = require("scripts.drawings")
 local presets = require("scripts.presets")
 local tree_window = require("scripts.gui.tree_window")
 
+--- A preset's description, above what else its tooltip says.
+--- @param preset PresetNode|Preset
+--- @param text LocalisedString|nil
+--- @return LocalisedString|nil
+local function describe(preset, text)
+    local description = preset.description
+    if not description or description == "" then return text end
+    return text and { "", description, "\n\n", text } or description
+end
+
 local win = tree_window.of {
     name = "bezierio_preset_window", window = "preset_manager", prefix = "preset_manager", group = "preset",
     nodes = "preset_nodes", mark = "preset_node", rename = "manager_rename", delete = "manager_delete",
@@ -22,7 +32,7 @@ local win = tree_window.of {
         if node.id == presets.ROOT then return { caption = { "label.preset-root" } } end
         local controller = storage.controllers[player.index]
         local shown = presets.shown(controller, node)
-        return { tooltip = not shown and not node.children and { "tooltip.preset-manager-hidden" } or nil, grey = not shown }
+        return { tooltip = describe(node, not shown and not node.children and { "tooltip.preset-manager-hidden" } or nil), grey = not shown }
     end,
     toggles = { {
         name = "visible",
@@ -63,6 +73,7 @@ local win = tree_window.of {
 
 --- @class PresetManager: TreeWindowLib
 local lib = setmetatable({}, { __index = win })
+lib.describe = describe
 
 --- @param player LuaPlayer
 function lib.open(player)

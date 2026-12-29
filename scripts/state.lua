@@ -23,7 +23,7 @@ local lib = {}
 --- @field node integer|nil              # the drawing manager's marked row: a drawing or folder (nil: the root)
 --- @field selected_point integer|nil   # control point the pointer moves (until right-click)
 --- @field selected_layer integer        # layer shown in the detail pane
---- @field preset_mode "rename"|nil  # the preset bar shows the rename box (window only)
+--- @field preset_mode "rename"|nil  # the preset bar shows the name and description fields (window only)
 --- @field pointer_mode "move"|nil        # clicks move the curve (until right-click)
 --- @field stroke {start: Vector, points: Vector[], lines: LuaRenderObject[]}|nil  # a pencil drag under way, from start (custom_input.lua)
 --- @field drag {idx: integer, from: Vector, start: Vector}|nil  # a point (or tab step) dragged with the pencil: where it was, where the drag started (custom_input.lua)
@@ -49,6 +49,7 @@ local lib = {}
 --- @field hidden true|nil                 # left out of the main window's drop-down, with all that's in it (preset manager)
 
 --- @class Preset: PresetNode
+--- @field description string|nil          # shown in its tooltips (nil: never had one, "": cleared)
 --- @field layers table<integer, Layer>   # layer index (… -1, 0, 1 …) -> layer
 --- @field follow_rails true|nil           # all layers are laid out from one track (does nothing without a rail layer)
 --- @field smoothing integer|nil           # ... with this Smoothing (nil: presets.SMOOTHING.default), instead of the rail layers' own
@@ -113,6 +114,7 @@ local function give_builtin_presets(controller)
     if not lib.with_builtin_presets or not (helpers and helpers.decode_string and prototypes) then return end
     if not controller.builtin_folder then presets_lib.add_builtin(controller) end
     presets_lib.give_showcase(controller)
+    presets_lib.describe_builtin(controller)
 end
 
 --- @return Controller
@@ -253,7 +255,7 @@ end
 --- Mods, prototypes, startup settings or migrations changed
 --- (script.on_configuration_changed). Rebuild everything derived: running jobs
 --- refer to plans for prototypes that may be gone, and drawings may be stale. Fill
---- in settings, and the built-in presets, added since the data was saved.
+--- in settings, and the built-in presets and their descriptions, added since the data was saved.
 function lib.on_configuration_changed()
     storage.rebuild_needed = nil
     if storage.schema_version ~= lib.SCHEMA_VERSION then

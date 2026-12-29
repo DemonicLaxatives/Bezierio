@@ -245,6 +245,41 @@ do
     check(presets.from_data({ format = "bezierio-preset", version = 1, layers = {}, follow_rails = "yes" }, make_layer).follow_rails == nil, "anything but true: doesn't")
 end
 
+-- Descriptions: copied, exported and imported along; the built-in presets' filled in
+do
+    local controller = list("Old")
+    check(data.description == nil and presets.from_data(data, make_layer).description == nil, "a preset without one: none in its string")
+    controller.presets[1].description = "What it's for"
+    presets.duplicate(controller)
+    check(presets.selected(controller).description == "What it's for", "description copied")
+    local got = presets.from_data(presets.to_data(controller.presets[1]), make_layer)
+    check(got and got.description == "What it's for", "description exported and imported")
+    check(presets.clean_description("  a\nb \n") == "a\nb" and presets.clean_description("  ") == "" and presets.clean_description(5) == nil, "trimmed, line breaks kept, only texts")
+    check(#presets.clean_description(("x"):rep(600)) == 500 and presets.clean_description("x" .. ("é"):rep(300)) == "x" .. ("é"):rep(249), "cut at 500 bytes, between characters")
+
+    local c = list("railway", "Mine")
+    c.builtin_folder = presets.new_folder(c)
+    local inner = presets.new_folder(c)
+    presets.place(c, inner, c.builtin_folder, true)
+    for i, name in ipairs({ "railway 2", "wall", "own", "changed" }) do
+        presets.new(c)
+        presets.rename(c, presets.selected(c).id, name)
+        presets.place(c, presets.selected(c).id, i == 1 and inner or c.builtin_folder, true)
+    end
+    c.preset_nodes[id(c, "wall")].description, c.preset_nodes[id(c, "changed")].description = "", "Changed"
+    local builtin = presets.builtin
+    presets.builtin = function(strings)
+        return strings and {} or { { name = "railway", description = "R" }, { name = "wall", description = "W" }, { name = "changed", description = "C" } }
+    end
+    presets.describe_builtin(c)
+    local function of(name) return c.preset_nodes[id(c, name)].description end
+    check(of("railway 2") == "R" and of("railway") == nil, "filled in for the built-in one, numbered, not a player's own")
+    check(of("wall") == "" and of("changed") == "Changed" and of("own") == nil, "not where cleared or written, nor for others in the folder")
+    presets.delete(c, c.builtin_folder)
+    presets.describe_builtin(c)
+    presets.builtin = builtin
+end
+
 -- JSON gives floats and may drop or garble things
 local float = helpers.deepcopy(data)
 for _, entry in ipairs(float.layers) do entry.idx = entry.idx + 0.0; entry.offset = (entry.offset or 0) + 0.0 end

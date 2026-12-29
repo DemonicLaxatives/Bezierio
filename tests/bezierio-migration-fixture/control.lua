@@ -50,6 +50,7 @@ local function verify(when)
   local showcase = builtin and c.preset_nodes[builtin.children[4]]
   local release = showcase and showcase.children and c.preset_nodes[showcase.children[1]]
   check(showcase and showcase.name == "release showcase" and release and release.name == "v0.5.0" and #release.children == 2, "and the release showcase in it")
+  check(builtin and c.preset_nodes[builtin.children[1]].description, "described")
   check(s.rebuild_needed == nil, "rebuilt")
   if #problems == 0 then
     log("MIGRATION PASS (" .. when .. ")")
