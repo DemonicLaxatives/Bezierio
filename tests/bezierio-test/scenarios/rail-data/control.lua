@@ -195,6 +195,114 @@ script.on_event(defines.events.on_tick, function(e)
     end
   end
 
+  -- Overlaps: which pieces cross each other (the game's own answer), by where the
+  -- second lies relative to the first. Its rule isn't simply how near they are: ones
+  -- touching at their tips don't cross. Pieces going on from each other aren't listed;
+  -- ones going off from the same end (a switch) are.
+  local shapes, listed = {}, {}
+  local function add_shape(d, ext)
+    local key = ext.name .. "/" .. ext.direction
+    if listed[key] then return end
+    listed[key] = true
+    local px, py = next(data.ends[d]):match("(%d),(%d)")
+    shapes[#shapes + 1] = { key = key, name = ext.name, direction = ext.direction, x = 360 + px + ext.x, y = py + ext.y, ramp = ext.name == "rail-ramp" }
+  end
+  for d = 0, 15 do
+    for _, entry in pairs(data.ends[d]) do for _, ext in ipairs(entry.extensions) do add_shape(d, ext) end end
+  end
+  for d = 0, 15 do if data.ramps.up[d] then add_shape(d, data.ramps.up[d]) end end
+  table.sort(shapes, function(a, b) return a.key < b.key end)
+  --- For every pair, the offsets (packed: (dx + 32) * 64 + dy + 32) at which they cross.
+  local function overlaps(level)
+    local out = {}
+    local function name_of(shape) return shape.ramp and shape.name or level .. shape.name end
+    for i, a in ipairs(shapes) do
+      local first = s.create_entity { name = name_of(a), position = { a.x, a.y }, direction = a.direction, force = force }
+      out[a.key] = {}
+      for j = i, #shapes do
+        local b, found = shapes[j], {}
+        local reach = (a.ramp or b.ramp) and 18 or 10
+        for ox = -reach, reach, 2 do
+          for oy = -reach, reach, 2 do
+            local x, y = b.x + ox, b.y + oy
+            local other = (i ~= j or ox ~= 0 or oy ~= 0) and
+              s.create_entity { name = name_of(b), position = { x, y }, direction = b.direction, force = force }
+            if other then
+              for _, rail in pairs(first.get_rail_segment_overlaps()) do
+                if rail == other then found[#found + 1] = (x - a.x + 32) * 64 + y - a.y + 32 end
+              end
+              other.destroy()
+            end
+          end
+        end
+        if found[1] then out[a.key][b.key] = found end
+      end
+      first.destroy()
+    end
+    return out
+  end
+  data.overlaps = overlaps("")
+  if prototypes.entity["elevated-straight-rail"] then
+    -- (elevated pieces cross each other like the ones on the ground, and never a ramp)
+    local up, differs = overlaps("elevated-"), 0
+    for _, a in ipairs(shapes) do
+      for _, b in ipairs(shapes) do
+        local ground, elevated = data.overlaps[a.key][b.key], up[a.key][b.key]
+        if a.ramp ~= b.ramp then ground = nil end
+        if serpent.line(ground) ~= serpent.line(elevated) then
+          differs = differs + 1
+          log("RAILDATA-OVERLAPS elevated differs: " .. a.key .. " " .. b.key)
+        end
+      end
+    end
+    log("RAILDATA-OVERLAPS elevated pairs that differ: " .. differs)
+  end
+
+  -- Where a piece leaves no room for a signal: the tiles, relative to its position,
+  -- where one can't stand beside other track (whose joints' own pieces never block it).
+  -- Fewer than `cells`: a signal is smaller than a wall.
+  data.signal_blocks = {}
+  local blocks = {}
+  for _, b in ipairs(shapes) do data.signal_blocks[b.key], blocks[b.key] = {}, {} end
+  for d = 0, 15 do
+    local key, entry = next(data.ends[d])
+    local px, py = key:match("(%d),(%d)")
+    local jx, jy = 360 + px, tonumber(py)
+    local _, back = next(data.ends[(d + 8) % 16])
+    local ext, loc = back.extensions[1], entry.signals.out_signal_location
+    local rail = s.create_entity { name = ext.name, position = { jx + ext.x, jy + ext.y }, direction = ext.direction, force = force }
+    local spot = { x = jx + loc.x, y = jy + loc.y }
+    local function free()
+      return s.can_place_entity { name = "rail-signal", position = spot, direction = loc.direction, force = force,
+        build_check_type = defines.build_check_type.manual }
+    end
+    if not free() then log("RAILDATA-SIGNAL no room at a joint facing " .. d) end
+    for _, b in ipairs(shapes) do
+      local reach = b.ramp and 14 or 8
+      for ox = -reach, reach, 2 do
+        for oy = -reach, reach, 2 do
+          local x, y = b.x + ox, b.y + oy
+          local other = not s.find_entity(b.name, { x, y }) and
+            s.create_entity { name = b.name, position = { x, y }, direction = b.direction, force = force }
+          if other then
+            local at_joint = false
+            for _, which in ipairs({ defines.rail_direction.front, defines.rail_direction.back }) do
+              local at = other.get_rail_end(which).location.position
+              if at.x == jx and at.y == jy then at_joint = true end
+            end
+            local dx, dy = math.floor(spot.x) - x, math.floor(spot.y) - y
+            if not at_joint and not blocks[b.key][dx .. "," .. dy] and not free() then
+              blocks[b.key][dx .. "," .. dy] = true
+              table.insert(data.signal_blocks[b.key], { dx, dy })
+            end
+            other.destroy()
+          end
+        end
+      end
+    end
+    rail.destroy()
+  end
+
   local count = 0
   for d in pairs(data.ends) do count = count + 1 end
   log("RAILDATA-DIRECTIONS " .. count)
