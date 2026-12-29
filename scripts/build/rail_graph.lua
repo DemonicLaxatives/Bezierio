@@ -25,6 +25,8 @@ local lib = {}
 --- @field track integer|nil # the planned track it's part of
 --- @field forward integer|nil  # ... and the side it's left by going along that
 --- @field crosses integer[]|nil  # the pieces crossing it, once asked for
+--- @field there true|nil    # on the map already
+--- @field gone true|nil     # taken out again (`remove`)
 
 --- @class GraphSignal
 --- @field x number
@@ -155,6 +157,30 @@ function lib.add(g, name, direction, x, y, up)
     return id
 end
 
+local function take_out(list, value)
+    for i, v in ipairs(list) do
+        if v == value then return table.remove(list, i) end
+    end
+end
+
+--- Take a planned piece out again.
+--- @param g RailGraph
+--- @param id integer
+function lib.remove(g, id)
+    local piece = g.pieces[id]
+    assert(not piece.there, "that piece is on the map")
+    for _, other in ipairs(lib.crossings(g, id)) do take_out(g.pieces[other].crosses or {}, id) end
+    for side, e in ipairs(piece.ends) do take_out(g.by_end[lib.key(e)], lib.state(id, side)) end
+    take_out(g.near[bucket(piece.x, piece.y)], id)
+    piece.gone, piece.track = true, nil
+end
+
+--- Pieces were added: ask again what crosses what.
+--- @param g RailGraph
+function lib.forget_crossings(g)
+    for _, piece in ipairs(g.pieces) do piece.crosses = nil end
+end
+
 --- @param g RailGraph
 --- @param signal GraphSignal
 function lib.add_signal(g, signal)
@@ -197,7 +223,10 @@ end
 function lib.load(g, x, y)
     local read = existing_track.read(g.world, x, y)
     if not read then return end
-    for _, rail in ipairs(read.rails) do lib.add(g, rail.name, rail.direction, rail.x, rail.y, rail.up) end
+    for _, rail in ipairs(read.rails) do
+        local id = lib.add(g, rail.name, rail.direction, rail.x, rail.y, rail.up)
+        if id then g.pieces[id].there = true end
+    end
     for _, signal in ipairs(read.signals) do lib.add_signal(g, signal) end
     for _, at in ipairs(read.legacy) do lib.add_legacy(g, at) end
     g.work = g.work + existing_track.COST + 4 * #read.rails

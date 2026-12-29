@@ -3,8 +3,13 @@
 -- gets, and on random track that every one is there, joined up, or marked.
 -- Usage: lua5.4 tests/unit/connections.lua
 local helpers = dofile((arg[0]:match("^(.*)/tests/unit/") or ".") .. "/tests/unit/helpers.lua")
+local track_helpers = dofile(helpers.repo .. "/tests/unit/track_helpers.lua")
+local existing_track = require("scripts.build.existing_track")
+local graph = require("scripts.build.rail_graph")
 local rails = require("scripts.build.rails")
 local turns = require("scripts.build.turns")
+
+local lay = track_helpers.lay
 
 local cases, failures = 0, 0
 local function check(label, got, want)
@@ -113,6 +118,39 @@ do
     check("far out: as many ends tried", tried, near)
 end
 check("157.5 is too sharp", new_search(4, 11, { 0, 0 }), nil)
+
+-- Taking pieces out, and which ones are on the map -------------------------------------
+
+do
+    local g = graph.new()
+    local new = lay(g, -40, 1, 4, "s60", 1)
+    lay(g, 1, -40, 8, "s60")
+    local id = graph.parts(new[21]) -- (crosses the other at (1, 1))
+    local other = graph.crossings(g, id)[1]
+    check("crosses", graph.crossings(g, other)[1], id)
+    graph.remove(g, id)
+    check("removed: crossed no more", #graph.crossings(g, other), 0)
+    check("... and leads nowhere", #graph.after(g, new[20]), 0)
+    check("... it's gone", g.pieces[id].gone and g.pieces[id].track == nil, true)
+    check("... and can be laid again", select(2, pcall(lay, g, 0, 1, 4, "s", 1))[1] ~= new[21], true)
+    check("... crossed as before the new one", #graph.crossings(g, other), 0)
+    graph.forget_crossings(g)
+    check("... till asked again", #graph.crossings(g, other), 1)
+end
+do
+    -- (0,1) to (20,1) is on the map; planned are (10,1) to (30,1), before that's read
+    local things = {}
+    for x = 1, 19, 2 do things[#things + 1] = { "straight-rail", x, 1, 4 } end
+    local g = graph.new(existing_track.new(track_helpers.surface(things), { valid = true }))
+    local new = lay(g, 10, 1, 4, "s10", 1)
+    graph.crossings(g, (graph.parts(new[1])))
+    local function there(state) return g.pieces[(graph.parts(state))].there or false end
+    check("planned where one is already", there(new[1]), true)
+    check("only planned", there(new[8]), false)
+    local before = graph.before(g, new[1])[1]
+    check("read from the map", there(before), true)
+    check("one that's there can't be taken out", pcall(graph.remove, g, (graph.parts(new[1]))), false)
+end
 
 print(string.format("%d/%d checks passed", cases - failures, cases))
 os.exit(failures == 0 and 0 or 1)

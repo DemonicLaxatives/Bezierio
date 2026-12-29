@@ -7,15 +7,12 @@
 --- Trains that run both ways on a track need its signals in pairs: there, every joint
 --- used gets one for each way, both chain signals (two trains must not enter it from both ends).
 local graph = require("scripts.build.rail_graph")
+local directions = require("scripts.build.travel")
 
 local lib = {}
 
 --- Pieces looked at each way for room for a signal, before giving up.
 lib.REACH = 60
---- How far (tiles) existing track is followed for signals telling which way it runs.
-lib.DIRECTION_REACH = 200
---- Map chunks read at once for that: the next ones in another step.
-local READS = 2
 --- A signal up to this far (tiles) before the one at a crossing is needless.
 lib.NEAR = 12
 --- Crossings without signals closer than this (tiles) are one mark.
@@ -66,8 +63,8 @@ local LEGACY_NEAR = 5
 --- @field at table<integer, integer>   # piece -> the planned track whose crossing it's in
 --- @field list integer[]               # those pieces, in order
 --- @field looks CrossingLook[]|nil     # choose: those left for the piece at the cursor
---- @field runs table<integer, boolean> # state -> whether trains go that way
---- @field reads integer|nil         # chunks read at which working out `runs` stops for now (see `known`)
+--- @field travel Travel
+--- @field runs table<integer, boolean> # state -> whether trains go that way (travel.runs)
 --- @field chosen ChosenJoint[]
 --- @field by_joint table<integer, integer>  # joint key -> index in chosen
 --- @field spots table<integer, GraphSignal>  # joint key -> where its signal is or goes
@@ -82,7 +79,8 @@ local LEGACY_NEAR = 5
 --- @param tracks CrossingTrack[]
 --- @return CrossingsJob
 function lib.new(g, tracks)
-    return { graph = g, tracks = tracks, stage = "find", cursor = 1, at = {}, list = {}, runs = {}, chosen = {}, by_joint = {},
+    local travel = directions.new(g, tracks)
+    return { graph = g, tracks = tracks, stage = "find", cursor = 1, at = {}, list = {}, travel = travel, runs = travel.runs, chosen = {}, by_joint = {},
         spots = {}, taken = {}, removed = {}, inside = {}, signals = {}, removals = {}, unsignalled = {} }
 end
 
@@ -97,112 +95,6 @@ local function mark(job, x, y)
 end
 
 local function is_foreign(job, state) return job.graph.pieces[(graph.parts(state))].track == nil end
-
---- Whether trains leave a planned piece by a side.
---- @param job CrossingsJob
---- @param piece GraphPiece
---- @param side integer
---- @return boolean
-local function track_runs(job, piece, side)
-    local travel = job.tracks[piece.track].travel
-    return travel == 0 or (travel == 1) == (side == piece.forward)
-end
-
---- Whether `known` has read enough of the map for now.
---- @param job CrossingsJob
---- @return boolean
-local function read_enough(job)
-    return job.reads ~= nil and #job.graph.world.chunks >= job.reads
-end
-
---- Whether nothing tells trains not to go on from a state (step: graph.after) or not to
---- come to it (graph.before), up to the next signal: one for the other way only, or
---- planned track that goes the other way.
---- @param job CrossingsJob
---- @param from integer
---- @param step fun(g: RailGraph, state: integer): integer[]
---- @return boolean
-local function open_way(job, from, step)
-    local g, seen, stack = job.graph, { [from] = true }, { { from, 0 } }
-    while stack[1] and not read_enough(job) do
-        local state, far = table.unpack(table.remove(stack))
-        local others = step(g, state)
-        -- (the joint between: where the earlier of the two leads)
-        local joint = step == graph.after and graph.joint(g, state) or graph.turned(graph.joint(g, graph.back(state)))
-        if graph.signal(g, joint, true) or far > lib.DIRECTION_REACH or not others[1] then return true end
-        if not graph.signal(g, graph.turned(joint), true) then
-            for _, other in ipairs(others) do
-                local id, side = graph.parts(other)
-                local piece = g.pieces[id]
-                if piece.track then
-                    if track_runs(job, piece, side) then return true end
-                elseif not seen[other] then
-                    seen[other] = true
-                    stack[#stack + 1] = { other, far + piece.length }
-                end
-            end
-        end
-    end
-    return false
-end
-
---- Whether trains go through a piece this way: planned track's direction, else what the
---- signals along it say. Without any (or with contradicting ones), both ways.
---- @param job CrossingsJob
---- @param state integer
---- @return boolean|nil  # nil: stopped for now, only in `known`
-local function runs(job, state)
-    if job.runs[state] == nil then
-        local id, side = graph.parts(state)
-        local piece, back = job.graph.pieces[id], graph.back(state)
-        if piece.track then
-            job.runs[state], job.runs[back] = track_runs(job, piece, side), track_runs(job, piece, 3 - side)
-        else
-            local a = open_way(job, state, graph.after) and open_way(job, state, graph.before)
-            local b = open_way(job, back, graph.after) and open_way(job, back, graph.before)
-            if read_enough(job) then return nil end
-            job.runs[state], job.runs[back] = a or not b, b or not a
-            -- (the same along plain track, without following it again from every piece)
-            for _, from in ipairs({ state, back }) do
-                local g, way, other_way = job.graph, job.runs[from], job.runs[graph.back(from)]
-                for _ = 1, lib.REACH do
-                    local at, next_ones = graph.joint(g, from), graph.after(g, from)
-                    if #next_ones ~= 1 or #graph.before(g, next_ones[1]) ~= 1 or graph.signal(g, at, true)
-                        or graph.signal(g, graph.turned(at), true) then break end
-                    from = next_ones[1]
-                    if job.runs[from] ~= nil or not is_foreign(job, from) then break end
-                    job.runs[from], job.runs[graph.back(from)] = way, other_way
-                end
-            end
-        end
-    end
-    return job.runs[state]
-end
-
---- Whether it's worked out which ways trains go through a piece (`runs`). If not, it has
---- read some of the map: ask again in another step, it gets further with that read.
---- @param job CrossingsJob
---- @param state integer
---- @return boolean
-local function known(job, state)
-    local world = job.graph.world
-    job.reads = world and #world.chunks + READS
-    local way = runs(job, state)
-    job.reads = nil
-    return way ~= nil
-end
-
---- @param job CrossingsJob
---- @param state integer
---- @return boolean
-local function both_ways(job, state) return runs(job, state) == true and runs(job, graph.back(state)) == true end
-
---- The states next to one that trains use.
-local function used(job, states)
-    local out = {}
-    for _, state in ipairs(states) do if runs(job, state) then out[#out + 1] = state end end
-    return out
-end
 
 local function tile(spot) return graph.key({ x = math.floor(spot.x), y = math.floor(spot.y), direction = 0, up = spot.up }) end
 
@@ -264,12 +156,12 @@ local function look(job, one, free)
     local function give_up() mark(job, g.pieces[(graph.parts(from))].x, g.pieces[(graph.parts(from))].y) end
     local state, depth, far = table.unpack(stack[#stack])
     local others = step(g, state)
-    for _, other in ipairs(others) do if not known(job, other) then return end end
+    for _, other in ipairs(others) do if not directions.known(job.travel, other) then return end end
     table.remove(stack)
     far = far + g.pieces[(graph.parts(state))].length
     -- (the track ends: a train standing there has no signal before the crossing)
     if kind == "entry" and not others[1] and far >= job.tracks[track].train then give_up() end
-    for _, other in ipairs(used(job, others)) do
+    for _, other in ipairs(directions.used(job.travel, others)) do
         if not seen[other] then
             seen[other] = true
             -- (the state leading to the joint between the two)
@@ -277,7 +169,7 @@ local function look(job, one, free)
             local at = graph.joint(g, lead)
             local id = graph.parts(other)
             local signal = graph.signal(g, at)
-            local paired = both_ways(job, other)
+            local paired = directions.both_ways(job.travel, other)
             if job.at[id] then
                 -- That piece's crossing has its own entries and exits. A signal right between
                 -- two such pieces would stop a train on them: it goes, or (wired, or its
@@ -322,7 +214,7 @@ end
 --- @return boolean
 local function clear_run(job, state, step)
     local g, far = job.graph, 0
-    while far < lib.DIRECTION_REACH do
+    while far < directions.REACH do
         if step == graph.after then
             -- (the joint this state leads to)
             local at = graph.joint(g, state)
@@ -394,7 +286,7 @@ end
 local function short_exit(job, chosen)
     local g, train = job.graph, job.tracks[chosen.track].train
     local seen, stack = {}, {}
-    for _, state in ipairs(used(job, graph.after(g, chosen.state))) do stack[#stack + 1] = { state, 0 } end
+    for _, state in ipairs(directions.used(job.travel, graph.after(g, chosen.state))) do stack[#stack + 1] = { state, 0 } end
     while stack[1] do
         local state, far = table.unpack(table.remove(stack))
         local id = graph.parts(state)
@@ -405,7 +297,7 @@ local function short_exit(job, chosen)
             local at = graph.joint(g, state)
             local i, signal = job.by_joint[graph.key(at)], graph.signal(g, at)
             if i and not job.chosen[i].dropped or signal and not job.removed[graph.key(signal)] then return true end
-            for _, other in ipairs(used(job, graph.after(g, state))) do stack[#stack + 1] = { other, far } end
+            for _, other in ipairs(directions.used(job.travel, graph.after(g, state))) do stack[#stack + 1] = { other, far } end
         end
     end
     return false
@@ -481,11 +373,11 @@ function STAGES.choose(job, i, free)
     local id = job.list[i]
     if not id then return "drop" end
     if not job.looks then
-        if not known(job, graph.state(id, 1)) then return "again" end
+        if not directions.known(job.travel, graph.state(id, 1)) then return "again" end
         job.looks = {}
         for side = 1, 2 do
             local state = graph.state(id, side)
-            for _, kind in ipairs(runs(job, state) and { "entry", "exit" } or {}) do
+            for _, kind in ipairs(directions.runs(job.travel, state) and { "entry", "exit" } or {}) do
                 table.insert(job.looks, { from = state, kind = kind, track = job.at[id], seen = { [state] = true }, stack = { { state, 0, 0 } } })
             end
         end
@@ -528,7 +420,7 @@ function STAGES.inside(job, i)
     end
     while stack[1] do
         local state, depth = table.unpack(table.remove(stack))
-        for _, other in ipairs(depth < lib.REACH and used(job, graph.before(g, state)) or {}) do
+        for _, other in ipairs(depth < lib.REACH and directions.used(job.travel, graph.before(g, state)) or {}) do
             local at = graph.joint(g, other)
             if job.by_joint[graph.key(at)] then
                 instead[#instead + 1] = job.spots[graph.key(at)]
