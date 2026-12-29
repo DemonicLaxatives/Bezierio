@@ -9,6 +9,7 @@
 --- the line and how far their direction is from the line's; the first piece of the
 --- best sequence is laid. Plain functions on data (no game API).
 local data = require("scripts.build.rail_data")
+local heaps = require("scripts.build.heap")
 
 local lib = {}
 
@@ -59,11 +60,12 @@ lib.WIDEN = 0.5
 
 --- The extensions at an end facing `direction` (relative to the end).
 --- @param direction integer
-local function extensions(direction)
+function lib.extensions(direction)
     local by_parity = data.ends[direction]
     local _, entry = next(by_parity)
     return entry.extensions
 end
+local extensions = lib.extensions
 
 --- Signal locations at an end facing `direction` (relative to the end).
 --- @param direction integer
@@ -490,35 +492,6 @@ local function turned(line)
     return out
 end
 
---- @param heap DetourEnd[]
---- @param node DetourEnd
-local function push(heap, node)
-    local i = #heap + 1
-    while i > 1 do
-        local up = math.floor(i / 2)
-        if heap[up].cost <= node.cost then break end
-        heap[i], i = heap[up], up
-    end
-    heap[i] = node
-end
-
---- @param heap DetourEnd[]
---- @return DetourEnd|nil  # the cheapest, taken out
-local function pop(heap)
-    local top, last = heap[1], table.remove(heap)
-    local n = #heap
-    if n == 0 then return top end
-    local i = 1
-    while 2 * i <= n do
-        local k = 2 * i
-        if k < n and heap[k + 1].cost < heap[k].cost then k = k + 1 end
-        if heap[k].cost >= last.cost then break end
-        heap[i], i = heap[k], k
-    end
-    heap[i] = last
-    return top
-end
-
 --- Off the line, past a bend tighter than rails turn, or at the end of a loop that hasn't
 --- met its start: find the way back from a little earlier, however many pieces that takes.
 --- `search` can't: it compares ways of a fixed number of pieces. A straight one is 2 tiles
@@ -570,7 +543,7 @@ local function step_detour(fit, line)
     local slack = fit.smooth and fit.smooth.slack or 0
     local width = lib.DETOUR_WIDTH + (need and lib.WIDEN * math.max(need[1], need[-1]) or 0)
     for used = 1, 100 do
-        local at = detour.tried < lib.DETOUR_ENDS and pop(heap) or nil
+        local at = detour.tried < lib.DETOUR_ENDS and heaps.pop(heap) or nil
         local spare = detour.spare
         if spare and (not at or at.cost > spare.cost + lib.SPIN) then
             lay_detour(fit, line, spare)
@@ -611,7 +584,7 @@ local function step_detour(fit, line)
                     -- (`nearest` carries the line on past its end; a detour has to get back before that)
                     if i == line.n then dist = math.sqrt((x - line.xs[i]) ^ 2 + (y - line.ys[i]) ^ 2) end
                     if dist <= width then
-                        push(heap, {
+                        heaps.push(heap, {
                             x = x, y = y, turned = at.turned + t, hint = math.max(at.hint, i), dist = dist, from = at, ext = ext,
                             cost = at.cost + math.sqrt(ext.goal.x ^ 2 + ext.goal.y ^ 2) * (1 + math.max(0, dist - slack) ^ 2),
                             entered = t ~= 0 and t or at.entered, count = t ~= 0 and 0 or at.count + 1,
