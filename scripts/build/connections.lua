@@ -31,6 +31,10 @@ local lib = {}
 lib.LEG = 40
 --- ... and for turns over a ramp.
 lib.RAMP_LEG = 60
+--- How far apart (tiles) meetings with track on the other level are that share ramps: each
+--- from the nearest one, and any two of them.
+lib.JOIN = 12
+lib.SPAN = 24
 --- How far (tiles) from its end a planned track meets others there, and past it. Past the
 --- end, others may be as far again behind the first one (the second track of a line).
 lib.END = 12
@@ -44,7 +48,7 @@ local ROUTE = 80
 lib.RAMP_ROUTE = 160
 --- Searches for a turn that doesn't touch other track halfway: then one that does will do.
 local AVOID = 5
---- Times all the ramps are placed, those that found no place before the others.
+--- Times all the ramps are placed, those that found no place, or not for all their turns, before the others.
 local ROUNDS = 4
 --- Work units for asking whether a piece fits.
 local FITS_COST = 5
@@ -77,18 +81,40 @@ local TILE_COST = 0.05
 --- @field other true|nil  # they're on different levels
 --- @field pairs {k: integer, id: integer}[]  # pieces that cross: which one of the track, and the other's id
 
---- @class RampWish: {track: integer, at: Vector, travel: 0|1, source: integer, sink: integer}  # a turn over the group's ramp
+--- @class RampTurn: TurnWish  # a turn that needs a ramp
+--- @field track integer
+--- @field at Vector           # its meeting
+--- @field meets EndMeeting|nil  # ... at the end of a track
+--- @field own table<integer, true>  # see MeetingWork
+
+--- @class LookUp  # which turns of a group are there already
+--- @field next integer        # the wish to look at
+--- @field route RouteSearch|nil
+--- @field found MeetingTurn[]
+--- @field missing RampWish[]
+
+--- @class RampWish: {turn: RampTurn, source: integer, sink: integer}  # ... over the group's
+
+--- @class Junction  # meetings whose turns share ramps
+--- @field places Vector[]
+--- @field turns RampTurn[]
 
 --- @class RampRound  # placing all the ramps
 --- @field number integer
 --- @field others integer          # turns there are besides these
 --- @field missing RampWish[]      # without a place
---- @field again ConnectGroup[]    # ... their groups
---- @field best {turns: Turn[], missing: RampWish[]}|nil  # of the rounds before
+--- @field again ConnectGroup[]    # ... their groups, and ones that took more than one ramp
+--- @field ramps integer           # how many it took
+--- @field order ConnectGroup[]    # all of them, as they were taken
+--- @field best {turns: Turn[], missing: RampWish[], ramps: integer}|nil  # of the rounds so far
 
 --- @class ConnectGroup  # turns over one ramp
 --- @field wishes RampWish[]
 --- @field group RampGroup
+--- @field shared true|nil       # by turns of a junction (nil: one turn)
+--- @field part ConnectGroup|nil  # it's what found no place of this one
+--- @field parts ConnectGroup[]|nil  # ... and all those of this one so far, for the next round
+--- @field places integer[]|nil  # where its ramp could stand (RampSearch.places), once that's searched
 
 --- @class TurnWish  # a turn to find
 --- @field from LegEnd[]
@@ -117,11 +143,14 @@ local TILE_COST = 0.05
 --- @field to PlannedEnd
 --- @field travel 0|1
 --- @field supports TrackEnd[]|nil
+--- @field track integer|nil       # over a new ramp
+--- @field meets EndMeeting|nil
 
 --- @class MeetingWork  # the meeting whose turns are being found
 --- @field track integer
 --- @field at Vector
 --- @field other true|nil  # on the other level: turns that aren't there are left to a group
+--- @field meets EndMeeting|nil  # at the end of a track
 --- @field wishes TurnWish[]
 --- @field next integer
 --- @field own table<integer, true>  # pieces of the other track's legs
@@ -158,9 +187,9 @@ local RANK = { up = 1, rail = 2, support = 3, ramp = 4 }
 --- @field graph RailGraph
 --- @field tracks ConnectTrack[]
 --- @field travel Travel
---- @field stage "leave"|"derive"|"mark"|"stand"|"ends"|"find"|"turns"|"ramps"|"done"
+--- @field stage "leave"|"derive"|"mark"|"stand"|"ends"|"find"|"turns"|"routes"|"ramps"|"done"
 --- @field track integer    # leave, find: the track
---- @field cursor integer   # leave, find: its piece; derive, mark: in `queue`; stand: the track; ends: each track's start and stop; turns: the meeting; ramps: the group
+--- @field cursor integer   # leave, find: its piece; derive, mark: in `queue`; stand: the track; ends: each track's start and stop; turns: the meeting; routes, ramps: the group
 --- @field queue {state: integer, far: number, over: boolean|nil}[]|nil  # derive: states to look at; mark: ones on a turn
 --- @field derived table<integer, boolean>|nil  # states that trains only get to from planned track
 --- @field built table<integer, true>  # existing pieces of turns to and from planned track
@@ -172,11 +201,15 @@ local RANK = { up = 1, rail = 2, support = 3, ramp = 4 }
 --- @field skips table<integer, boolean>  # existing pieces: whether they aren't connected to
 --- @field now MeetingWork|nil
 --- @field turns Turn[]
+--- @field wanted RampTurn[]     # the meeting's, or the end's, that need a ramp
+--- @field junctions Junction[]
+--- @field looking ConnectGroup[]  # shared ones, before it's known which turns are there
+--- @field look LookUp|nil
 --- @field groups ConnectGroup[]
 --- @field ramp RampSearch|nil
 --- @field round RampRound|nil
 --- @field supports table<integer, TrackEnd[]>  # what carries the planned tracks up there (chosen here only if some connect to the other level)
---- @field standing table<integer, true>        # ... by place
+--- @field standing table<integer, true>        # ... by place (support_key)
 --- @field ahead integer|nil                    # the piece of the track up to which the map is read for that
 --- @field covered table<integer, "up"|"rail"|"support"|"ramp">  # tiles under the turns found (up: only elevated track) and their supports
 --- @field under table<integer, table<integer, string>>  # ... and under all other track (graph.under_track)
@@ -190,7 +223,7 @@ local RANK = { up = 1, rail = 2, support = 3, ramp = 4 }
 --- @return ConnectionsJob
 function lib.new(g, tracks)
     return { graph = g, tracks = tracks, travel = directions.new(g, tracks), stage = "leave", track = 1, queue = {}, derived = {}, built = {}, inner = {}, cursor = 1,
-        meetings = {}, first = 1, skips = {}, turns = {}, groups = {}, supports = {}, standing = {}, covered = {}, under = {}, turn_ends = {}, cuts = {}, tails = {}, unconnected = {} }
+        meetings = {}, first = 1, skips = {}, turns = {}, wanted = {}, junctions = {}, looking = {}, groups = {}, supports = {}, standing = {}, covered = {}, under = {}, turn_ends = {}, cuts = {}, tails = {}, unconnected = {} }
 end
 
 --- How far a train turns going through a piece (steps, right is positive).
@@ -384,7 +417,8 @@ local function meet(job, k, id, other)
     table.insert(found.pairs, { k = k, id = id })
 end
 
---- The rail ends of a leg, nearest to the meeting first, facing the way trains go.
+--- The rail ends of a leg, nearest to the meeting first, facing the way trains go. (Not the
+--- last one where track ends: a turn would lead nowhere.)
 --- @param g RailGraph
 --- @param state integer  # the piece at the meeting, the way trains go
 --- @param before boolean # the leg they come from
@@ -406,7 +440,9 @@ local function leg(g, state, before, on, own, far, reach)
         if before then e = graph.turned(e) end
         out[#out + 1] = { x = e.x, y = e.y, direction = e.direction, up = e.up, far = far }
         if own then own[id] = true end
-        at = on(at)
+        local next_one = on(at)
+        if not next_one and not graph.onward(g, graph.joint(g, at))[1] then out[#out] = nil end
+        at = next_one
     end
     return out
 end
@@ -463,8 +499,8 @@ local function plan_turns(job, t, id, at, comes, goes, other)
     if not directions.known(job.travel, graph.state(id, 1)) then return nil end
     local wishes, own, reach = {}, {}, other and lib.RAMP_LEG
     local states = directions.used(job.travel, { graph.state(id, 1), graph.state(id, 2) })
-    -- (both used both ways: a turn and the one back are the same)
-    local both = job.tracks[t].travel == 0 and #states == 2
+    -- (both used both ways: a turn and the one back are the same. Not over shared ramps, one down and one up)
+    local both = job.tracks[t].travel == 0 and #states == 2 and not (other and job.tracks[t].levels == "shared")
     for _, from in ipairs(comes) do
         for _, state in ipairs(states) do
             table.insert(wishes, { from = from, to = existing_leg(job, state, false, own, reach), travel = both and 0 or 1 })
@@ -657,6 +693,12 @@ local function takes_support(job, at, here, t, stand)
     return true
 end
 
+--- A support's place, the same for a rail end of the track it carries: other track may pass
+--- there, facing another way.
+--- @param at TrackEnd
+--- @return integer
+local function support_key(at) return graph.key({ x = at.x, y = at.y, direction = at.direction % 8 }) end
+
 --- What carries a turn's elevated track: supports that stand already, on it or on the track
 --- it goes off from, and new ones.
 --- @param job ConnectionsJob
@@ -674,12 +716,12 @@ local function carry(job, pieces, leg, at, here, t, stand)
         return stand and stand(e, t) == "there"
     end
     for _, e in ipairs(leg) do
-        if e.far >= at.far and (e.x - at.x) ^ 2 + (e.y - at.y) ^ 2 <= SUPPORT_REACH ^ 2 and (job.standing[graph.tile(e.x, e.y)] or stands(e)) then held[#held + 1] = e end
+        if e.far >= at.far and (e.x - at.x) ^ 2 + (e.y - at.y) ^ 2 <= SUPPORT_REACH ^ 2 and (job.standing[support_key(e)] or stands(e)) then held[#held + 1] = e end
     end
     for i = 0, #pieces do
         local from, goal = graph.ends_of(pieces[math.max(i, 1)])
         local e = i == 0 and from or goal
-        if e.up and not (e.x == at.x and e.y == at.y and (not at.k or job.standing[graph.tile(e.x, e.y)])) and stands(e) then
+        if e.up and not (e.x == at.x and e.y == at.y and (not at.k or job.standing[support_key(e)])) and stands(e) then
             held[#held + 1], supports[#supports + 1] = e, e
         end
     end
@@ -697,20 +739,206 @@ local function raised(pieces)
     return out
 end
 
---- A turn that needs a ramp: a group of its own.
+--- A group for one turn.
+--- @param turn TurnWish
+--- @return ConnectGroup|nil  # nil: it's too sharp
+local function own_group(turn)
+    local want = turns.steps(turn.from[1].direction, turn.to[1].direction)
+    if math.abs(want) > turns.MAX_STEPS then return nil end
+    return {
+        wishes = { { turn = turn, source = 1, sink = 1 } },
+        group = { down = turn.from[1].up == true, long = ramps.EACH, want = want, sources = { turn.from }, sinks = { turn.to } },
+    }
+end
+
+--- Put a leg among others: one of the same track, going the same way, counts once. The
+--- nearest to the middle of the junction stays.
+--- @param legs {leg: LegEnd[], far: number}[]
+--- @param leg LegEnd[]
+--- @param far number  # its meeting from the middle
+--- @return integer  # which one it is
+local function same_leg(legs, leg, far)
+    local function on(a, b)
+        for _, e in ipairs(b) do if e.x == a[1].x and e.y == a[1].y and e.direction == a[1].direction then return true end end
+        return false
+    end
+    for i, known in ipairs(legs) do
+        if on(leg, known.leg) or on(known.leg, leg) then
+            if far < known.far then legs[i] = { leg = leg, far = far } end
+            return i
+        end
+    end
+    legs[#legs + 1] = { leg = leg, far = far }
+    return #legs
+end
+
+--- Groups for turns that share ramps: one for those down, one for those up.
+--- @param all RampTurn[]
+--- @param middle Vector  # of their junction
+--- @return ConnectGroup[]
+local function shared_groups(all, middle)
+    local out = {}
+    for _, down in ipairs({ true, false }) do
+        local wishes, sources, sinks, known = {}, {}, {}, {}
+        for _, turn in ipairs(all) do
+            if (turn.from[1].up == true) == down then
+                local far = (turn.at.x - middle.x) ^ 2 + (turn.at.y - middle.y) ^ 2
+                local source, sink = same_leg(sources, turn.from, far), same_leg(sinks, turn.to, far)
+                local key = source * 1000 + sink
+                -- (tracks that cross twice: one turn does)
+                if not known[key] then wishes[#wishes + 1] = { turn = turn, source = source, sink = sink } end
+                known[key] = true
+            end
+        end
+        for i, one in ipairs(sources) do sources[i] = one.leg end
+        for i, one in ipairs(sinks) do sinks[i] = one.leg end
+        if wishes[1] then
+            out[#out + 1] = { wishes = wishes, shared = true, group = { down = down, long = ramps.SHARED, sources = sources, sinks = sinks } }
+        end
+    end
+    return out
+end
+
+--- The same group with only some of its turns.
+--- @param one ConnectGroup
+--- @param wishes RampWish[]
+--- @return ConnectGroup
+local function only(one, wishes)
+    local out, source, sink = {}, {}, {}
+    local group = { down = one.group.down, long = one.group.long, sources = {}, sinks = {} }
+    for i, wish in ipairs(wishes) do
+        if not source[wish.source] then
+            table.insert(group.sources, one.group.sources[wish.source])
+            source[wish.source] = #group.sources
+        end
+        if not sink[wish.sink] then
+            table.insert(group.sinks, one.group.sinks[wish.sink])
+            sink[wish.sink] = #group.sinks
+        end
+        out[i] = { turn = wish.turn, source = source[wish.source], sink = sink[wish.sink] }
+    end
+    return { wishes = out, shared = one.shared, group = group }
+end
+
+--- @param places Vector[]
+--- @return Vector
+local function middle_of(places)
+    local x, y = 0, 0
+    for _, at in ipairs(places) do x, y = x + at.x, y + at.y end
+    return { x = x / #places, y = y / #places }
+end
+
+--- What to try next for the turns that got none from their group's ramp: another ramp for
+--- them all, or, when nothing serves any of them, one each.
+--- @param one ConnectGroup
+--- @param some boolean  # others of it did
+--- @param missing RampWish[]
+--- @return ConnectGroup[]
+local function rest_of(one, some, missing)
+    local out = {}
+    if not one.shared then return out end
+    if some then
+        out[1] = only(one, missing)
+    else
+        for _, wish in ipairs(missing) do
+            -- (the junction's legs: it's looked for on them the next time)
+            local turn, alone = wish.turn, nil
+            alone = own_group({ from = one.group.sources[wish.source], to = one.group.sinks[wish.sink], travel = turn.travel })
+            if alone then
+                alone.wishes[1].turn = turn
+                out[#out + 1] = alone
+            end
+        end
+    end
+    -- (the same one as in an earlier round: its places are known)
+    local whole = one.part or one
+    whole.parts = whole.parts or {}
+    for i, part in ipairs(out) do
+        local known
+        for _, other in ipairs(whole.parts) do
+            local same = other.shared == part.shared and #other.wishes == #part.wishes
+            for k, wish in ipairs(part.wishes) do same = same and other.wishes[k].turn == wish.turn end
+            if same then known = other end
+        end
+        if not known then
+            part.part = whole
+            table.insert(whole.parts, part)
+        end
+        out[i] = known or part
+    end
+    return out
+end
+
+--- A turn that needs a ramp.
 --- @param job ConnectionsJob
 --- @param now MeetingWork
 --- @param wish TurnWish
 --- @return boolean  # false: too sharp, or no track there to turn from or to
 local function want_ramp(job, now, wish)
-    local from, to = wish.from[1], wish.to[1]
-    local want = from and to and turns.steps(from.direction, to.direction)
-    if not want or math.abs(want) > turns.MAX_STEPS then return false end
-    table.insert(job.groups, {
-        wishes = { { track = now.track, at = now.at, travel = wish.travel, source = 1, sink = 1 } },
-        group = { down = from.up == true, long = ramps.EACH, want = want, sources = { wish.from }, sinks = { wish.to } },
-    })
+    if not (wish.from[1] and wish.to[1]) then return false end
+    local turn = { track = now.track, at = now.at, from = wish.from, to = wish.to, travel = wish.travel, meets = now.meets, own = now.own }
+    if job.tracks[now.track].levels ~= "shared" and not own_group(turn) then return false end
+    table.insert(job.wanted, turn)
     return true
+end
+
+--- A meeting's turns that need ramps: groups of their own, or part of a junction.
+--- @param job ConnectionsJob
+--- @param now MeetingWork
+local function sort_wanted(job, now)
+    local all = job.wanted
+    job.wanted = {}
+    if job.tracks[now.track].levels ~= "shared" then
+        for _, turn in ipairs(all) do table.insert(job.groups, own_group(turn)) end
+        return
+    end
+    local junction
+    for _, one in ipairs(job.junctions) do
+        local near, within = false, true
+        for _, at in ipairs(one.places) do
+            local far = (at.x - now.at.x) ^ 2 + (at.y - now.at.y) ^ 2
+            near, within = near or far <= lib.JOIN ^ 2, within and far <= lib.SPAN ^ 2
+        end
+        if near and within then
+            junction = one
+            break
+        end
+    end
+    if not junction then
+        junction = { places = {}, turns = {} }
+        table.insert(job.junctions, junction)
+    end
+    table.insert(junction.places, now.at)
+    for _, turn in ipairs(all) do table.insert(junction.turns, turn) end
+end
+
+--- Look for a group's turns that are there, a rail end at a time.
+--- @param job ConnectionsJob
+--- @param one ConnectGroup
+--- @param stand FitsSupport|nil
+--- @return MeetingTurn[]|nil found, RampWish[] missing  # nil: not done yet
+local function look_up(job, one, stand)
+    job.look = job.look or { next = 1, found = {}, missing = {} }
+    local look = job.look --[[@as LookUp]]
+    local wish = one.wishes[look.next]
+    if not wish then
+        job.look = nil
+        return look.found, look.missing
+    end
+    local from, to = one.group.sources[wish.source], one.group.sinks[wish.sink]
+    look.route = look.route or new_route({ from = from, to = to, travel = wish.turn.travel })
+    local done, there = step_route(job, look.route, wish.turn.own, true)
+    if not done then return nil, {} end
+    if there then
+        local down, t = one.group.down, wish.turn.track
+        local supports = carry(job, raised(there.pieces), down and from or to, down and there.from or there.to, {}, t, stand)
+        table.insert(look.found, { pieces = there.pieces, from = there.from, to = there.to, travel = wish.turn.travel, supports = supports, track = t, meets = wish.turn.meets })
+        take_place(job, there.pieces, supports)
+    else
+        table.insert(look.missing, wish)
+    end
+    look.next, look.route = look.next + 1, nil
+    return nil, {}
 end
 
 --- Go on with a meeting's turns: ones that are there, else new ones that fit.
@@ -728,7 +956,9 @@ local function make_turns(job, now, fits, stand, budget)
     end
     local found
     local missing = false
-    if not now.search then
+    if now.other and job.tracks[now.track].levels == "shared" then
+        if want_ramp(job, now, wish) then now.made = now.made + 1 end
+    elseif not now.search then
         now.route = now.route or new_route(wish)
         local done, there = step_route(job, now.route, now.own, now.other)
         if not done then return false end
@@ -782,10 +1012,10 @@ local function make_turns(job, now, fits, stand, budget)
 end
 
 --- @param job ConnectionsJob
---- @param now {track: integer, found: MeetingTurn[]}
+--- @param now {track: integer|nil, found: MeetingTurn[]}  # (nil: they say)
 local function add_turns(job, now)
     for _, turn in ipairs(now.found) do
-        table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track, supports = turn.supports })
+        table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track or turn.track, supports = turn.supports })
     end
 end
 
@@ -805,8 +1035,8 @@ local function strip_free(job, ramp)
     return true
 end
 
---- Whether a curve to or from a ramp fits: on no ramp's strip, nor touching other track,
---- and carried where it's elevated (by `curve.supports`). It gets its tiles in `here`.
+--- Whether a curve to or from a ramp fits: on no ramp's strip, nor touching other track or
+--- running along it, and carried where it's elevated (by `curve.supports`). It gets its tiles in `here`.
 --- @param job ConnectionsJob
 --- @param curve RampCurve
 --- @param ramp RailPiece
@@ -826,7 +1056,10 @@ local function curve_fits(job, curve, ramp, leg, here, t, fits, stand)
             if not own and here[graph.tile(x, y)] == "ramp" or graph.under_track(g, job.under, x, y) == "ramp" then return false end
         end
     end
-    for _, piece in ipairs(pieces) do if not piece_fits(job, piece, t, fits) then return false end end
+    for _, piece in ipairs(pieces) do
+        -- (along track it would have joined before its leg, where the next build doesn't look)
+        if graph.between(g, graph.ends_of(piece)) or not piece_fits(job, piece, t, fits) then return false end
+    end
     -- (with the ramp: how the curve comes to it matters too)
     local turn = { pieces = { table.unpack(pieces) }, from = curve.source and curve.leg or {}, to = curve.sink and curve.leg or {}, travel = 1 }
     table.insert(turn.pieces, curve.source and #pieces + 1 or 1, ramp)
@@ -853,28 +1086,31 @@ end
 --- @return MeetingTurn[]|nil found, RampWish[] missing  # nil: not done yet
 local function place_ramp(job, one, fits, stand, budget)
     local g = job.graph
-    job.ramp = job.ramp or ramps.new(one.group)
-    local t = one.wishes[1].track
+    job.ramp = job.ramp or ramps.new(one.group, one.places)
+    local t = one.wishes[1].turn.track
     local done, used = ramps.step(job.ramp, budget / RAMPS_COST, function(ramp, curves)
-        local before, out = g.work, nil
-        if strip_free(job, ramp) and piece_fits(job, ramp, t, fits) then
-            out = {}
-            local here = {}
-            for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do here[graph.tile(ramp.x + c[1], ramp.y + c[2])] = "ramp" end
-            -- (on the ground first: supports can stand elsewhere)
-            for _, up in ipairs({ false, true }) do
-                for c, curve in ipairs(curves) do
-                    local leg = curve.source and one.group.sources[curve.source] or one.group.sinks[curve.sink]
-                    if curve.pieces[1].up == up then out[c] = curve_fits(job, curve, ramp, leg, here, t, fits, stand) end
-                end
+        local before, out, here = g.work, {}, {}
+        for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do here[graph.tile(ramp.x + c[1], ramp.y + c[2])] = "ramp" end
+        -- (on the ground first: supports can stand elsewhere)
+        for _, up in ipairs({ false, true }) do
+            for c, curve in ipairs(curves) do
+                local leg = curve.source and one.group.sources[curve.source] or one.group.sinks[curve.sink]
+                if curve.pieces[1].up == up then out[c] = curve_fits(job, curve, ramp, leg, here, t, fits, stand) end
             end
         end
         local work = g.work - before
         g.work = before -- (it's in what the step used)
         return out, work
+    end, function(ramp)
+        local before = g.work
+        local free = strip_free(job, ramp) and piece_fits(job, ramp, t, fits)
+        local work = g.work - before
+        g.work = before
+        return free, work
     end)
     g.work = g.work + used * RAMPS_COST
     if not done then return nil, {} end
+    one.places = job.ramp.places
     local from, to, turned, missing = {}, {}, {}, {}
     for _, curve in ipairs(job.ramp.found and job.ramp.found.curves or {}) do
         if curve.source then from[curve.source] = curve else to[curve.sink] = curve end
@@ -887,7 +1123,7 @@ local function place_ramp(job, one, fits, stand, budget)
             pieces[#pieces + 1] = job.ramp.found.ramp
             for _, piece in ipairs(b.pieces) do pieces[#pieces + 1] = piece end
             local supports = a.supports or b.supports
-            turned[#turned + 1] = { pieces = pieces, from = a.leg, to = b.leg, travel = wish.travel, supports = supports }
+            turned[#turned + 1] = { pieces = pieces, from = a.leg, to = b.leg, travel = wish.turn.travel, supports = supports, track = wish.turn.track, meets = wish.turn.meets }
             take_place(job, pieces, supports)
         else
             missing[#missing + 1] = wish
@@ -1169,7 +1405,9 @@ local function plan_end(job, t, stop, one)
     end
     if job.tracks[t].travel * outward >= 0 then comes[1] = leg_for(outward) end
     if job.tracks[t].travel * outward <= 0 then goes[1] = leg_for(-outward) end
-    return plan_turns(job, t, one.id, one.at, comes, goes, one.other)
+    local now = plan_turns(job, t, one.id, one.at, comes, goes, one.other)
+    if now then now.meets = one end
+    return now
 end
 
 --- @class ConnectionStages
@@ -1261,7 +1499,7 @@ function STAGES.stand(job, t, _, stand)
     local here = {}
     job.supports[t] = rails.supports(track, function(at) return takes_support(job, at, here, t, stand) end)
     for _, at in ipairs(job.supports[t]) do
-        job.standing[graph.tile(at.x, at.y)] = true
+        job.standing[support_key(at)] = true
         cover(job, at, rails.support_cells(at.direction), "support")
     end
 end
@@ -1281,6 +1519,35 @@ function STAGES.ends(job, i, fits, stand, budget)
     end
     local work = job.ending
     local one = work.list[work.next]
+    --- Where the track is cut for a turn.
+    local function cut_at(found)
+        local k = found.from.k or found.to.k --[[@as integer]]
+        work.cut = work.cut and (stop and math.max or math.min)(work.cut, k) or k
+    end
+    -- (its ramps right away: where they leave says where it's cut)
+    if not one and job.wanted[1] then
+        local places = {}
+        for i, turn in ipairs(job.wanted) do places[i] = turn.at end
+        if track.levels == "shared" then job.looking = shared_groups(job.wanted, middle_of(places)) end
+        for _, turn in ipairs(track.levels ~= "shared" and job.wanted or {}) do table.insert(job.groups, own_group(turn)) end
+        job.wanted = {}
+    end
+    if not one and (job.looking[1] or job.groups[1]) then
+        local group, looking = job.looking[1] or job.groups[1], job.looking[1] ~= nil
+        local found, missing
+        if looking then found, missing = look_up(job, group, stand) else found, missing = place_ramp(job, group, fits, stand, budget) end
+        if not found then return "again" end
+        table.remove(looking and job.looking or job.groups, 1)
+        add_turns(job, { found = found })
+        for _, turn in ipairs(found) do
+            cut_at(turn)
+            turn.meets.joined = true
+        end
+        local rest = missing[1] and rest_of(group, looking or found[1] ~= nil, missing) or {}
+        for _, part in ipairs(rest) do table.insert(job.groups, part) end
+        for _, wish in ipairs(rest[1] and {} or missing) do graph.mark(job.unconnected, wish.turn.at.x, wish.turn.at.y) end
+        return "again"
+    end
     if not one then
         -- (once: the cut only moves outwards from here)
         local cut = work.cut and not work.looked and cut_off(job, t, stop, work) or {}
@@ -1304,18 +1571,8 @@ function STAGES.ends(job, i, fits, stand, budget)
     end
     job.now = job.now or plan_end(job, t, stop, one)
     if not job.now or not make_turns(job, job.now, fits, stand, budget) then return "again" end
-    -- (its ramps right away: where they leave says where it's cut)
-    if job.groups[1] then
-        local found, missing = place_ramp(job, job.groups[1], fits, stand, budget)
-        if not found then return "again" end
-        for _, turn in ipairs(found) do table.insert(job.now.found, turn) end
-        for _, wish in ipairs(missing) do graph.mark(job.unconnected, wish.at.x, wish.at.y) end
-        table.remove(job.groups, 1)
-        return "again"
-    end
     for _, found in ipairs(job.now.found) do
-        local k = found.from.k or found.to.k --[[@as integer]]
-        work.cut = work.cut and (stop and math.max or math.min)(work.cut, k) or k
+        cut_at(found)
         if one.loose then
             job.tails[t] = job.tails[t] or {}
             job.tails[t][stop and "stop" or "start"] = found.pieces
@@ -1350,46 +1607,68 @@ end
 function STAGES.turns(job, m, fits, stand, budget)
     local meeting = job.meetings[m]
     if not meeting then
-        -- (the sharpest first: they have the fewest places)
-        local order = {}
-        for i, one in ipairs(job.groups) do order[one] = i end
-        table.sort(job.groups, function(a, b)
-            local p, q = math.abs(a.group.want or 0), math.abs(b.group.want or 0)
-            if p ~= q then return p > q end
-            return order[a] < order[b]
-        end)
-        job.round = { number = 1, others = #job.turns, missing = {}, again = {} }
-        return "ramps"
+        for _, junction in ipairs(job.junctions) do
+            for _, one in ipairs(shared_groups(junction.turns, middle_of(junction.places))) do table.insert(job.looking, one) end
+        end
+        return "routes"
     end
     job.now = job.now or plan_meeting(job, meeting)
     if not job.now or not make_turns(job, job.now, fits, stand, budget) then return "again" end
     add_turns(job, job.now)
+    if job.now.other then sort_wanted(job, job.now) end
     job.now = nil
 end
 
---- All the ramps are placed: once more, if some found no place, or settle for the best.
+--- The turns of junctions that are there already.
+function STAGES.routes(job, i, _, stand)
+    local looking = job.looking[i]
+    if not looking then
+        -- (shared ramps first, then the sharpest turns: they have the fewest places)
+        local order = {}
+        for i, one in ipairs(job.groups) do order[one] = i end
+        table.sort(job.groups, function(a, b)
+            local p, q = math.abs(a.group.want or 16), math.abs(b.group.want or 16)
+            if p ~= q then return p > q end
+            return order[a] < order[b]
+        end)
+        job.round = { number = 1, others = #job.turns, missing = {}, again = {}, ramps = 0, order = { table.unpack(job.groups) } }
+        return "ramps"
+    end
+    local found, missing = look_up(job, looking, stand)
+    if not found then return "again" end
+    add_turns(job, { found = found })
+    if missing[1] then table.insert(job.groups, only(looking, missing)) end
+end
+
+--- All the ramps are placed: once more, if some found no place or took more than one, or settle for the best.
 --- @param job ConnectionsJob
 --- @return "ramps"|"done"
 local function next_round(job)
     local round = job.round --[[@as RampRound]]
-    if not round.best or #round.missing < #round.best.missing then
-        round.best = { turns = { table.unpack(job.turns, round.others + 1) }, missing = round.missing }
+    local best = round.best
+    local better = not best or #round.missing < #best.missing or #round.missing == #best.missing and round.ramps < best.ramps
+    if better then
+        round.best = { turns = { table.unpack(job.turns, round.others + 1) }, missing = round.missing, ramps = round.ramps }
     end
-    local last = round.number == ROUNDS or not round.missing[1]
+    local first, same = {}, true
+    for i, one in ipairs(round.again) do
+        first[one] = true
+        same = same and round.order[i] == one
+    end
+    -- (in the same order they'd find the same)
+    local last = round.number == ROUNDS or same or not better
     for i = #job.turns, round.others + 1, -1 do job.turns[i] = nil end
     if last then
         for _, turn in ipairs(round.best.turns) do table.insert(job.turns, turn) end
-        for _, wish in ipairs(round.best.missing) do graph.mark(job.unconnected, wish.at.x, wish.at.y) end
+        for _, wish in ipairs(round.best.missing) do graph.mark(job.unconnected, wish.turn.at.x, wish.turn.at.y) end
         return "done"
     end
-    local first = {}
-    for _, one in ipairs(round.again) do first[one] = true end
-    for _, one in ipairs(job.groups) do if not first[one] then table.insert(round.again, one) end end
-    job.groups = round.again
+    for _, one in ipairs(round.order) do if not first[one] then table.insert(round.again, one) end end
+    job.groups = { table.unpack(round.again) }
     job.covered, job.turn_ends = {}, {}
     for _, supports in pairs(job.supports) do for _, at in ipairs(supports) do cover(job, at, rails.support_cells(at.direction), "support") end end
     for _, turn in ipairs(job.turns) do take_place(job, turn.pieces, turn.supports) end
-    job.round = { number = round.number + 1, others = round.others, missing = {}, again = {}, best = round.best }
+    job.round = { number = round.number + 1, others = round.others, missing = {}, again = {}, ramps = 0, order = round.again, best = round.best }
     return "ramps"
 end
 
@@ -1399,9 +1678,14 @@ function STAGES.ramps(job, i, fits, stand, budget)
     if not one then return next_round(job) end
     local found, missing = place_ramp(job, one, fits, stand, budget)
     if not found then return "again" end
-    add_turns(job, { track = one.wishes[1].track, found = found })
-    for _, wish in ipairs(missing) do table.insert(round.missing, wish) end
-    if missing[1] then table.insert(round.again, one) end
+    add_turns(job, { found = found })
+    if found[1] then round.ramps = round.ramps + 1 end
+    if not missing[1] then return nil end
+    local rest, known = rest_of(one, found[1] ~= nil, missing), false
+    for k, part in ipairs(rest) do table.insert(job.groups, i + k, part) end
+    for _, wish in ipairs(rest[1] and {} or missing) do table.insert(round.missing, wish) end
+    for _, other in ipairs(round.again) do known = known or other == (one.part or one) end
+    if not known then table.insert(round.again, one.part or one) end
 end
 
 --- Do up to about `budget` units of work.

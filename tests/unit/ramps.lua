@@ -53,7 +53,7 @@ local function off(tracks, takes)
     return function(ramp, curves)
         asked.n = asked.n + 1
         for _, c in ipairs(rails.cells(ramp.name, ramp.direction)) do
-            if tiles[tile(ramp.x + c[1], ramp.y + c[2])] then return nil, 1 end
+            if tiles[tile(ramp.x + c[1], ramp.y + c[2])] then return {}, 1 end
         end
         local out = {}
         for i, curve in ipairs(curves) do out[i] = not takes or takes(curve) end
@@ -128,7 +128,7 @@ end
 -- {from heading, to heading, cost, moves before the ramp, its heading, moves after as walked back from the end}
 -- (no moves: others are just as short)
 local ONE = {
-    { 4, 5, 85 }, { 4, 6, 85, "lsr", 4, "ll" }, { 4, 7, 94, "lsr", 4, "lll" }, { 4, 8, 107, "lsr", 4, "llll" },
+    { 4, 5, 85 }, { 4, 6, 85, "lsr", 4, "ll" }, { 4, 7, 94, "lsr", 4, "lll" }, { 4, 8, 107 },
     { 4, 9, 124 }, { 4, 10, 145, "lllrrr", 4, "llllll" }, { 4, 0, 109 },
     { 6, 8, 83, "rr", 8, "lsr" }, { 6, 10, 89 }, { 6, 0, 145, "llllll", 0, "rrrlll" },
     { 5, 8, 94, "rrr", 8, "lsr" }, { 5, 1, 91, "lllll", 0, "ssl" }, { 6, 5 }, { 4, 11 },
@@ -171,7 +171,7 @@ do
     local function past(...)
         local fit, used = off({ { 0, 0, 8 } })(...)
         local curves = select(2, ...)
-        if curves[1].leg.direction ~= 6 then return nil, used end
+        if curves[1].leg.direction ~= 6 then return {}, used end
         return fit, used
     end
     local found = run(g, past)
@@ -198,12 +198,21 @@ do
     check("shared: without one", table.concat(lanes, " "), "from1 from2 to1")
 
     local ask, asked = off(all)
-    check("no room at all", run(g, function(...) ask(...) return nil, 1 end), nil)
+    check("no room at all", run(g, function(...) ask(...) return {}, 1 end), nil)
     check("... given up at some point", asked.n > 1 and asked.n <= ramps.ASK, true)
 
     local sliced, over = run(g, (off(all)), 1)
     check("in slices: the same", helpers.canonical_table(sliced), helpers.canonical_table(found))
     check("... short ones: " .. over, over <= 200, true)
+
+    -- (its places are the same whatever else is built: they're kept for the next time)
+    local first = ramps.new(g)
+    local _, work = ramps.step(first, math.huge, (off(all)))
+    local second = ramps.new(g, first.places)
+    local _, less = ramps.step(second, math.huge, (off(all)))
+    check("with the places known: the same", helpers.canonical_table(second.found), helpers.canonical_table(found))
+    check("... for little work", less < work / 50, true)
+    check("... that are few", #first.places <= ramps.ASK * 5, true)
 end
 
 -- The shapes ----------------------------------------------------------------------------

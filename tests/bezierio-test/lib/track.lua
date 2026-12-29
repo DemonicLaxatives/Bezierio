@@ -149,22 +149,23 @@ function lib.check_carried(s, plan)
 end
 
 --- A train of three with its front at a place, going to a stop of its own, or a rail (no
---- `stop_direction`: there are no stops up on elevated track).
-function lib.train(s, name, front, back, direction, stop, stop_direction)
+--- `stop_direction`: there are no stops up on elevated track). Or one of `cars`.
+function lib.train(s, name, front, back, direction, stop, stop_direction, cars)
   local record = { station = name }
   if stop_direction then
-    s.create_entity { name = "train-stop", position = stop, direction = stop_direction, force = "player" }.backer_name = name
+    local there = s.find_entity("train-stop", stop) or s.create_entity { name = "train-stop", position = stop, direction = stop_direction, force = "player" }
+    there.backer_name = name
   else
     record = { rail = s.find_entities_filtered { type = lib.RAILS, position = stop, radius = 0.4 }[1], temporary = true }
   end
   local loco = s.create_entity { name = "locomotive", position = front, direction = direction, force = "player" }
   check(loco, name .. ": locomotive")
   loco.insert { name = "rocket-fuel", count = 10 }
-  for i = 1, 2 do
+  for i = 1, (cars or 3) - 1 do
     check(s.create_entity { name = "cargo-wagon", position = { front[1] + back[1] * i, front[2] + back[2] * i }, direction = direction, force = "player" }, name .. ": wagon " .. i)
   end
   local t = loco.train
-  check(#t.carriages == 3, name .. ": one train of " .. #t.carriages)
+  check(#t.carriages == (cars or 3), name .. ": one train of " .. #t.carriages)
   record.wait_conditions = { { type = "time", compare_type = "or", ticks = 100000 } }
   t.schedule = { current = 1, records = { record } }
   t.manual_mode = false

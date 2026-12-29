@@ -162,10 +162,10 @@ function lib.random_moves(r, n)
 end
 
 --- One to three tracks to lay others across, from north to south, with some signals.
-function lib.random_existing(g, r)
+function lib.random_existing(g, r, up)
     for _ = 1, r.int(1, 3) do
         local one_way, gap = r.int(0, 2) > 0, r.int(3, 25)
-        local states = lib.lay(g, 1 + r.int(-15, 15) * 2, -60, 8, lib.random_moves(r, 60))
+        local states = lib.lay(g, 1 + r.int(-15, 15) * 2, -60, 8, lib.random_moves(r, 60), nil, up)
         for i, state in ipairs(states) do
             if i % gap == 0 and i < #states and graph.place(g, graph.joint(g, state), false, yes) then
                 local wired, chain = r.int(1, 8) == 1, r.int(1, 4) == 1

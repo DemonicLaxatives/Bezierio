@@ -59,30 +59,35 @@ local RAMP = 16
 --- @field curves RampCurve[]  # the ones that fit
 --- @field cost number
 
---- @class RampPlace: HeapNode  # cheapest first, those with more turns before all others
+--- @class RampPlace: HeapNode
 --- @field key integer
---- @field turns integer
+--- @field drawer integer
 
 --- @class RampSearch
 --- @field group RampGroup
 --- @field lane integer      # matching: a source, or a sink after those
 --- @field cursor integer    # ... its rail end; then in `keys`
---- @field costs table<integer, number>[]   # by lane: a place -> the cheapest curve there
---- @field picks table<integer, integer>[]  # ... rail end * PICK + shape
---- @field from table<integer, integer>     # a place -> how many sources lead there
---- @field to table<integer, integer>       # ... and sinks
---- @field total table<integer, number>     # ... what they cost in all
---- @field keys integer[]                   # the places sources lead to
---- @field heap RampPlace[]
+--- @field lanes table<integer, integer>[][]  # by lane, by `drawer`: a place -> the cheapest curve there (cost * COST * PICKS + rail end * PICK + shape)
+--- @field keys integer[]       # the places sources lead to
+--- @field best RampPlace[]     # the best so far, the worst of them first
+--- @field places integer[]     # the best ones, best first: each its key, then each lane's curve (0: none)
+--- @field ranked boolean       # ... and they're all there
 --- @field asked integer
 --- @field found RampFound|nil
 --- @field found_turns integer
 --- @field done boolean
 
 --- (more than there are shapes from a rail end)
-local PICK = 65536
+local PICK = 4096
+--- (more than there are of them from a leg)
+local PICKS = PICK * 256
+--- Costs are compared to this part of a tile.
+local COST = 1024
 --- (more than twice the steps there can be to turn, on a track that bends too)
 local NETS = 64
+--- Places are kept in this many tables for each lane: one that grows large takes long to
+--- grow further, all in one step.
+local DRAWERS = 64
 
 local function steps(from, to) return (to - from + 8) % 16 - 8 end
 
@@ -139,10 +144,41 @@ function lib.shapes(d)
     return shapes[d]
 end
 
+--- @class ShapeList  # shapes up to a length, by the column they lead to and the way they face there
+--- @field shapes Shape[]
+--- @field x integer[]
+--- @field d integer[]
+--- @field y integer[]
+--- @field net integer[]
+--- @field cost integer[]  # in parts of a tile (COST)
+
+--- @type table<integer, ShapeList>
+local lists = {}
+--- @param d integer
+--- @param long number
+--- @return ShapeList
+local function list_of(d, long)
+    local id = long * 16 + d
+    if not lists[id] then
+        local list = { shapes = {}, x = {}, d = {}, y = {}, net = {}, cost = {} }
+        for _, s in ipairs(lib.shapes(d)) do if s.cost <= long then list.shapes[#list.shapes + 1] = s end end
+        table.sort(list.shapes, function(a, b)
+            if a.x ~= b.x then return a.x < b.x end
+            if a.d ~= b.d then return a.d < b.d end
+            if a.y ~= b.y then return a.y < b.y end
+            return a.net < b.net
+        end)
+        for i, s in ipairs(list.shapes) do list.x[i], list.d[i], list.y[i], list.net[i], list.cost[i] = s.x, s.d, s.y, s.net, math.floor(s.cost * COST + 0.5) end
+        lists[id] = list
+    end
+    return lists[id]
+end
+
 --- @param group RampGroup
+--- @param places integer[]|nil  # what an earlier search for this group found (`places`)
 --- @return RampSearch
-function lib.new(group)
-    return { group = group, lane = 1, cursor = 1, costs = {}, picks = {}, from = {}, to = {}, total = {}, keys = {}, heap = {}, asked = 0, found_turns = 0, done = false }
+function lib.new(group, places)
+    return { group = group, lane = 1, cursor = 1, lanes = {}, keys = {}, best = {}, places = places or {}, ranked = places ~= nil, asked = 0, found_turns = 0, done = false }
 end
 
 --- Where the shapes from one rail end lead.
@@ -152,36 +188,84 @@ end
 --- @param source boolean
 --- @return number used
 local function match(s, e, first_end, source)
-    local costs, picks, total, want = s.costs[s.lane], s.picks[s.lane], s.total, s.group.want
-    local at, first = source and s.from or s.to, s.cursor * PICK
-    local list = lib.shapes(source and e.direction or (e.direction + 8) % 16)
+    local lanes, want, keys, n = s.lanes, s.group.want, s.keys, #s.group.sources
+    local list = list_of(source and e.direction or (e.direction + 8) % 16, s.group.long)
+    local xs, ds, ys, nets, costs = list.x, list.d, list.y, list.net, list.cost
     -- (what the track itself turns up to there doesn't count)
     local bend = steps(first_end.direction, e.direction)
-    for i, shape in ipairs(list) do
-        if shape.cost > s.group.long then return i * lib.MATCH_COST end
-        -- (where the ramp starts, and the way trains go on it)
-        local x, y, d, net = e.x + shape.x, e.y + shape.y, shape.d, shape.net + bend
-        if not source then
-            d = (d + 8) % 16
-            x = x + (d == 12 and RAMP or d == 4 and -RAMP or 0)
-            y = y + (d == 0 and RAMP or d == 8 and -RAMP or 0)
-            if want then net = want + net end
-        end
-        local key = ((x + 1048576) * 2097152 + y + 1048576) * 4 + d / 4
-        if want then key = key * NETS + net + NETS / 2 end
-        if source or s.from[key] then
-            local cost, known = e.far + shape.cost, costs[key]
-            if not known or cost < known then
-                if not known then
-                    if source and not at[key] then s.keys[#s.keys + 1] = key end
-                    at[key] = (at[key] or 0) + 1
-                end
-                total[key] = (total[key] or 0) + cost - (known or 0)
-                costs[key], picks[key] = cost, first + i
+    local far, pick = math.floor(e.far * COST + 0.5), s.cursor * PICK
+    -- (the sources to ask whether a place is new, or whether any leads there)
+    local others = source and s.lane - 1 or n
+    local column, facing, drawer, mine, base
+    for i = 1, #xs do
+        if xs[i] ~= column or ds[i] ~= facing then
+            column, facing = xs[i], ds[i]
+            -- (where the ramp starts, and the way trains go on it)
+            local x, y, d = e.x + column, e.y, facing
+            if not source then
+                d = (d + 8) % 16
+                x = x + (d == 12 and RAMP or d == 4 and -RAMP or 0)
+                y = y + (d == 0 and RAMP or d == 8 and -RAMP or 0)
             end
+            drawer = x % 16 * 4 + d / 4 + 1
+            mine, base = lanes[s.lane][drawer], ((x + 1048576) * 2097152 + y + 1048576) * 4 + d / 4
+        end
+        local key = base + ys[i] * 4
+        if want then key = key * NETS + (source and 0 or want) + nets[i] + bend + NETS / 2 end
+        local known, cost = mine[key], (far + costs[i]) * PICKS + pick + i
+        if known then
+            if cost < known then mine[key] = cost end
+        else
+            local led = false
+            for lane = 1, others do led = led or lanes[lane][drawer][key] ~= nil end
+            if source and not led then keys[#keys + 1] = key end
+            if source or led then mine[key] = cost end
         end
     end
-    return #list * lib.MATCH_COST
+    return #xs * lib.MATCH_COST
+end
+
+--- Put a place that sources lead to among the best, if it's one: those with more turns
+--- before all others, then the cheapest.
+--- @param s RampSearch
+--- @param key integer
+--- @return number used
+local function rank(s, key)
+    local n, from, to, cost = #s.group.sources, 0, 0, 0
+    local place = s.group.want and math.floor(key / NETS) or key
+    local drawer = math.floor(place / 8388608) % 16 * 4 + place % 4 + 1
+    for lane, drawers in ipairs(s.lanes) do
+        local pick = drawers[drawer][key]
+        if pick then
+            cost = cost + math.floor(pick / PICKS)
+            if lane <= n then from = from + 1 else to = to + 1 end
+        end
+    end
+    if to == 0 then return 0.05 end
+    cost = cost / COST - from * to * 1e6
+    -- (a heap gives the cheapest first: the worst, this way round)
+    local best = s.best
+    if #best == lib.ASK then
+        if cost >= -best[1].cost then return 0.1 end
+        heaps.pop(best)
+    end
+    heaps.push(best, { cost = -cost, key = key, drawer = drawer })
+    return 0.4
+end
+
+--- Write down the best places, and forget the rest.
+--- @param s RampSearch
+--- @return number used
+local function settle(s)
+    local width, count = 1 + #s.lanes, #s.best
+    for k = count, 1, -1 do
+        local node = heaps.pop(s.best) --[[@as RampPlace]]
+        local at = (k - 1) * width
+        s.places[at + 1] = node.key
+        for lane, drawers in ipairs(s.lanes) do s.places[at + 1 + lane] = (drawers[node.drawer][node.key] or 0) % PICKS end
+    end
+    s.lanes, s.keys, s.ranked = {}, {}, true
+    return count * 0.4
 end
 
 --- The pieces of a shape from a rail end.
@@ -215,75 +299,107 @@ local function trace(e, shape, up, backwards)
     return out
 end
 
---- A place's ramp and the curves to and from it.
+--- A place's ramp.
 --- @param s RampSearch
 --- @param key integer
---- @return RailPiece ramp, RampCurve[] curves
-local function lay(s, key)
-    local group, place = s.group, s.group.want and math.floor(key / NETS) or key
+--- @return RailPiece
+local function ramp_at(s, key)
+    local place = s.group.want and math.floor(key / NETS) or key
     local d = place % 4 * 4
     place = math.floor(place / 4)
     local x, y = math.floor(place / 2097152) - 1048576, place % 2097152 - 1048576
-    local kind = data.ramps[group.down and "down" or "up"][d]
-    local ramp = {
+    local kind = data.ramps[s.group.down and "down" or "up"][d]
+    return {
         name = "rail-ramp", ground_name = "rail-ramp", x = x + kind.x, y = y + kind.y, direction = kind.direction,
         from = { x = x, y = y, direction = d }, goal = { x = x + kind.goal.x, y = y + kind.goal.y, direction = d },
     }
-    local curves, n = {}, #group.sources
-    for lane, picks in ipairs(s.picks) do
-        if picks[key] then
+end
+
+--- The curves to and from a place's ramp.
+--- @param s RampSearch
+--- @param at integer  # where it is in `places`
+--- @return RampCurve[] curves, number[] costs
+local function curves_at(s, at)
+    local group, curves, costs = s.group, {}, {}
+    local n = #group.sources
+    for lane = 1, n + #group.sinks do
+        local pick = s.places[at + lane]
+        if pick > 0 then
             local source = lane <= n
-            local leg = (source and group.sources[lane] or group.sinks[lane - n])[math.floor(picks[key] / PICK)]
-            local shape = lib.shapes(source and leg.direction or (leg.direction + 8) % 16)[picks[key] % PICK]
+            local leg = (source and group.sources[lane] or group.sinks[lane - n])[math.floor(pick / PICK)]
+            local shape = list_of(source and leg.direction or (leg.direction + 8) % 16, group.long).shapes[pick % PICK]
             curves[#curves + 1] = { source = source and lane or nil, sink = not source and lane - n or nil, leg = leg, pieces = trace(leg, shape, source == group.down, not source) }
+            costs[#costs + 1] = leg.far + shape.cost
         end
     end
-    return ramp, curves
+    return curves, costs
 end
 
 --- Ask about the best place left.
 --- @param s RampSearch
---- @param ask fun(ramp: RailPiece, curves: RampCurve[]): boolean[]|nil, number
+--- @param ask AskCurves
+--- @param free AskRamp|nil
 --- @return number used
-local function try(s, ask)
-    local place = heaps.pop(s.heap)
-    if not place or s.asked >= lib.ASK or place.turns < s.found_turns then
+local function try(s, ask, free)
+    local group = s.group
+    local at, from, to = s.asked * (1 + #group.sources + #group.sinks) + 1, 0, 0
+    for i = 1, #group.sources do if (s.places[at + i] or 0) > 0 then from = from + 1 end end
+    for i = 1, #group.sinks do if (s.places[at + #group.sources + i] or 0) > 0 then to = to + 1 end end
+    if not s.places[at] or from * to < s.found_turns then
         s.done = true
         return 1
     end
     s.asked = s.asked + 1
-    local ramp, curves = lay(s, place.key)
-    local fit, used = ask(ramp, curves)
-    local n, n_from, n_to, cost = 0, 0, 0, RAMP
+    local ramp, used = ramp_at(s, s.places[at]), 0
+    if free then
+        local is_free
+        is_free, used = free(ramp)
+        if not is_free then return used + 2 end
+    end
+    local curves, costs = curves_at(s, at)
+    local fit, work = ask(ramp, curves)
+    local n, cost = 0, RAMP
+    from, to = 0, 0
     local kept = {}
     for i, curve in ipairs(curves) do
         n = n + #curve.pieces
-        if fit and fit[i] then
+        if fit[i] then
             kept[#kept + 1] = curve
-            cost = cost + s.costs[curve.source or #s.group.sources + curve.sink][place.key]
-            if curve.source then n_from = n_from + 1 else n_to = n_to + 1 end
+            cost = cost + costs[i]
+            if curve.source then from = from + 1 else to = to + 1 end
         end
     end
-    local turns = n_from * n_to
+    local turns = from * to
     if turns > s.found_turns or turns > 0 and turns == s.found_turns and cost < s.found.cost then
         s.found, s.found_turns = { ramp = ramp, curves = kept, cost = cost }, turns
     end
     if #kept == #curves then s.done = true end
-    return used + 1 + n / 2
+    return used + work + 2 + n / 2
 end
+
+--- Whether a ramp fits, and the work of finding out.
+--- @alias AskRamp fun(ramp: RailPiece): boolean, number
+--- Which of the curves to and from it do.
+--- @alias AskCurves fun(ramp: RailPiece, curves: RampCurve[]): boolean[], number
 
 --- Do up to about `budget` units of work.
 --- @param s RampSearch
 --- @param budget number
---- @param ask fun(ramp: RailPiece, curves: RampCurve[]): boolean[]|nil, number  # which curves fit (nil: the ramp doesn't), and the work of finding out
+--- @param ask AskCurves
+--- @param free AskRamp|nil  # (nil: they all do)
 --- @return boolean done, number used
-function lib.step(s, budget, ask)
+function lib.step(s, budget, ask, free)
     local group, used = s.group, 0
     local n = #group.sources
     while not s.done and used < budget do
-        local leg = group.sources[s.lane] or group.sinks[s.lane - n]
-        if leg then
-            s.costs[s.lane], s.picks[s.lane] = s.costs[s.lane] or {}, s.picks[s.lane] or {}
+        local leg = not s.ranked and (group.sources[s.lane] or group.sinks[s.lane - n])
+        if s.ranked then
+            used = used + try(s, ask, free)
+        elseif leg then
+            if not s.lanes[s.lane] then
+                s.lanes[s.lane] = {}
+                for i = 1, DRAWERS do s.lanes[s.lane][i] = {} end
+            end
             if leg[s.cursor] then
                 used = used + match(s, leg[s.cursor], leg[1], s.lane <= n)
                 s.cursor = s.cursor + 1
@@ -291,15 +407,10 @@ function lib.step(s, budget, ask)
                 s.lane, s.cursor = s.lane + 1, 1
             end
         elseif s.keys[s.cursor] then
-            local key = s.keys[s.cursor]
-            if s.to[key] then
-                local turns = s.from[key] * s.to[key]
-                heaps.push(s.heap, { key = key, turns = turns, cost = s.total[key] - turns * 1e6 })
-                used = used + 0.4
-            end
-            used, s.cursor = used + 0.05, s.cursor + 1
+            used = used + rank(s, s.keys[s.cursor])
+            s.cursor = s.cursor + 1
         else
-            used = used + try(s, ask)
+            used = used + settle(s)
         end
     end
     return s.done, used
@@ -307,7 +418,7 @@ end
 
 -- (at once, so it isn't in the middle of a game)
 if script and script.active_mods["elevated-rails"] then
-    for d = 0, 15 do lib.shapes(d) end
+    for d = 0, 15 do for _, long in ipairs({ lib.EACH, lib.SHARED }) do list_of(d, long) end end
 end
 
 return lib

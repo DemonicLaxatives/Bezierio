@@ -11,7 +11,7 @@ local state_of, difference, finish_ghosts, train = track_lib.state_of, track_lib
 local curve, leads = track_lib.curve, track_lib.leads
 
 local NORTH, EAST, SOUTH, WEST = 0, 4, 8, 12
-local OFF, EACH = 1, 2
+local EACH, SHARED = 2, 3 -- (1: off)
 
 local function the_plan() return flow.controller().work.plan.plan end
 local function log_plan(what)
@@ -207,15 +207,19 @@ if elevated then
       signal(s, 5, y, true)
     end
   end
-  for _, levels in ipairs({ EACH }) do
-    step("a double line over a double line", function(player)
+  for _, levels in ipairs({ EACH, SHARED }) do
+    step("a double line over a double line" .. (levels == SHARED and ", shared ramps" or ""), function(player)
       lay_double(player.surface)
       player.cheat_mode = true
       plan_anew()
-      dev("set_checked", P, "elevated", true)
-      dev("set_checked", P, "ramps", false)
-      dev("select", P, "connect_levels", levels)
-      if not flow.layers()[1] then
+      if flow.layers()[1] then
+        dev("click", P, "layer_settings_0")
+        dev("select", P, "connect_levels", levels)
+        dev("click", P, "layer_settings_1")
+      else
+        dev("set_checked", P, "elevated", true)
+        dev("set_checked", P, "ramps", false)
+        dev("select", P, "connect_levels", levels)
         dev("click", P, "add_layer_above")
         dev("set_elem", P, "layer_type", { name = "rail", quality = "normal" })
         dev("set_value", P, "signal_spacing_slider", 0)
@@ -246,9 +250,17 @@ if elevated then
     step("... built", function()
       local plan = log_plan("double")
       check(plan.unconnected == 0 and plan.unsignalled == 0 and #plan.warnings == 0, "no marks")
+      check(flow.count_planned(plan)["rail-ramp"] == (levels == SHARED and 2 or 8), "ramps: " .. tostring(flow.count_planned(plan)["rail-ramp"]))
       dev("click", P, "normal_build")
     end, "idle")
-    step("... all there", function(player) check_built(player.surface, the_plan()) end)
+    step("... all there; built again", function(player)
+      check_built(player.surface, the_plan())
+      storage.after = state_of(player.surface)
+      dev("click", P, "normal_build")
+    end, "idle")
+    step("... nothing changes", function(player)
+      check(state_of(player.surface) == storage.after, "the same: " .. difference(storage.after, state_of(player.surface)))
+    end)
 
     for round, name in ipairs({ "left", "right" }) do
       step("trains turning " .. name, function(player)
@@ -265,7 +277,7 @@ if elevated then
           local goal = out[(facing + (round == 1 and 12 or 4)) % 16]
           storage.trains[#storage.trains + 1] = train(s, name .. " from facing " .. facing, place[1], place[2], facing, goal[1], goal[2])
         end
-      end, 1200)
+      end, levels == SHARED and 2400 or 1200) -- (they wait for each other at the ramps)
       step("all arrived", function(player)
         for _, t in pairs(storage.trains) do
           check(t.valid and t.state == defines.train_state.wait_station, "arrived: " .. (t.valid and t.state or "gone"))
@@ -274,6 +286,50 @@ if elevated then
         for _, e in pairs(player.surface.find_entities_filtered { type = { "locomotive", "cargo-wagon", "train-stop" } }) do e.destroy() end
       end)
     end
+
+    step("one for each turn, all at once", function(player)
+      local s = player.surface
+      local west, east = storage.lines[1].y, storage.lines[2].y
+      local out = { [NORTH] = { { 7, -87 }, NORTH }, [SOUTH] = { { -3, 87 }, SOUTH }, [EAST] = { { 87, east } }, [WEST] = { { -87, west } } }
+      local from = {
+        [EAST] = { { -66, east }, { -76, east } }, [WEST] = { { 66, west }, { 76, west } },
+        [SOUTH] = { { -1, -66 }, { -1, -76 } }, [NORTH] = { { 5, 66 }, { 5, 76 } },
+      }
+      -- (a signal between the two on each track: else the one behind reserves the junction)
+      signal(s, -1, -70)
+      signal(s, 5, 70, true)
+      local up = defines.rail_layer.elevated
+      check(s.create_entity { name = "rail-signal", position = { -70.5, east + 1.5 }, direction = WEST, rail_layer = up, force = "player" }, "a signal eastwards")
+      check(s.create_entity { name = "rail-signal", position = { 70.5, west - 1.5 }, direction = EAST, rail_layer = up, force = "player" }, "a signal westwards")
+      storage.trains = {}
+      for facing, places in pairs(from) do
+        for i, place in ipairs(places) do
+          local to = (facing + (i == 1 and 12 or 4)) % 16
+          storage.trains[#storage.trains + 1] = train(s, "facing " .. to, place, nil, facing, out[to][1], out[to][2], 1)
+        end
+      end
+    end, 60)
+    for _ = 1, 60 do
+      -- (each makes room for the next one there)
+      step("... on their way", function()
+        for i = #storage.trains, 1, -1 do
+          local t = storage.trains[i]
+          check(t.valid, "no collision")
+          if t.state == defines.train_state.wait_station then
+            t.carriages[1].destroy()
+            table.remove(storage.trains, i)
+          end
+        end
+      end, 60)
+    end
+    step("... all arrived", function(player)
+      for _, t in ipairs(storage.trains) do
+        local at = t.carriages[1].position
+        log(string.format("still at %g,%g to %s: %s", at.x, at.y, t.schedule and (t.schedule.records[1].station or serpent.line(t.schedule.records[1].rail.position)) or "?", tostring(t.state)))
+      end
+      check(#storage.trains == 0, #storage.trains .. " still on their way after a minute")
+      for _, e in pairs(player.surface.find_entities_filtered { type = { "locomotive", "train-stop" } }) do e.destroy() end
+    end)
   end
 end
 

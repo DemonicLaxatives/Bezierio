@@ -42,6 +42,7 @@ lib.TRAIN = 6
 --- @field claimed integer|nil  # tracks whose ground is taken
 --- @field laid integer|nil     # ... and that are laid
 --- @field standing table<integer, TrackEnd>|nil  # those supports, by place
+--- @field stood table<integer, true>|nil  # places of the turns' supports that are laid
 --- @field below table<integer, true>|nil  # the tiles of the supports of tracks that connect to others
 --- @field crossings CrossingsJob|nil
 --- @field foreign PlannedEntity[]  # signals beside track that isn't planned
@@ -267,12 +268,16 @@ local function lay_track(job, track, fit)
             for _, at in ipairs(more) do supports[#supports + 1] = at end
         end
         for _, at in ipairs(supports) do
+            local laid = track.turn and job.signal_work.stood
+            if laid and laid[cell_key(at.x, at.y)] then goto continue end -- (by a turn that shares the ramp)
+            if laid then laid[cell_key(at.x, at.y)] = true end
             for _, c in ipairs(lib.joins(layer) and rails.support_cells(at.direction) or {}) do job.signal_work.below[cell_key(at.x + c[1], at.y + c[2])] = true end
             table.insert(plan.entities, {
                 name = layer.support_name, quality = "normal", position = { x = at.x, y = at.y }, size = 4,
                 layer = layer.idx, direction = at.direction % 8, arrow = false,
             })
             count_extra(plan, layer.idx, layer.support_item)
+            ::continue::
         end
         for _, at in ipairs(missing) do table.insert(plan.warnings, { x = at.x, y = at.y }) end
     end
@@ -494,7 +499,7 @@ local function stage_connect(job, budget)
         return used
     end
     -- (all the ground first, so supports keep off the turns)
-    work.claimed, work.laid, work.standing, work.below = work.claimed or 0, work.laid or 0, work.standing or {}, work.below or {}
+    work.claimed, work.laid, work.standing, work.stood, work.below = work.claimed or 0, work.laid or 0, work.standing or {}, work.stood or {}, work.below or {}
     while work.laid < #tracks do
         if used >= budget then return used end
         local ahead = work.claimed < #tracks
