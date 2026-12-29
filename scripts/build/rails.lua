@@ -762,8 +762,9 @@ local function dist(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) en
 --- end returned in `missing`.
 --- @param fit {pieces: RailPiece[], closed: boolean|nil}
 --- @param try (fun(at: TrackEnd): boolean)|nil  # place a support at `at` if it fits (default: it always does)
+--- @param held TrackEnd[]|nil  # where supports stand already: on it, or on track that leads straight to its first piece or on from its last
 --- @return TrackEnd[] supports, TrackEnd[] missing
-function lib.supports(fit, try)
+function lib.supports(fit, try, held)
     try = try or function() return true end
     local range = (data.support and data.support.range or 11) - 1
     local ramp_range = (data.support and data.support.ramp_range or 9) - 1
@@ -790,6 +791,13 @@ function lib.supports(fit, try)
     local function carries(m, q, reach)
         return dist(joints[m].at, joints[q - 1].at) <= reach and dist(joints[m].at, joints[q].at) <= reach
     end
+    --- Whether a support that stands already carries piece q.
+    local function is_held(q)
+        for _, at in ipairs(held or {}) do
+            if dist(at, joints[q - 1].at) <= range and dist(at, joints[q].at) <= range then return true end
+        end
+        return false
+    end
     -- the next ramp's top (a ramp down) from each piece on
     local next_top = {}
     local top
@@ -804,7 +812,7 @@ function lib.supports(fit, try)
             if top_of[k] == k then last, reach = k, ramp_range end
         elseif not ((last and carries(last, k, reach))
                 or (next_top[k] and carries(next_top[k], k, ramp_range))
-                or (fit.closed and first and carries(first, k, range))) then
+                or (fit.closed and first and carries(first, k, range)) or is_held(k)) then
             -- the joints ahead that carry this piece and all up to them, furthest
             -- first; then earlier ones that carry it, nearest first
             local order = {}

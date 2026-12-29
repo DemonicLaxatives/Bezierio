@@ -310,7 +310,7 @@ local function tile_of(g, known, x, y, what)
                         g.work = g.work + 1
                         for _, c in ipairs(data.cells[piece.shape]) do
                             local key = tile_key(piece.x + c[1], piece.y + c[2])
-                            tiles[key] = tiles[key] == "ramp" and "ramp" or kind
+                            if tiles[key] ~= "ramp" and (kind ~= "up" or not tiles[key]) then tiles[key] = kind end
                         end
                     end
                 end
@@ -322,7 +322,7 @@ local function tile_of(g, known, x, y, what)
 end
 
 local function there_on_ground(piece) return piece.there and not piece.up or nil end
-local function rail_or_ramp(piece) return piece.name == "rail-ramp" and "ramp" or "rail" end
+local function kind_of(piece) return piece.name == "rail-ramp" and "ramp" or piece.up and "up" or "rail" end
 
 --- Whether a tile is under track that's there, or a signal of it. (On the ground.)
 --- @param g RailGraph
@@ -331,13 +331,13 @@ local function rail_or_ramp(piece) return piece.name == "rail-ramp" and "ramp" o
 --- @return boolean
 function lib.on_track(g, x, y) return tile_of(g, g.tiles, x, y, there_on_ground) or g.signal_tiles[tile_key(x, y)] ~= nil end
 
---- What a tile is under, on either level, planned or there.
+--- What a tile is under, planned or there: a ramp, else a rail on the ground, else one up there.
 --- @param g RailGraph
 --- @param known table<integer, table<integer, string>>  # what was worked out before (as long as no planned track changes)
 --- @param x integer
 --- @param y integer
---- @return "rail"|"ramp"|nil
-function lib.under_track(g, known, x, y) return tile_of(g, known, x, y, rail_or_ramp) end
+--- @return "up"|"rail"|"ramp"|nil
+function lib.under_track(g, known, x, y) return tile_of(g, known, x, y, kind_of) end
 
 --- The joint a state leads to.
 --- @param g RailGraph

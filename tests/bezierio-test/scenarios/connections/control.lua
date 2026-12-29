@@ -447,22 +447,8 @@ if elevated then
     local s, plan = player.surface, the_plan()
     log("elevated: " .. serpent.line { flow.count_planned(plan), unconnected = plan.unconnected, warnings = plan.warnings })
     check(plan.unconnected == 0 and #plan.warnings == 0, "all connected and carried: " .. #plan.warnings)
-    for _, e in pairs(plan.entities) do
-      if e.name == "rail-support" then check(s.count_entities_filtered { name = e.name, position = e.position, radius = 0.1 } == 1, "a support at " .. e.position.x .. "," .. e.position.y) end
-      if e.track then check(e.name:find("^elevated%-"), "up there: " .. e.name) end
-    end
-    -- (as a player's build: refused where nothing carries it)
-    local loose = 0
-    for _, e in pairs(plan.entities) do
-      if e.track then
-        local there = s.find_entities_filtered { name = e.name, position = e.position, direction = e.direction, radius = 0.4 }[1]
-        check(there, "built: " .. e.name .. " " .. e.position.x .. "," .. e.position.y)
-        there.destroy()
-        if not s.can_place_entity { name = e.name, position = e.position, direction = e.direction, force = "player", build_check_type = defines.build_check_type.manual } then loose = loose + 1 end
-        s.create_entity { name = e.name, position = e.position, direction = e.direction, force = "player" }
-      end
-    end
-    check(loose == 0, "pieces nothing carries: " .. loose)
+    for _, e in pairs(plan.entities) do if e.track then check(e.name:find("^elevated%-"), "up there: " .. e.name) end end
+    track_lib.check_carried(s, plan)
     for _, way in ipairs({ { { -79, 1 }, EAST, { 1, 79 }, SOUTH }, { { -79, 1 }, EAST, { 1, -79 }, NORTH }, { { 1, -79 }, SOUTH, { 79, 1 }, EAST }, { { 1, 79 }, NORTH, { 79, 1 }, EAST } }) do
       check(leads(s, way[1], way[2], way[3], way[4], 160), "a way from " .. way[2] .. " to " .. way[4])
     end

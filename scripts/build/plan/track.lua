@@ -30,6 +30,7 @@ lib.TRAIN = 6
 --- @field ids integer[]|nil   # its pieces in the graph
 --- @field travel integer|nil  # its own direction of travel (nil: the layer's)
 --- @field turn true|nil       # a turn to or from track that's there
+--- @field supports TrackEnd[]|nil  # what carries it, as far as that was chosen while connecting (a turn over a ramp: all of it)
 --- @field shared table<integer, true>|nil  # its pieces that an earlier track has too
 
 --- @class SignalWork  # the connect and signals stages
@@ -40,6 +41,8 @@ lib.TRAIN = 6
 --- @field turned true|nil      # the turns are among the tracks
 --- @field claimed integer|nil  # tracks whose ground is taken
 --- @field laid integer|nil     # ... and that are laid
+--- @field standing table<integer, TrackEnd>|nil  # those supports, by place
+--- @field below table<integer, true>|nil  # the tiles of the supports of tracks that connect to others
 --- @field crossings CrossingsJob|nil
 --- @field foreign PlannedEntity[]  # signals beside track that isn't planned
 
@@ -206,10 +209,15 @@ local function space_signals(job, track)
     end
 end
 
---- Claim the ground under track: only ground-level pieces (and ramps) take it up.
+--- Claim the ground under track: only ground-level pieces (and ramps) take it up, and the
+--- supports that are known already.
 --- @param job PlannerJob
 --- @param track LaidTrack
 local function claim(job, track)
+    for _, at in ipairs(track.supports or {}) do
+        job.signal_work.standing[cell_key(at.x, at.y)] = at
+        for _, c in ipairs(rails.support_cells(at.direction)) do job.occupied[cell_key(at.x + c[1], at.y + c[2])] = true end
+    end
     for _, piece in ipairs(track.pieces) do
         if not piece_up(track, piece) then
             for _, c in ipairs(rails.cells(piece.ground_name or piece.name, piece.direction)) do
@@ -233,8 +241,13 @@ local function lay_track(job, track, fit)
     -- turned collision box covers (wider than the track), where nothing else
     -- may be: another track, a ramp or an earlier support.
     local raised = {} -- (a turn's: one stretch at most, with its ramp)
-    for _, piece in ipairs(track.pieces) do
+    local standing, held = job.signal_work and job.signal_work.standing or {}, {}
+    for k, piece in ipairs(track.pieces) do
         if not track.turn or piece.up ~= false then raised[#raised + 1] = piece end
+        for _, e in ipairs({ piece.goal, k == 1 and piece.from or nil }) do
+            local at = standing[cell_key(e.x, e.y)]
+            if at and at.direction % 8 == e.direction % 8 then held[#held + 1] = at end
+        end
     end
     if (track.turn or track.elevated) and raised[1] and layer.support_name then
         local function try(at)
@@ -247,8 +260,14 @@ local function lay_track(job, track, fit)
             for _, c in ipairs(cells) do job.occupied[cell_key(at.x + c[1], at.y + c[2])] = true end
             return true
         end
-        local supports, missing = rails.supports({ pieces = raised, closed = track.closed }, try)
+        local supports, missing = { table.unpack(track.supports or {}) }, {}
+        if not (track.turn and track.supports) then
+            local more
+            more, missing = rails.supports({ pieces = raised, closed = track.closed }, try, held)
+            for _, at in ipairs(more) do supports[#supports + 1] = at end
+        end
         for _, at in ipairs(supports) do
+            for _, c in ipairs(lib.joins(layer) and rails.support_cells(at.direction) or {}) do job.signal_work.below[cell_key(at.x + c[1], at.y + c[2])] = true end
             table.insert(plan.entities, {
                 name = layer.support_name, quality = "normal", position = { x = at.x, y = at.y }, size = 4,
                 layer = layer.idx, direction = at.direction % 8, arrow = false,
@@ -412,10 +431,16 @@ local function join_tracks(job, work)
             end
         end
         track.pieces, track.ids, track.shared = pieces, nil, nil
+        if found.supports[t] then
+            local joints = {}
+            for _, piece in ipairs(pieces) do joints[cell_key(piece.from.x, piece.from.y)], joints[cell_key(piece.goal.x, piece.goal.y)] = true, true end
+            track.supports = {}
+            for _, at in ipairs(found.supports[t]) do if joints[cell_key(at.x, at.y)] then table.insert(track.supports, at) end end
+        end
         fit.pieces = pieces
     end
     for _, turn in ipairs(found.turns) do
-        table.insert(tracks, { layer = tracks[turn.track].layer, pieces = turn.pieces, travel = turn.travel, turn = true })
+        table.insert(tracks, { layer = tracks[turn.track].layer, pieces = turn.pieces, travel = turn.travel, turn = true, supports = turn.supports })
     end
     local plan = job.plan
     for _, at in ipairs(found.unconnected) do table.insert(plan.unconnected_at, { x = at.x, y = at.y, size = 2 }) end
@@ -452,6 +477,12 @@ local function stage_connect(job, budget)
                 if signal.wired or twin and twin.wired or not lib.signals_crossings(tracks[t].layer) then return false end
             end
             return existing_track.fits_rail(job.world, piece)
+        end, function(at, t)
+            if existing_track.support_there(job.world, tracks[t].layer.support_name, at) then return "there" end
+            for _, c in ipairs(rails.support_cells(at.direction)) do
+                if job.occupied[cell_key(at.x + c[1], at.y + c[2])] then return false end
+            end
+            return existing_track.fits_support(job.world, tracks[t].layer.support_name, at)
         end)
         used = used + more
         if not done then return used end
@@ -461,7 +492,7 @@ local function stage_connect(job, budget)
         return used
     end
     -- (all the ground first, so supports keep off the turns)
-    work.claimed, work.laid = work.claimed or 0, work.laid or 0
+    work.claimed, work.laid, work.standing, work.below = work.claimed or 0, work.laid or 0, work.standing or {}, work.below or {}
     while work.laid < #tracks do
         if used >= budget then return used end
         local ahead = work.claimed < #tracks
@@ -524,9 +555,18 @@ local function stage_signals(job, budget)
         end
         work.crossings = crossings.new(g, ways)
     end
-    local chain_name
-    for _, track in ipairs(tracks) do chain_name = chain_name or track.layer.chain_signal_name end
+    local chain_name, support_name
+    for _, track in ipairs(tracks) do
+        chain_name = chain_name or track.layer.chain_signal_name
+        support_name = support_name or lib.joins(track.layer) and track.layer.support_name or nil
+    end
     local done, more = crossings.step(work.crossings, budget - used, function(spot, foreign)
+        -- (Not over a new support: when one is built below track that's there, and just one
+        -- of a pair of signals further along is built so far, the game drops the ghost of a
+        -- signal above it that faces the other way. Nor over an old one: it's the same once
+        -- this is built.)
+        if spot.up and support_name and (work.below[cell_key(math.floor(spot.x), math.floor(spot.y))]
+            or existing_track.over_support(job.world, support_name, spot)) then return false end
         return unoccupied(job, spot.x, spot.y, spot.up) and (not foreign or existing_track.fits(job.world, chain_name, spot))
     end)
     used = used + more

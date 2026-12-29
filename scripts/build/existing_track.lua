@@ -57,10 +57,12 @@ function lib.is_up(signal)
     local inventory = game.create_inventory(1)
     inventory.insert { name = "blueprint" }
     local item = inventory[1]
-    item.create_blueprint { surface = surface, force = signal.force, area = { { p.x - 0.4, p.y - 0.4 }, { p.x + 0.4, p.y + 0.4 } } }
+    -- (what's elevated is selected where it's drawn, 3 tiles further up)
+    local from = item.create_blueprint { surface = surface, force = signal.force, area = { { p.x - 0.4, p.y - 3.4 }, { p.x + 0.4, p.y + 0.4 } } }
+    local entities = item.get_blueprint_entities() or {}
     up = false
-    for _, entity in pairs(item.get_blueprint_entities() or {}) do
-        if entity.name == signal.ghost_name and (entity.direction or 0) == signal.direction and entity.rail_layer == "elevated" then up = true end
+    for i, entity in pairs(from) do
+        if entity == signal and entities[i] and entities[i].rail_layer == "elevated" then up = true end
     end
     inventory.destroy()
     return up
@@ -230,21 +232,49 @@ function lib.fits_rail(world, piece)
     return only_signals
 end
 
---- Whether a support for elevated track stands here already, or the game would take one.
+--- Whether a support for elevated track stands here already (or a ghost of one).
 --- @param world TrackWorld|nil
 --- @param name string
 --- @param at TrackEnd
 --- @return boolean
-function lib.fits_support(world, name, at)
-    if not (world and world.surface.valid and world.force.valid) then return true end
+function lib.support_there(world, name, at)
+    if not (world and world.surface.valid and world.force.valid) then return false end
     local surface, force, place, direction = world.surface, world.force, { at.x, at.y }, at.direction % 8
     for _, field in ipairs({ "name", "ghost_name" }) do
         for _, there in pairs(surface.find_entities_filtered { position = place, radius = 0.1, force = force, to_be_deconstructed = false, [field] = name }) do
             if there.direction % 8 == direction then return true end
         end
     end
-    return surface.can_place_entity {
-        name = name, position = place, direction = direction --[[@as defines.direction]], force = force,
+    return false
+end
+
+--- Whether a place is over one that stands here (or a ghost of one).
+--- @param world TrackWorld|nil
+--- @param name string
+--- @param spot {x: number, y: number}
+--- @return boolean
+function lib.over_support(world, name, spot)
+    if not (world and world.surface.valid and world.force.valid) then return false end
+    local x, y = math.floor(spot.x), math.floor(spot.y)
+    for _, field in ipairs({ "name", "ghost_name" }) do
+        for _, there in pairs(world.surface.find_entities_filtered { position = { spot.x, spot.y }, radius = 4, force = world.force, [field] = name }) do
+            for _, c in ipairs(rails.support_cells(there.direction --[[@as integer]])) do
+                if there.position.x + c[1] == x and there.position.y + c[2] == y then return true end
+            end
+        end
+    end
+    return false
+end
+
+--- Whether the game would take a support here, or has it.
+--- @param world TrackWorld|nil
+--- @param name string
+--- @param at TrackEnd
+--- @return boolean
+function lib.fits_support(world, name, at)
+    if not (world and world.surface.valid and world.force.valid) or lib.support_there(world, name, at) then return true end
+    return world.surface.can_place_entity {
+        name = name, position = { at.x, at.y }, direction = at.direction % 8 --[[@as defines.direction]], force = world.force,
         build_check_type = defines.build_check_type.manual_ghost, forced = true,
     }
 end

@@ -75,10 +75,16 @@ function lib.finish_ghosts(s)
       s.create_entity { name = e.get_upgrade_target().name, position = e.position, direction = e.direction, force = e.force, fast_replace = true, spill = false }
     end
   end
-  for _ = 1, 2 do -- (signals once their rails are there)
-    for _, g in pairs(s.find_entities_filtered { area = lib.AREA, type = "entity-ghost" }) do g.revive() end
+  -- (signals once their rails are there, and elevated rails from their supports on)
+  local left, before = s.find_entities_filtered { area = lib.AREA, type = "entity-ghost" }, math.huge
+  while #left < before do
+    before = #left
+    for _, g in pairs(left) do g.revive() end
+    left = s.find_entities_filtered { area = lib.AREA, type = "entity-ghost" }
   end
-  check(s.count_entities_filtered { area = lib.AREA, type = "entity-ghost" } == 0, "every ghost can be built")
+  local names = {}
+  for i, g in ipairs(left) do if i <= 5 then names[i] = g.ghost_name .. " " .. g.position.x .. "," .. g.position.y end end
+  check(#left == 0, #left .. " ghosts can't be built: " .. table.concat(names, "; "))
 end
 
 --- Every signal of the selected drawing's plan is there (or a ghost of it).
@@ -112,6 +118,34 @@ function lib.check_crossings(s, count)
   for _, one in pairs(s.find_entities_filtered { area = lib.AREA, name = lib.SIGNALS }) do
     check(#one.get_connected_rails() > 0, "every signal is on track: " .. one.position.x .. "," .. one.position.y)
   end
+end
+
+--- All of a plan's track stands (or its ghosts), and what's up on supports is carried: a
+--- player's own build of it isn't refused.
+function lib.check_carried(s, plan)
+  local loose, signals = {}, {}
+  -- (a rail taken out for a moment takes signals with it)
+  for _, e in pairs(s.find_entities_filtered { area = lib.AREA, name = lib.SIGNALS }) do
+    signals[#signals + 1] = { entity = e, again = { name = e.name, position = e.position, direction = e.direction, rail_layer = e.rail_layer, force = e.force } }
+  end
+  for _, e in pairs(plan.entities) do
+    if e.track then
+      local at = " " .. e.name .. " " .. e.position.x .. "," .. e.position.y
+      local there = s.find_entities_filtered { name = e.name, position = e.position, direction = e.direction, radius = 0.4 }[1]
+      check(there, "built:" .. at)
+      if e.name:find("^elevated%-") then
+        there.destroy()
+        if not s.can_place_entity { name = e.name, position = e.position, direction = e.direction, force = "player", build_check_type = defines.build_check_type.manual } then loose[#loose + 1] = at end
+        s.create_entity { name = e.name, position = e.position, direction = e.direction, force = "player" }
+      end
+    elseif e.name == "rail-support" then
+      check(s.count_entities_filtered { name = e.name, position = e.position, radius = 0.1 } == 1, "a support at " .. e.position.x .. "," .. e.position.y)
+    end
+  end
+  for _, one in pairs(signals) do
+    if not one.entity.valid then check(s.create_entity(one.again), "the signal is back") end
+  end
+  check(#loose == 0, #loose .. " pieces nothing carries:" .. table.concat(loose, ";", 1, math.min(#loose, 5)))
 end
 
 --- A train of three with its front at a place, going to a stop of its own, or a rail (no

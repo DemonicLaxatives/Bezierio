@@ -32,6 +32,7 @@ run "types (space-age, quality, elevated-rails)" "$DIR/run.sh" types space-age q
 run "rails (space-age, quality, elevated-rails)" "$DIR/run.sh" rails space-age quality elevated-rails
 run "crossings (space-age, quality, elevated-rails)" "$DIR/run.sh" crossings space-age quality elevated-rails
 run "connections (space-age, quality, elevated-rails)" "$DIR/run.sh" connections space-age quality elevated-rails
+run "ramps (space-age, quality, elevated-rails)" "$DIR/run.sh" ramps space-age quality elevated-rails
 run "migrate-save" "$DIR/migrate-save.sh"
 
 if [[ ${#failed[@]} -eq 0 ]]; then

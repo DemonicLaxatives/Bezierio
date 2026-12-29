@@ -44,8 +44,14 @@ local ROUTE = 80
 lib.RAMP_ROUTE = 160
 --- Searches for a turn that doesn't touch other track halfway: then one that does will do.
 local AVOID = 5
+--- Times all the ramps are placed, those that found no place before the others.
+local ROUNDS = 4
 --- Work units for asking whether a piece fits.
 local FITS_COST = 5
+--- What a unit of finding a ramp is in work units (measured in the game).
+local RAMPS_COST = 1.8
+--- How far a support carries (tiles).
+local SUPPORT_REACH = 10
 --- ... and for looking at a tile.
 local TILE_COST = 0.05
 
@@ -61,6 +67,7 @@ local TILE_COST = 0.05
 --- @field pieces RailPiece[]
 --- @field travel 0|1        # 0: used both ways
 --- @field track integer     # the planned track it's for
+--- @field supports TrackEnd[]|nil  # over a ramp: what carries it
 
 --- @class PlannedEnd: LegEnd  # on a planned track
 --- @field k integer|nil  # its pieces before this rail end, going forwards
@@ -71,6 +78,13 @@ local TILE_COST = 0.05
 --- @field pairs {k: integer, id: integer}[]  # pieces that cross: which one of the track, and the other's id
 
 --- @class RampWish: {track: integer, at: Vector, travel: 0|1, source: integer, sink: integer}  # a turn over the group's ramp
+
+--- @class RampRound  # placing all the ramps
+--- @field number integer
+--- @field others integer          # turns there are besides these
+--- @field missing RampWish[]      # without a place
+--- @field again ConnectGroup[]    # ... their groups
+--- @field best {turns: Turn[], missing: RampWish[]}|nil  # of the rounds before
 
 --- @class ConnectGroup  # turns over one ramp
 --- @field wishes RampWish[]
@@ -101,6 +115,7 @@ local TILE_COST = 0.05
 --- @field from PlannedEnd
 --- @field to PlannedEnd
 --- @field travel 0|1
+--- @field supports TrackEnd[]|nil
 
 --- @class MeetingWork  # the meeting whose turns are being found
 --- @field track integer
@@ -132,14 +147,19 @@ local TILE_COST = 0.05
 
 --- Besides track, is there room for a piece of this planned track here.
 --- @alias FitsRail fun(piece: RailPiece, t: integer): boolean
+--- ... or for a support. ("there": one stands there.)
+--- @alias FitsSupport fun(at: TrackEnd, t: integer): boolean|"there"
+
+--- What a tile is under, of the turns found: what matters most to others, last.
+local RANK = { up = 1, rail = 2, support = 3, ramp = 4 }
 
 --- @class ConnectionsJob
 --- @field graph RailGraph
 --- @field tracks ConnectTrack[]
 --- @field travel Travel
---- @field stage "leave"|"derive"|"mark"|"ends"|"find"|"turns"|"ramps"|"done"
+--- @field stage "leave"|"derive"|"mark"|"stand"|"ends"|"find"|"turns"|"ramps"|"done"
 --- @field track integer    # leave, find: the track
---- @field cursor integer   # leave, find: its piece; derive, mark: in `queue`; ends: each track's start and stop; turns: the meeting; ramps: the group
+--- @field cursor integer   # leave, find: its piece; derive, mark: in `queue`; stand: the track; ends: each track's start and stop; turns: the meeting; ramps: the group
 --- @field queue {state: integer, far: number, over: boolean|nil}[]|nil  # derive: states to look at; mark: ones on a turn
 --- @field derived table<integer, boolean>|nil  # states that trains only get to from planned track
 --- @field built table<integer, true>  # existing pieces of turns to and from planned track
@@ -153,8 +173,11 @@ local TILE_COST = 0.05
 --- @field turns Turn[]
 --- @field groups ConnectGroup[]
 --- @field ramp RampSearch|nil
---- @field strips table<integer, true>   # tiles under the ramps found: no other track there, on either level
---- @field covered table<integer, true>  # tiles under all the turns found
+--- @field round RampRound|nil
+--- @field supports table<integer, TrackEnd[]>  # what carries the planned tracks up there (chosen here only if some connect to the other level)
+--- @field standing table<integer, true>        # ... by place
+--- @field ahead integer|nil                    # the piece of the track up to which the map is read for that
+--- @field covered table<integer, "up"|"rail"|"support"|"ramp">  # tiles under the turns found (up: only elevated track) and their supports
 --- @field under table<integer, table<integer, string>>  # ... and under all other track (graph.under_track)
 --- @field turn_ends table<integer, table<integer, true>>  # rail end of a turn's piece -> the other ends of those there
 --- @field cuts table<integer, {first: integer, last: integer}>  # planned track -> its pieces that stay
@@ -166,7 +189,7 @@ local TILE_COST = 0.05
 --- @return ConnectionsJob
 function lib.new(g, tracks)
     return { graph = g, tracks = tracks, travel = directions.new(g, tracks), stage = "leave", track = 1, queue = {}, derived = {}, built = {}, inner = {}, cursor = 1,
-        meetings = {}, first = 1, skips = {}, turns = {}, groups = {}, strips = {}, covered = {}, under = {}, turn_ends = {}, cuts = {}, tails = {}, unconnected = {} }
+        meetings = {}, first = 1, skips = {}, turns = {}, groups = {}, supports = {}, standing = {}, covered = {}, under = {}, turn_ends = {}, cuts = {}, tails = {}, unconnected = {} }
 end
 
 --- How far a train turns going through a piece (steps, right is positive).
@@ -527,9 +550,11 @@ local function piece_fits(job, piece, t, fits)
     graph.load(g, piece.x, piece.y)
     local state = graph.between(g, graph.ends_of(piece))
     if state and g.pieces[(graph.parts(state))].there then return true end
-    if next(job.strips) then
+    -- (off the turns' ramps, on either level, and on the ground off their supports)
+    if next(job.covered) then
         for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
-            if job.strips[graph.tile(piece.x + c[1], piece.y + c[2])] then return false end
+            local taken = job.covered[graph.tile(piece.x + c[1], piece.y + c[2])]
+            if taken == "ramp" or taken == "support" and not piece.up then return false end
         end
     end
     g.work = g.work + FITS_COST
@@ -567,24 +592,94 @@ local function touches(job, found)
     return nil
 end
 
---- Remember where a turn's pieces are, for those after it.
+--- @param job ConnectionsJob
+--- @param at {x: number, y: number}
+--- @param cells integer[][]
+--- @param what "up"|"rail"|"support"|"ramp"
+local function cover(job, at, cells, what)
+    local covered = job.covered
+    for _, c in ipairs(cells) do
+        local tile = graph.tile(at.x + c[1], at.y + c[2])
+        if not covered[tile] or RANK[what] > RANK[covered[tile]] then covered[tile] = what end
+    end
+    job.graph.work = job.graph.work + #cells * TILE_COST
+end
+
+--- Remember where a turn is, for those after it.
 --- @param job ConnectionsJob
 --- @param pieces RailPiece[]
-local function take_place(job, pieces)
+--- @param supports TrackEnd[]|nil
+local function take_place(job, pieces, supports)
+    for _, at in ipairs(supports or {}) do cover(job, at, rails.support_cells(at.direction), "support") end
     for _, piece in ipairs(pieces) do
         local one, other = end_keys(piece)
         for from, to in pairs({ [one] = other, [other] = one }) do
             job.turn_ends[from] = job.turn_ends[from] or {}
             job.turn_ends[from][to] = true
         end
-        local cells = rails.cells(piece.ground_name, piece.direction)
-        for _, c in ipairs(cells) do
-            local tile = graph.tile(piece.x + c[1], piece.y + c[2])
-            job.covered[tile] = true
-            if piece.ground_name == "rail-ramp" then job.strips[tile] = true end
-        end
-        job.graph.work = job.graph.work + #cells * TILE_COST
+        cover(job, piece, rails.cells(piece.ground_name, piece.direction), piece.ground_name == "rail-ramp" and "ramp" or piece.up and "up" or "rail")
     end
+end
+
+--- Whether there's room for a new support. It gets its tiles in `here`.
+--- @param job ConnectionsJob
+--- @param at TrackEnd
+--- @param here table<integer, any>  # tiles not to stand on
+--- @param t integer
+--- @param stand FitsSupport|nil
+--- @return boolean
+local function takes_support(job, at, here, t, stand)
+    local g, cells = job.graph, rails.support_cells(at.direction)
+    g.work = g.work + #cells * TILE_COST + FITS_COST
+    for _, c in ipairs(cells) do
+        local x, y = at.x + c[1], at.y + c[2]
+        if here[graph.tile(x, y)] then return false end
+        local taken, track = job.covered[graph.tile(x, y)], graph.under_track(g, job.under, x, y)
+        if taken and taken ~= "up" or track and track ~= "up" then return false end
+    end
+    if stand and stand(at, t) == false then return false end
+    for _, c in ipairs(cells) do here[graph.tile(at.x + c[1], at.y + c[2])] = "support" end
+    return true
+end
+
+--- What carries a turn's elevated track: supports that stand already, on it or on the track
+--- it goes off from, and new ones.
+--- @param job ConnectionsJob
+--- @param pieces RailPiece[]  # with its ramp
+--- @param leg LegEnd[]  # the elevated track it leaves or joins
+--- @param at LegEnd|PlannedEnd  # ... and where
+--- @param here table<integer, any>  # tiles not to stand on
+--- @param t integer
+--- @param stand FitsSupport|nil
+--- @return TrackEnd[]|nil supports  # nil: something can't be carried. (Without those of track that's there already.)
+local function carry(job, pieces, leg, at, here, t, stand)
+    local g, held, supports = job.graph, {}, {}
+    local function stands(e)
+        g.work = g.work + FITS_COST
+        return stand and stand(e, t) == "there"
+    end
+    for _, e in ipairs(leg) do
+        if e.far >= at.far and (e.x - at.x) ^ 2 + (e.y - at.y) ^ 2 <= SUPPORT_REACH ^ 2 and (job.standing[graph.tile(e.x, e.y)] or stands(e)) then held[#held + 1] = e end
+    end
+    for i = 0, #pieces do
+        local from, goal = graph.ends_of(pieces[math.max(i, 1)])
+        local e = i == 0 and from or goal
+        if e.up and not (e.x == at.x and e.y == at.y and (not at.k or job.standing[graph.tile(e.x, e.y)])) and stands(e) then
+            held[#held + 1], supports[#supports + 1] = e, e
+        end
+    end
+    local out, missing = rails.supports({ pieces = pieces }, function(place) return takes_support(job, place, here, t, stand) end, held)
+    for _, place in ipairs(out) do supports[#supports + 1] = place end
+    return not missing[1] and supports or nil
+end
+
+--- The elevated part of a turn, with its ramp.
+--- @param pieces RailPiece[]
+--- @return RailPiece[]
+local function raised(pieces)
+    local out = {}
+    for _, piece in ipairs(pieces) do if piece.up ~= false then out[#out + 1] = piece end end
+    return out
 end
 
 --- A turn that needs a ramp: a group of its own.
@@ -607,9 +702,10 @@ end
 --- @param job ConnectionsJob
 --- @param now MeetingWork
 --- @param fits FitsRail
+--- @param stand FitsSupport|nil
 --- @param budget number
 --- @return boolean done
-local function make_turns(job, now, fits, budget)
+local function make_turns(job, now, fits, stand, budget)
     local g, wish = job.graph, now.wishes[now.next]
     if not wish then
         if now.made == 0 then graph.mark(job.unconnected, now.at.x, now.at.y) end
@@ -656,8 +752,13 @@ local function make_turns(job, now, fits, budget)
     end
     if found then
         now.made = now.made + 1
-        table.insert(now.found, { pieces = found.pieces, from = found.from, to = found.to, travel = wish.travel })
-        take_place(job, found.pieces)
+        local supports
+        if now.other then
+            local up = wish.from[1].up
+            supports = carry(job, raised(found.pieces), up and wish.from or wish.to, up and found.from or found.to, {}, now.track, stand)
+        end
+        table.insert(now.found, { pieces = found.pieces, from = found.from, to = found.to, travel = wish.travel, supports = supports })
+        take_place(job, found.pieces, supports)
     elseif missing then
         graph.mark(job.unconnected, now.at.x, now.at.y)
     end
@@ -669,7 +770,7 @@ end
 --- @param now MeetingWork
 local function add_turns(job, now)
     for _, turn in ipairs(now.found) do
-        table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track })
+        table.insert(job.turns, { pieces = turn.pieces, travel = turn.travel, track = now.track, supports = turn.supports })
     end
 end
 
@@ -974,7 +1075,7 @@ function STAGES.mark(job, i)
     local g, one = job.graph, job.queue[i]
     if not one then
         job.queue, job.derived = nil, nil
-        return "ends"
+        return "stand"
     end
     if not job.derived[one.state] then return nil end
     local joins = false
@@ -991,8 +1092,41 @@ function STAGES.mark(job, i)
     end
 end
 
+--- Around a piece, as far as supports at its ends reach (tiles).
+local CORNERS = { { -5, -5 }, { 5, -5 }, { -5, 5 }, { 5, 5 } }
+
+--- What carries the planned tracks up there, before any ramp can take its room. (Only if
+--- there will be ramps: else that's done when they're laid.)
+function STAGES.stand(job, t, _, stand)
+    local g, track, ramped = job.graph, job.tracks[t], false
+    if not track then return "ends" end
+    for _, other in ipairs(job.tracks) do ramped = ramped or other.levels ~= nil end
+    if not ramped then return "ends" end
+    -- (first the map along it, a piece at a time)
+    job.ahead = (job.ahead or 0) + 1
+    local id = track.ids[job.ahead]
+    if id then
+        local piece = g.pieces[id]
+        if piece.up then
+            for _, c in ipairs(CORNERS) do graph.under_track(g, job.under, math.floor(piece.x + c[1]), math.floor(piece.y + c[2])) end
+        end
+        return "again"
+    end
+    job.ahead = nil
+    local up = false
+    for _, other in ipairs(track.ids) do up = up or g.pieces[other].up == true end
+    if not up then return nil end
+    g.work = g.work + #track.ids
+    local here = {}
+    job.supports[t] = rails.supports(track, function(at) return takes_support(job, at, here, t, stand) end)
+    for _, at in ipairs(job.supports[t]) do
+        job.standing[graph.tile(at.x, at.y)] = true
+        cover(job, at, rails.support_cells(at.direction), "support")
+    end
+end
+
 --- Both ends of each planned track.
-function STAGES.ends(job, i, fits, budget)
+function STAGES.ends(job, i, fits, stand, budget)
     local g, t, stop = job.graph, math.ceil(i / 2), i % 2 == 0
     local track = job.tracks[t]
     if not track then return "find" end
@@ -1028,7 +1162,7 @@ function STAGES.ends(job, i, fits, budget)
         return nil
     end
     job.now = job.now or plan_end(job, t, stop, one)
-    if not job.now or not make_turns(job, job.now, fits, budget) then return "again" end
+    if not job.now or not make_turns(job, job.now, fits, stand, budget) then return "again" end
     for _, found in ipairs(job.now.found) do
         local k = found.from.k or found.to.k --[[@as integer]]
         work.cut = work.cut and (stop and math.max or math.min)(work.cut, k) or k
@@ -1063,11 +1197,22 @@ function STAGES.find(job, k)
 end
 
 --- Each meeting's turns, one after the other.
-function STAGES.turns(job, m, fits, budget)
+function STAGES.turns(job, m, fits, stand, budget)
     local meeting = job.meetings[m]
-    if not meeting then return "ramps" end
+    if not meeting then
+        -- (the sharpest first: they have the fewest places)
+        local order = {}
+        for i, one in ipairs(job.groups) do order[one] = i end
+        table.sort(job.groups, function(a, b)
+            local p, q = math.abs(a.group.want or 0), math.abs(b.group.want or 0)
+            if p ~= q then return p > q end
+            return order[a] < order[b]
+        end)
+        job.round = { number = 1, others = #job.turns, missing = {}, again = {} }
+        return "ramps"
+    end
     job.now = job.now or plan_meeting(job, meeting)
-    if not job.now or not make_turns(job, job.now, fits, budget) then return "again" end
+    if not job.now or not make_turns(job, job.now, fits, stand, budget) then return "again" end
     add_turns(job, job.now)
     job.now = nil
 end
@@ -1086,48 +1231,96 @@ local function strip_free(job, ramp)
     return true
 end
 
---- Whether a curve to or from a ramp fits: on no ramp's strip, nor touching other track.
+--- Whether a curve to or from a ramp fits: on no ramp's strip, nor touching other track,
+--- and carried where it's elevated (by `curve.supports`). It gets its tiles in `here`.
 --- @param job ConnectionsJob
 --- @param curve RampCurve
 --- @param ramp RailPiece
+--- @param leg LegEnd[]  # the track it leaves or joins
+--- @param here table<integer, "ramp"|"rail"|"support">  # what the ramp and its other curves take up
 --- @param t integer
 --- @param fits FitsRail
+--- @param stand FitsSupport|nil
 --- @return boolean
-local function curve_fits(job, curve, ramp, t, fits)
-    local g, strip, pieces = job.graph, {}, curve.pieces
-    for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do strip[graph.tile(ramp.x + c[1], ramp.y + c[2])] = true end
+local function curve_fits(job, curve, ramp, leg, here, t, fits, stand)
+    local g, pieces = job.graph, curve.pieces
     for i, piece in ipairs(pieces) do
         local own = i == (curve.source and #pieces or 1) -- (it joins the ramp)
         for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
             local x, y = math.floor(piece.x + c[1]), math.floor(piece.y + c[2])
             g.work = g.work + TILE_COST
-            if not own and strip[graph.tile(x, y)] or job.strips[graph.tile(x, y)] or graph.under_track(g, job.under, x, y) == "ramp" then return false end
+            if not own and here[graph.tile(x, y)] == "ramp" or graph.under_track(g, job.under, x, y) == "ramp" then return false end
         end
     end
     for _, piece in ipairs(pieces) do if not piece_fits(job, piece, t, fits) then return false end end
     -- (with the ramp: how the curve comes to it matters too)
     local turn = { pieces = { table.unpack(pieces) }, from = curve.source and curve.leg or {}, to = curve.sink and curve.leg or {}, travel = 1 }
     table.insert(turn.pieces, curve.source and #pieces + 1 or 1, ramp)
-    return not touches(job, turn)
+    if touches(job, turn) then return false end
+    if pieces[1].up then
+        curve.supports = carry(job, turn.pieces, leg, curve.leg, here, t, stand)
+        return curve.supports ~= nil
+    end
+    for _, piece in ipairs(pieces) do
+        for _, c in ipairs(rails.cells(piece.ground_name, piece.direction)) do
+            local tile = graph.tile(piece.x + c[1], piece.y + c[2])
+            here[tile] = here[tile] or "rail"
+        end
+    end
+    return true
+end
+
+--- All the ramps are placed: once more, if some found no place, or settle for the best.
+--- @param job ConnectionsJob
+--- @return "ramps"|"done"
+local function next_round(job)
+    local round = job.round --[[@as RampRound]]
+    if not round.best or #round.missing < #round.best.missing then
+        round.best = { turns = { table.unpack(job.turns, round.others + 1) }, missing = round.missing }
+    end
+    local last = round.number == ROUNDS or not round.missing[1]
+    for i = #job.turns, round.others + 1, -1 do job.turns[i] = nil end
+    if last then
+        for _, turn in ipairs(round.best.turns) do table.insert(job.turns, turn) end
+        for _, wish in ipairs(round.best.missing) do graph.mark(job.unconnected, wish.at.x, wish.at.y) end
+        return "done"
+    end
+    local first = {}
+    for _, one in ipairs(round.again) do first[one] = true end
+    for _, one in ipairs(job.groups) do if not first[one] then table.insert(round.again, one) end end
+    job.groups = round.again
+    job.covered, job.turn_ends = {}, {}
+    for _, supports in pairs(job.supports) do for _, at in ipairs(supports) do cover(job, at, rails.support_cells(at.direction), "support") end end
+    for _, turn in ipairs(job.turns) do take_place(job, turn.pieces, turn.supports) end
+    job.round = { number = round.number + 1, others = round.others, missing = {}, again = {}, best = round.best }
+    return "ramps"
 end
 
 --- Each group's ramp, one after the other.
-function STAGES.ramps(job, i, fits, budget)
+function STAGES.ramps(job, i, fits, stand, budget)
     local g, one = job.graph, job.groups[i]
-    if not one then return "done" end
+    if not one then return next_round(job) end
     job.ramp = job.ramp or ramps.new(one.group)
     local t = one.wishes[1].track
-    local done, used = ramps.step(job.ramp, budget, function(ramp, curves)
+    local done, used = ramps.step(job.ramp, budget / RAMPS_COST, function(ramp, curves)
         local before, out = g.work, nil
         if strip_free(job, ramp) and piece_fits(job, ramp, t, fits) then
             out = {}
-            for c, curve in ipairs(curves) do out[c] = curve_fits(job, curve, ramp, t, fits) end
+            local here = {}
+            for _, c in ipairs(rails.cells("rail-ramp", ramp.direction)) do here[graph.tile(ramp.x + c[1], ramp.y + c[2])] = "ramp" end
+            -- (on the ground first: supports can stand elsewhere)
+            for _, up in ipairs({ false, true }) do
+                for c, curve in ipairs(curves) do
+                    local leg = curve.source and one.group.sources[curve.source] or one.group.sinks[curve.sink]
+                    if curve.pieces[1].up == up then out[c] = curve_fits(job, curve, ramp, leg, here, t, fits, stand) end
+                end
+            end
         end
         local work = g.work - before
         g.work = before -- (it's in what the step used)
         return out, work
     end)
-    g.work = g.work + used
+    g.work = g.work + used * RAMPS_COST
     if not done then return "again" end
     local from, to = {}, {}
     for _, curve in ipairs(job.ramp.found and job.ramp.found.curves or {}) do
@@ -1140,10 +1333,13 @@ function STAGES.ramps(job, i, fits, budget)
             for _, piece in ipairs(a.pieces) do pieces[#pieces + 1] = piece end
             pieces[#pieces + 1] = job.ramp.found.ramp
             for _, piece in ipairs(b.pieces) do pieces[#pieces + 1] = piece end
-            table.insert(job.turns, { pieces = pieces, travel = wish.travel, track = wish.track })
-            take_place(job, pieces)
+            local supports = a.supports or b.supports
+            table.insert(job.turns, { pieces = pieces, travel = wish.travel, track = wish.track, supports = supports })
+            take_place(job, pieces, supports)
         else
-            graph.mark(job.unconnected, wish.at.x, wish.at.y)
+            local round = job.round --[[@as RampRound]]
+            table.insert(round.missing, wish)
+            if round.again[#round.again] ~= one then table.insert(round.again, one) end
         end
     end
     job.ramp = nil
@@ -1153,12 +1349,13 @@ end
 --- @param job ConnectionsJob
 --- @param budget number
 --- @param fits FitsRail
+--- @param stand FitsSupport|nil  # (nil: they always fit)
 --- @return boolean done, number used
-function lib.step(job, budget, fits)
+function lib.step(job, budget, fits, stand)
     local spent = 0
     while job.stage ~= "done" and spent < budget do
         local before = job.graph.work
-        local next_stage = STAGES[job.stage](job, job.cursor, fits, budget - spent)
+        local next_stage = STAGES[job.stage](job, job.cursor, fits, stand, budget - spent)
         spent = spent + 1 + job.graph.work - before
         if next_stage == "again" then
             -- (more to do for the same one)

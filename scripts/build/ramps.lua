@@ -52,6 +52,7 @@ local RAMP = 16
 --- @field sink integer|nil    # ... or sink it goes to
 --- @field pieces RailPiece[]  # the way trains go
 --- @field leg LegEnd          # where it leaves the source, or joins the sink
+--- @field supports TrackEnd[]|nil  # what carries it, if it's elevated (connections.lua)
 
 --- @class RampFound
 --- @field ramp RailPiece

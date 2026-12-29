@@ -217,10 +217,10 @@ local function connecting(g, states, opts)
 end
 
 local function yes() return true end
-local function solve(g, tracks, fits, budget)
+local function solve(g, tracks, fits, budget, stand)
     local job, longest = connections.new(g, tracks), 0
     for _ = 1, 1e7 do
-        local done, used = connections.step(job, budget or math.huge, fits or yes)
+        local done, used = connections.step(job, budget or math.huge, fits or yes, stand)
         longest = math.max(longest, used)
         if done then return job, longest end
     end
@@ -256,6 +256,16 @@ local function text(job)
     for i, turn in ipairs(job.turns) do
         for _, p in ipairs(turn.pieces) do out[#out + 1] = string.format("%d:%s@%g,%g/%d", i, p.name, p.x, p.y, p.direction) end
     end
+    return table.concat(out, " ")
+end
+
+--- The same whatever order the turns are in.
+local function pieces_of(job)
+    local out = {}
+    for _, turn in ipairs(job.turns) do
+        for _, p in ipairs(turn.pieces) do out[#out + 1] = string.format("%s@%g,%g/%d", p.name, p.x, p.y, p.direction) end
+    end
+    table.sort(out)
     return table.concat(out, " ")
 end
 
@@ -551,6 +561,66 @@ local function ramp_faults(g, job)
     end
     return table.concat(out, ", ")
 end
+--- What's wrong with what carries the turns between levels: every piece up there is within
+--- reach of one of its supports or a ramp's top, and the supports stand on nothing else.
+local function support_faults(g, job)
+    local taken, out = {}, {}
+    local function cells_of(name, piece) return data.cells[name .. "/" .. piece.direction] end
+    local function key(x, y) return math.floor(x) .. "," .. math.floor(y) end
+    for _, p in ipairs(g.pieces) do
+        for _, c in ipairs(not p.gone and not p.up and cells_of(p.name, p) or {}) do taken[key(p.x + c[1], p.y + c[2])] = "track" end
+    end
+    for _, turn in ipairs(job.turns) do
+        for _, p in ipairs(turn.pieces) do
+            for _, c in ipairs(not p.up and cells_of(p.ground_name, p) or {}) do taken[key(p.x + c[1], p.y + c[2])] = "a turn" end
+        end
+    end
+    local function far(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+    for t, supports in pairs(job.supports) do
+        for _, at in ipairs(supports) do
+            for _, c in ipairs(rails.support_cells(at.direction)) do
+                local tile = key(at.x + c[1], at.y + c[2])
+                if taken[tile] then
+                    out[#out + 1] = string.format("track %d's support at %g,%g on %s", t, at.x, at.y, taken[tile])
+                    break
+                end
+                taken[tile] = at.x .. " " .. at.y
+            end
+        end
+    end
+    for i, turn in ipairs(job.turns) do
+        -- (its own, and those of the track it goes off from, on this side of where it does)
+        local supports, first, last = { table.unpack(turn.supports or {}) }, turn.pieces[1].from, turn.pieces[#turn.pieces].goal
+        local off, sign = turn.pieces[1].up and first or last, turn.pieces[1].up and 1 or -1
+        local ux, uy = rails.unit(off.direction)
+        for _, at in ipairs(job.supports[turn.track] or {}) do
+            if ((at.x - off.x) * ux + (at.y - off.y) * uy) * sign <= 0 then supports[#supports + 1] = at end
+        end
+        for _, at in ipairs(turn.supports or {}) do
+            for _, c in ipairs(rails.support_cells(at.direction)) do
+                local tile = key(at.x + c[1], at.y + c[2])
+                if taken[tile] and taken[tile] ~= at.x .. " " .. at.y then
+                    out[#out + 1] = string.format("turn %d's support at %g,%g on %s", i, at.x, at.y, taken[tile])
+                    break
+                end
+                taken[tile] = at.x .. " " .. at.y
+            end
+        end
+        for _, p in ipairs(turn.pieces) do
+            local held = not p.up
+            for _, at in ipairs(supports) do held = held or far(at, p.from) <= 10 and far(at, p.goal) <= 10 end
+            for _, ramp in ipairs(turn.pieces) do
+                if ramp.ground_name == "rail-ramp" then
+                    local from, goal = graph.ends_of(ramp)
+                    local top = from.up and from or goal
+                    held = held or far(top, p.from) <= 8 and far(top, p.goal) <= 8
+                end
+            end
+            if not held then out[#out + 1] = string.format("turn %d: nothing carries %g,%g", i, p.x, p.y) end
+        end
+    end
+    return table.concat(out, ", ")
+end
 local function ramp_count(job)
     local n, seen = 0, {}
     for _, turn in ipairs(job.turns) do
@@ -587,6 +657,7 @@ for _, up in ipairs({ true, false }) do
     check(what .. "one-way, one-way", joins(g, job, { new = new, old = old }) .. " " .. #job.unconnected, "new>old old>new 0")
     check("... a ramp each", ramp_count(job), 2)
     check("... that fit", ramp_faults(g, job), "")
+    check("... carried", support_faults(g, job), "")
     local whole = text(job)
     g, new, old = over(4, 8, true, up)
     local sliced, longest = solve(g, { connecting(g, new, EACH) }, nil, 1)
@@ -619,7 +690,25 @@ for d = 5, 11 do
     local job = solve(g, { connecting(g, new, EACH) })
     check("over track facing " .. d, joins(g, job, { new = new, old = old }), d < 11 and "new>old old>new" or "")
     check("... marked", #job.unconnected, d < 11 and 0 or 1)
-    check("... ramps", ramp_faults(g, job), "")
+    check("... ramps", ramp_faults(g, job) .. support_faults(g, job), "")
+end
+-- Supports: where they don't fit there's no turn, and ones that stand already are used
+do
+    local g, new, old = over(4, 8, true)
+    local job = solve(g, { connecting(g, new, EACH) }, nil, nil, function() return false end)
+    check("no room for supports", #job.turns .. " " .. #job.unconnected, "0 1")
+    -- (existing track up there, with supports every 20 tiles)
+    local function count(job)
+        local n = 0
+        for _, turn in ipairs(job.turns) do n = n + #turn.supports end
+        return n
+    end
+    local function every_4(at) return at.x == 1 and at.y % 4 == 0 and "there" or true end
+    g, new, old = over(4, 8, true, false)
+    local alone = count(solve(g, { connecting(g, new, EACH) }))
+    g, new, old = over(4, 8, true, false)
+    job = solve(g, { connecting(g, new, EACH) }, nil, nil, every_4)
+    check("carried by the track they leave", joins(g, job, { new = new, old = old }) .. " " .. tostring(count(job) < alone), "new>old old>new true")
 end
 do
     local g, new = over(6, 5, true)
@@ -652,6 +741,7 @@ for _, d in ipairs({ 4, 6 }) do
         local job = solve(g, new)
         check(label, joins(g, job, tracks) .. " " .. #job.unconnected, ALL .. " 0")
         check("... ramps", ramp_count(job) .. ramp_faults(g, job), "8")
+        check("... carried", support_faults(g, job), "")
         local after = built(g, job, new)
         for _, track in ipairs(new) do
             for k, p in ipairs(track.pieces) do
@@ -663,10 +753,24 @@ for _, d in ipairs({ 4, 6 }) do
         end
         local count = #after.pieces
         local again = solve(after, new)
-        check("... built twice", text(again), text(job))
+        check("... built twice", pieces_of(again), pieces_of(job))
         check("... each piece's level known", ramp_faults(graph.new(), again), "")
         check("... with nothing new", #after.pieces, count)
     end
+end
+
+-- Tight ones: turns that find no place at first are tried again before the others
+do
+    local made, most, long = 0, 0, 0
+    for _, case in ipairs({ { 6, 6 }, { 6, 12 }, { 3, 10 }, { 2, 6 }, { 2, 12 }, { 5, 4 } }) do
+        local g, _, new = double_over(case[1], case[2])
+        local job, longest = solve(g, new("each"), nil, 1000)
+        made, most, long = made + #job.turns, most + 8, math.max(long, longest)
+        check(string.format("tight, facing %d, %d apart", case[1], case[2]), ramp_faults(g, job) .. support_faults(g, job), "")
+        check("... the rest marked", #job.turns == 8 or #job.unconnected > 0, true)
+    end
+    check("tight ones: " .. made .. " of " .. most, made >= most - 1, true)
+    check("... in short steps: " .. long, long <= 2000, true)
 end
 
 -- On both levels at once: a new elevated track over one on the ground and one up there
@@ -1356,6 +1460,42 @@ do
     check("... ground track over ground track", same(plan_with({ elevated = false }), plan_with({ elevated = false, connect_levels = "off" })), true)
     -- (what the plan depends on)
     check("... without Signal crossings", plan_with({ signal_crossings = false }).unconnected, 0)
+    -- (the map along the whole track isn't read at once)
+    local planner, curve_lib, many, longest = require("scripts.build.planner"), require("scripts.curve.curve"), {}, 0
+    local c = curve_lib.new()
+    curve_lib.append(c, { x = -500, y = 1 })
+    curve_lib.append(c, { x = 500, y = 1 })
+    for x = -459, 461, 40 do for _, thing in ipairs(track_helpers.line(x)) do many[#many + 1] = thing end end
+    local job = planner.new_job(c, { [0] = track_helpers.layer(FIELDS) }, nil, track_helpers.surface(many), { valid = true })
+    repeat
+        local connecting = job.stage == "connect"
+        local _, used = planner.step(job, 200)
+        if connecting then longest = math.max(longest, used) end
+    until job.stage == "signals"
+    check("a long line: short steps", longest < 1700 or longest, true)
+    -- (the game may drop the ghost of a signal when the support below it is built)
+    local ramps, signals, over = 0, 0, {}
+    for x = -7, 9, 4 do
+        old = track_helpers.line(x)
+        for _, thing in ipairs(old) do thing[1] = "elevated-" .. thing[1] end
+        for y = -110, 110, 20 do old[#old + 1] = { "rail-support", x, y, 0 } end
+        local plan, stands = plan_with({ elevated = false }), {}
+        for _, thing in ipairs(old) do
+            for _, c in ipairs(thing[1] == "rail-support" and rails.support_cells(0) or {}) do stands[thing[2] + c[1] .. "," .. thing[3] + c[2]] = true end
+        end
+        ramps = ramps + count(plan, "rail-ramp")
+        for _, e in ipairs(plan.entities) do
+            for _, c in ipairs(e.name == "rail-support" and rails.support_cells(e.direction) or {}) do stands[e.position.x + c[1] .. "," .. e.position.y + c[2]] = true end
+        end
+        for _, e in ipairs(plan.entities) do
+            if e.rail_layer == "elevated" then
+                signals = signals + 1
+                if stands[math.floor(e.position.x) .. "," .. math.floor(e.position.y)] then over[#over + 1] = e.position.x .. "," .. e.position.y end
+            end
+        end
+    end
+    check("under elevated track: turns, signals up there", ramps > 5 and signals > 5, true)
+    check("... none over a support", table.concat(over, " "), "")
 end
 
 -- Poles along the track keep off what's there ------------------------------------------
