@@ -73,6 +73,17 @@ return {
                         { idx = 3, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 4, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
                     },
                 },
+                {
+                    name = "signalled main line",
+                    description = "Two tracks, one each way. Shows Signal crossings: draw it across track you have, or across itself, and every crossing gets its signals.",
+                    follow_rails = true,
+                    smoothing = 2,
+                    layers = {
+                        { idx = -1, item = "rail", quality = "normal", offset = 0, direction_of_travel = -1, signal_spacing = 6, signal_crossings = true, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
+                        { idx = 0, item = "big-electric-pole", quality = "normal", offset = 0, spacing = 30, smart = false, red_wire = false, green_wire = false },
+                        { idx = 1, item = "rail", quality = "normal", offset = 0, direction_of_travel = 1, signal_spacing = 6, signal_crossings = true, smoothing = 2, wall_gates = true, elevated = false, ramps = true },
+                    },
+                },
             },
         },
     },

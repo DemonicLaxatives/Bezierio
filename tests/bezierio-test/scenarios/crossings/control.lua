@@ -291,6 +291,67 @@ step("turned off: none", function(player)
   dev("set_checked", P, "signal_crossings", true)
 end, "idle")
 
+-- Bends across bends, at any angle ----------------------------------------------------
+
+local function curve(points)
+  dev("click", P, "control_points_clear")
+  dev("click", P, "pointer_button")
+  for _, p in ipairs(points) do dev("pointer", P, { x = p[1], y = p[2] }) end
+  dev("click", P, "pointer_button")
+end
+local BENDS = {
+  { { { -80, -61 }, { -10, 30 }, { 80, 10 } }, { { -80, 40 }, { 0, -20 }, { 80, -60 } } },
+  { { { -80, 0 }, { 0, 50 }, { 80, -50 } }, { { -70, 70 }, { 10, -10 }, { 70, 70 } } },
+  { { { 0, -80 }, { 60, 0 }, { -30, 80 } }, { { 80, -70 }, { -20, 10 }, { 80, 60 } } },
+}
+for i, pair in ipairs(BENDS) do
+  for _, travel in ipairs({ 1, 0, -1 }) do
+    local name = "bends " .. i .. ", travel " .. travel
+    step(name .. ": the first", function(player)
+      clear_all(player.surface)
+      player.cheat_mode = true
+      dev("set_value", P, "direction_of_travel_slider", i - 2)
+      dev("set_value", P, "signal_spacing_slider", 2)
+      curve(pair[1])
+      dev("click", P, "normal_build")
+    end, "idle")
+    step("... the one across it", function(player)
+      dev("set_value", P, "direction_of_travel_slider", travel)
+      curve(pair[2])
+      dev("click", P, "normal_build")
+    end, "idle")
+    step("... " .. name .. " signalled", function(player)
+      local s, plan = player.surface, flow.controller().work.plan.plan
+      check(plan.unsignalled == 0, "all signalled")
+      local crossing, missing = 0, 0
+      for _, e in pairs(plan.entities) do
+        if e.name:find("signal") and not s.find_entity(e.name, e.position) then
+          missing = missing + 1
+        end
+        local rail = e.track and s.find_entities_filtered { name = e.name, position = e.position, radius = 0.4, direction = e.direction }[1]
+        if rail and #rail.get_rail_segment_overlaps() > 0 then
+          crossing = crossing + 1
+          for _, one in pairs(rail.get_inbound_signals()) do
+            check(one.type == "rail-chain-signal", "a chain signal before it, not at " .. one.position.x .. "," .. one.position.y)
+          end
+        end
+      end
+      check(missing == 0, "the game took every signal: " .. missing .. " missing")
+      check(crossing > 0, "they cross")
+      for _, one in pairs(s.find_entities_filtered { area = AREA, name = SIGNALS }) do
+        check(#one.get_connected_rails() > 0, "every signal is on track: " .. one.position.x .. "," .. one.position.y)
+      end
+    end)
+  end
+end
+step("back to the straight one", function(player)
+  player.cheat_mode = false
+  dev("set_value", P, "direction_of_travel_slider", 1)
+  dev("set_value", P, "signal_spacing_slider", 0)
+  lay_existing(player.surface)
+  curve({ { -89, 1 }, { 89, 1 } })
+end, "idle")
+
 -- Moving and selecting ----------------------------------------------------------------
 
 --- The selected drawing's plan is what planning it now gives, and all of it is drawn.

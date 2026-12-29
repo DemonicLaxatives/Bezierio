@@ -273,7 +273,7 @@ step("built-in presets, as players get them", function(player)
   local folder = controller().preset_nodes[controller().builtin_folder]
   check(folder.name == "Built-in" and folder.parent == 1 and #folder.children == 4 and controller().ui.preset_index == 1,
     "in a folder of their own, Default still selected")
-  check(#list == 6 and list[2].name == "early-game wall" and list[3].name == "mid-game wall" and list[4].name == "railway",
+  check(#list == 7 and list[2].name == "early-game wall" and list[3].name == "mid-game wall" and list[4].name == "railway",
     "after Default: " .. (list[2] and list[2].name or "?") .. ", " .. (list[3] and list[3].name or "?") .. ", " .. (list[4] and list[4].name or "?"))
   local mid = list[3].layers
   check(mid[-1].type == "turret" and mid[-1].name == "flamethrower-turret" and mid[-2].type == "pipe" and mid[0].name == "stone-wall",
@@ -283,11 +283,12 @@ step("built-in presets, as players get them", function(player)
   check(list[4].follow_rails and list[4].smoothing == 2 and not list[2].follow_rails, "railway: follows the rails")
   local showcase = controller().preset_nodes[folder.children[4]]
   local release = controller().preset_nodes[showcase.children[1]]
-  check(showcase.name == "release showcase" and release.name == "v0.5.0" and #release.children == 2, "the release showcase, a folder in it")
+  check(showcase.name == "release showcase" and release.name == "v0.5.0" and #release.children == 3, "the release showcase, a folder in it")
   local four = list[6].layers
   check(list[5].name == "walled double track" and list[6].name == "four tracks" and list[5].follow_rails and list[6].follow_rails, "following the rails: two presets")
   check(list[5].layers[1].type == "straight-rail" and list[5].layers[2].name == "stone-wall" and list[5].layers[0].name == "big-electric-pole"
     and four[-3].type == "straight-rail" and four[3].type == "straight-rail" and four[2].type == "belt" and four[2].lines == 2, "... with all their layers")
+  check(list[7].name == "signalled main line" and list[7].layers[1].signal_crossings and list[7].layers[-1].chain_signal_name, "signalling crossings: one")
   -- (a setting misspelt in the file would be left out without a word)
   local written = {}
   for _, preset in ipairs(builtin_presets) do written[#written + 1] = preset end
@@ -302,10 +303,10 @@ step("built-in presets, as players get them", function(player)
       end
     end
   end
-  for i = 2, 6 do check(list[i].description and #list[i].description > 20, "described: " .. list[i].name) end
+  for i = 2, #list do check(list[i].description and #list[i].description > 20, "described: " .. list[i].name) end
   dev("select", P, "preset_select", 3)
   check(el(player, "preset_select").tooltip[2] == list[3].description, "in the drop-down's tooltip")
-  for _ = 1, 5 do
+  for _ = 2, #list do
     dev("select", P, "preset_select", 2)
     dev("click", P, "preset_delete")
   end

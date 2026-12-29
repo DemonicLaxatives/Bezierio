@@ -242,19 +242,19 @@ end
 
 --- The places for a signal at a joint, for a train going each way: at the end of the rail
 --- before the joint (`out`) or at the start of the next (`into`), some with a second one.
---- Relative to the joint; `across` is the one opposite, for trains the other way.
---- @type table<integer, {x: number, y: number, direction: integer, across: {x: number, y: number, direction: integer}}[]>
+--- Relative to the joint; `before`: beside the rail before it; `across` is the one opposite, for trains the other way.
+--- @type table<integer, {x: number, y: number, direction: integer, across: {x: number, y: number, direction: integer}, before: boolean}[]>
 local spots = {}
 for d = 0, 15 do
     local _, before = next(data.ends[d])
     local _, after = next(data.ends[(d + 8) % 16])
     local out, into = before.signals, after.signals
     spots[d] = {}
-    for _, at in ipairs({
+    for i, at in ipairs({
         { out.out_signal_location, out.in_signal_location }, { into.in_signal_location, into.out_signal_location },
         { out.alternative_out_signal_location, out.in_signal_location }, { into.alternative_in_signal_location, into.out_signal_location },
     }) do
-        if at[1] then spots[d][#spots[d] + 1] = { x = at[1].x, y = at[1].y, direction = at[1].direction, across = at[2] } end
+        if at[1] then spots[d][#spots[d] + 1] = { x = at[1].x, y = at[1].y, direction = at[1].direction, across = at[2], before = i % 2 == 1 } end
     end
 end
 
@@ -262,10 +262,25 @@ local function spot_at(e, loc)
     return { x = e.x + loc.x, y = e.y + loc.y, direction = loc.direction, up = e.up, chain = false, wired = false }
 end
 
---- Where a new signal for a train at a joint goes, on track used one way.
+--- Where a new signal for a train at a joint goes first.
 --- @param e GraphEnd
 --- @return GraphSignal
 function lib.spot(e) return spot_at(e, spots[e.direction][1]) end
+
+--- The places for a new signal at a joint, best first: not beside a rail that isn't there
+--- (where the track ends).
+--- @param g RailGraph
+--- @param e GraphEnd
+--- @param first integer  # 1: at the end of the rail before it, 2: at the start of the next
+--- @return table[]
+local function places(g, e, first)
+    local out = {}
+    for _, i in ipairs({ first, 3 - first }) do
+        local loc = spots[e.direction][i]
+        if g.by_end[lib.key(loc.before and e or lib.turned(e))] then out[#out + 1] = loc end
+    end
+    return out
+end
 
 --- The signal for a train at a joint, if there is one already.
 --- @param g RailGraph
@@ -291,8 +306,12 @@ function lib.place(g, e, paired, free)
     local there, place = lib.signal(g, e)
     local function fits(spot) return lib.room(g, e, spot) and free(spot) end
     if not paired then
-        local spot = there or lib.spot(e)
-        return (there or fits(spot)) and spot or nil
+        if there then return there end
+        for _, loc in ipairs(places(g, e, 1)) do
+            local spot = spot_at(e, loc)
+            if fits(spot) then return spot end
+        end
+        return nil
     end
     local back = lib.turned(e)
     local other, other_place = lib.signal(g, back)
@@ -306,9 +325,7 @@ function lib.place(g, e, paired, free)
         return nil
     end
     -- (the same two whichever way it's asked for)
-    local one = e.direction < 8
-    for _, i in ipairs({ one and 1 or 2, one and 2 or 1 }) do
-        local loc = spots[e.direction][i]
+    for _, loc in ipairs(places(g, e, e.direction < 8 and 1 or 2)) do
         local spot, across = spot_at(e, loc), spot_at(e, loc.across)
         if fits(spot) and fits(across) then return spot, across end
     end

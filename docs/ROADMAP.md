@@ -40,8 +40,23 @@ headless server), checking:
 Afterwards: turn what the session found into scenarios where a single headless
 player can reproduce it.
 
+## Rail junctions
+
+Signalled crossings are done (DEVELOPMENT.md, Signalled crossings). Each of the next
+builds on the graph of track they brought and needs a design of its own first:
+
+1. Connect the new track with the track it crosses, or ends at, on the same level.
+2. Connect with track on the other level, with ramps.
+3. Elevated rails inside a junction, so that fewer of its tracks cross.
+
 ## Known limits
 
+- Signalled crossings: a preview doesn't notice track built nearby later (it's corrected
+  on the next edit or build). Crossings with rails from before 2.0 are marked, not
+  signalled. Trains longer than the signal spacing (or 6 wagons) can stop on a crossing.
+  After a ghost build, robots may remove an old signal before the new ones are up. A
+  second build can move a signal to a better place, one the first build freed. Existing
+  track with signals that contradict each other counts as used both ways.
 - Drawings that cross don't know about each other: the one built second meets the
   first as it meets any other building. Nothing warns about it beforehand.
 - The managers build all their rows at once: 30 to 80 ms whenever the tree
@@ -50,7 +65,8 @@ player can reproduce it.
   events, which the game may drop in multiplayer.
 - Dragging a row by its grip relies on when the game raises hover events, which isn't
   documented (DEVELOPMENT.md, Row grips); nothing else reorders rows.
-- With scattered land mines, or off the grid, a moved drawing is planned again.
+- With scattered land mines, off the grid, or near other track with *Signal crossings* on, a
+  moved drawing is planned again.
 - A preview cut short by the object limit doesn't grow when other previews are
   hidden, only when it's drawn again.
 - Deleting a drawing can't be undone.
@@ -64,7 +80,7 @@ player can reproduce it.
 - Super force with ghosts marks obstacles for deconstruction before the final
   placement check; if the entity still can't go there, the marks stay.
 - Cover tiles (landfill, foundation, ...) aren't in the totals or in blueprints:
-  the planner doesn't look at the map.
+  the planner doesn't look at the ground.
 - Geometry: on the inside of a bend tighter than a side layer's distance from the
   curve, that layer splits; a near-cusp can leave stray pieces; where the curve
   folds back on itself, or a squeezed bend leaves no free corner, a belt or pipe

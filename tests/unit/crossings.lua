@@ -95,7 +95,7 @@ do
     local g = cross()
     local job = solve(g, { {} })
     -- (the planned: chain before, normal after; the one there: a pair of chains each side)
-    check("one-way over two-way", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,4.5/0 C2.5,-0.5/8 C2.5,4.5/8 N3.5,2.5/12")
+    check("one-way over two-way", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,4.5/0 C2.5,-0.5/8 C2.5,4.5/8 N2.5,2.5/12")
     check("no removals", places(job.removals), "")
     check("nothing unsignalled", #job.unsignalled, 0)
 end
@@ -115,11 +115,11 @@ do
     local g, _, old = cross()
     signal(g, old[10])
     signal(g, old[50])
-    check("one-way over one-way", list(solve(g, { {} }).signals), "C-0.5,-0.5/0 C-0.5,2.5/12 N-0.5,3.5/0 N3.5,2.5/12")
+    check("one-way over one-way", list(solve(g, { {} }).signals), "C-0.5,-0.5/0 C-0.5,2.5/12 N-0.5,3.5/0 N2.5,2.5/12")
     signal(g, old[20]) -- (just before the crossing)
     signal(g, old[22], true) -- (just after it)
     local job = solve(g, { {} })
-    check("signals there already", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
+    check("signals there already", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N2.5,2.5/12")
     check("... all kept", places(job.removals), "")
 end
 
@@ -127,7 +127,7 @@ end
 do
     local g, _, old = cross()
     signal(g, old[10])
-    check("backwards", list(solve(g, { { travel = -1 } }).signals), "C-0.5,-0.5/0 C2.5,-0.5/4 N-0.5,3.5/0 N-1.5,-0.5/4")
+    check("backwards", list(solve(g, { { travel = -1 } }).signals), "C-0.5,-2.5/0 C2.5,-0.5/4 N-0.5,-0.5/4 N-0.5,2.5/0")
     g, _, old = cross()
     signal(g, old[10])
     check("both ways", list(solve(g, { { travel = 0 } }).signals):gsub("[^CN]", ""), "CCCCCN")
@@ -142,12 +142,12 @@ do
     signal(g, old[50])
     local job = solve(g, { {} })
     check("needless ones removed", places(job.removals), at(before) .. " " .. at(after))
-    check("... so the exit is a normal signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 N-0.5,3.5/0 N3.5,2.5/12")
+    check("... so the exit is a normal signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 N-0.5,3.5/0 N2.5,2.5/12")
     check("... each says what stands in for it", #job.removals[1].instead + #job.removals[2].instead, 2)
     after.wired = true
     job = solve(g, { {} })
     check("wired: stays", places(job.removals), at(before))
-    check("... and the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
+    check("... and the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N2.5,2.5/12")
 end
 
 -- One standing where the new track goes: it goes first, its twin too
@@ -160,7 +160,7 @@ do
     local job = solve(g, { {} })
     check("in the way: both of the pair", #job.removals, 2)
     check("... before the track", job.removals[1].first and job.removals[2].first, true)
-    check("... and the track stays two-way", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,4.5/0 C2.5,-0.5/8 C2.5,4.5/8 N3.5,2.5/12")
+    check("... and the track stays two-way", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,4.5/0 C2.5,-0.5/8 C2.5,4.5/8 N2.5,2.5/12")
 end
 
 -- One guarding another crossing stays
@@ -171,7 +171,7 @@ do
     local guard = signal(g, old[32]) -- (just before the other crossing)
     local job = solve(g, { {} })
     check("another crossing's signal stays", places(job.removals), "")
-    check("... the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N3.5,2.5/12")
+    check("... the exit is a chain signal", list(job.signals), "C-0.5,-0.5/0 C-0.5,2.5/12 C-0.5,3.5/0 N2.5,2.5/12")
     check("... and it's as it was", guard.chain, false)
 end
 

@@ -75,8 +75,9 @@ end
 --- @param layer Layer
 --- @param at TrackEnd  # the joint, facing along the track
 --- @param elevated boolean  # the track is elevated (signals up there too)
+--- @param last boolean       # no rail comes after it
 --- @return boolean placed
-local function place_signals(job, layer, at, elevated)
+local function place_signals(job, layer, at, elevated, last)
     local g = job.signal_work and job.signal_work.graph
     local travel = layer.direction_of_travel or 1
     if g then
@@ -89,7 +90,8 @@ local function place_signals(job, layer, at, elevated)
     local spots = {}
     -- (a pair stands opposite each other: the game takes no other place for the second one)
     local ahead = rails.signals(at.direction)
-    for _, loc in ipairs(travel > 0 and { ahead.out_signal_location } or travel < 0 and { rails.signals((at.direction + 8) % 16).out_signal_location }
+    local behind = last and ahead.in_signal_location or rails.signals((at.direction + 8) % 16).out_signal_location
+    for _, loc in ipairs(travel > 0 and { ahead.out_signal_location } or travel < 0 and { behind }
         or { ahead.out_signal_location, ahead.in_signal_location }) do
         local spot = { x = at.x + loc.x, y = at.y + loc.y, direction = loc.direction }
         if unoccupied(job, spot.x, spot.y, elevated) then spots[#spots + 1] = spot end
@@ -140,7 +142,7 @@ local function space_signals(job, track)
         local next_piece = pieces[k + 1]
         local at_ramp = piece.ground_name == "rail-ramp" or (next_piece and next_piece.ground_name == "rail-ramp")
         if travelled >= next_signal and not at_ramp and clear_of_crossings(travelled) then
-            if place_signals(job, layer, piece.goal, track.elevated) then next_signal = travelled + spacing end
+            if place_signals(job, layer, piece.goal, track.elevated, next_piece == nil) then next_signal = travelled + spacing end
         end
     end
 end
