@@ -1,6 +1,8 @@
 -- The layer list and detail pane, the view settings, and window state.
 -- tests/run.sh layers
 local flow = require("__bezierio-test__/lib/flow")
+-- (the mod itself requires it as scripts.builtin_presets; from this mod only the full path works)
+---@diagnostic disable-next-line: different-requires
 local builtin_presets = require("__Bezierio__/scripts/builtin_presets")
 local P, dev, check, el, step = flow.P, flow.dev, flow.check, flow.el, flow.step
 local controller, layers = flow.controller, flow.layers
