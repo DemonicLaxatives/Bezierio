@@ -184,6 +184,52 @@ function lib.random_existing(g, r, up)
     end
 end
 
+--- The new signals that do nothing (the game says "Cannot divide segments" on them: both
+--- sides are in one block, joined by another way without a signal, or by a crossing), and
+--- those next to a chain signal on plain track with no room for a train between.
+--- @param before table<integer, true>  # the keys of the signals that were there
+--- @return string[]
+function lib.needless(g, job, before)
+    local up, out, new = {}, {}, {}
+    for _, s in ipairs(job.signals) do new[graph.key(s.spot)] = not before[graph.key(s.spot)] or nil end
+    local function root(i)
+        while up[i] do i = up[i] end
+        return i
+    end
+    local function join(a, b)
+        a, b = root(a), root(b)
+        if a ~= b then up[a] = b end
+    end
+    local function each_state(what)
+        for id, p in ipairs(g.pieces) do
+            for side = 1, p.gone and 0 or 2 do what(id, graph.state(id, side), graph.joint(g, graph.state(id, side))) end
+        end
+    end
+    each_state(function(id, state, e)
+        for _, other in ipairs(graph.crossings(g, id)) do join(id, other) end
+        if graph.signal(g, e) or graph.signal(g, graph.turned(e)) then return end
+        for _, other in ipairs(graph.after(g, state)) do join(id, (graph.parts(other))) end
+    end)
+    each_state(function(id, state, e)
+        local signal = graph.signal(g, e)
+        if not signal then return end
+        local others, far = graph.after(g, state), 0
+        if new[graph.key(signal)] and others[1] and root(id) == root((graph.parts(others[1]))) then out[#out + 1] = at(signal) .. " divides nothing" end
+        while signal.chain and #others == 1 and #graph.before(g, others[1]) == 1 do
+            local piece = graph.parts(others[1])
+            far = far + g.pieces[piece].length
+            if graph.crossings(g, piece)[1] or far >= TRAIN then break end
+            local next_one = graph.signal(g, graph.joint(g, others[1]))
+            if next_one then
+                if next_one.chain and new[graph.key(signal)] and new[graph.key(next_one)] then out[#out + 1] = at(signal) .. " right before " .. at(next_one) end
+                break
+            end
+            others = graph.after(g, others[1])
+        end
+    end)
+    return out
+end
+
 --- Check a crossings job by the rules, and against what stands after building it (in `g`
 --- from then on).
 --- @return string faults, {crossed: integer, unsettled: integer}
@@ -205,6 +251,7 @@ function lib.check_rules(g, job, tracks)
     end
     local runs = job.runs
     lib.apply(g, job)
+    for _, what in ipairs(lib.needless(g, job, before)) do faults[#faults + 1] = what end
     for _, c in ipairs(job.chosen) do
         local id, side = graph.parts(c.state)
         -- (one there before, with no room beside it, has none)

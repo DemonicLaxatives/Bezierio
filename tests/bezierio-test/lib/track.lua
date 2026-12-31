@@ -97,6 +97,14 @@ function lib.check_signals(s, what)
   end
 end
 
+--- Every planned signal that's built has a use: the game says so of ones with the same block on both sides.
+function lib.check_divide(s, what)
+  for _, e in pairs(flow.controller().work.plan.plan.entities) do
+    local there = e.name:find("signal") and s.find_entity(e.name, e.position)
+    check(not there or there.status ~= defines.entity_status.cant_divide_segments, what .. ": a signal divides nothing at " .. e.position.x .. "," .. e.position.y)
+  end
+end
+
 --- The rules, asked of the game: only chain signals let trains into a crossing.
 function lib.check_crossings(s, count)
   local crossings = 0

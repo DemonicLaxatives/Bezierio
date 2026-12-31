@@ -144,6 +144,21 @@ do
     check("double over double", list(job.signals):gsub("[^CN]", ""), ("C"):rep(8) .. ("N"):rep(4))
 end
 
+-- Two crossings on a two-way track, no train fits between: one pair there, not two
+do
+    local function pairs_between(gap)
+        local g = graph.new()
+        lay(g, -40, 1, 4, "s60", 1)
+        lay(g, -40, 1 + gap, 4, "s60", 2)
+        lay(g, 1, -60, 8, "s80")
+        local n = 0
+        for _, s in ipairs(solve(g, { {}, {} }).signals) do if s.twin and s.spot.y > 1 and s.spot.y < 1 + gap then n = n + 1 end end
+        return n / 2
+    end
+    check("two crossings near each other: one pair between", pairs_between(20), 1)
+    check("... room for a train: two", pairs_between(60), 2)
+end
+
 -- A track crossing itself: a loop round and over
 do
     local g = graph.new()

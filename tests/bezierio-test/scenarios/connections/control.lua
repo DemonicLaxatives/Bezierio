@@ -334,6 +334,7 @@ step("... built", function(player)
   check(the_plan().unconnected == 0 and the_plan().unsignalled == 0, "all connected and signalled")
   dev("click", P, "normal_build")
 end, "idle")
+step("... no signal that divides nothing", function(player) track_lib.check_divide(player.surface, "double") end)
 
 for round, name in ipairs({ "left", "right" }) do
   step("trains turning " .. name, function(player)
