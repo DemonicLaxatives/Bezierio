@@ -1,6 +1,6 @@
 ---------------------------------------------------------------------------------------------------
-Version: 0.0.0
-Date: 00.00.0000
+Version: 0.5.0
+Date: 31.12.2026
   Features:
     - Follow the rails, a setting of the whole preset, above the layer list of presets with a rail layer: all layers are laid out from one smoothed track, so nothing runs into the rails, and tracks beside each other stay evenly spaced. It has one Smoothing for all layers. On for new presets; the ones you have keep it off until you switch it on.
     - Signal crossings, a setting of rail layers, on by default: where the track crosses other track, on the map already, of another layer or its own, it gets a chain signal before the crossing, and after it a normal signal if a train fits before the next one, else a chain signal too. Trains are taken to be as long as the signal spacing, 6 wagons at least.
